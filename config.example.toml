@@ -1,0 +1,60 @@
+[server]
+listen = "0.0.0.0:8080"
+public_url = "http://localhost:8080"
+
+[[logging.outputs]]
+format = "json"
+level = "info"
+path = "stderr"
+
+[database]
+driver = "sqlite"
+sqlite_path = "./data/potampad.db"
+# dsn_file = "/run/secrets/postgres_dsn" # for postgres
+
+auto_migrate = false
+
+[alias]
+allow_custom = true
+wordlist_id = "en-common-v1"
+word_count = 3
+min_length = 3
+max_length = 64
+generation_attempts = 10
+
+[reviewer]
+secret_length = 20
+
+[room_defaults]
+policy_id = "default-v1"
+default_language = "python"
+allowed_languages = ["plaintext", "python", "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"]
+max_participants = 32
+max_document_bytes = 262144
+max_selections_per_client = 8
+
+[room_defaults.sync]
+batch_interval = "250ms"
+max_batch_updates = 64
+max_batch_bytes = 1048576
+pending_warning = "2s"
+
+[room_defaults.history]
+snapshot_every_revisions = 256
+
+[room_defaults.presence]
+update_interval = "100ms"
+heartbeat_interval = "15s"
+ttl = "45s"
+
+[room_defaults.analytics]
+version = "heuristics.v1"
+large_addition_chars = 200
+large_paste_chars = 200
+rapid_input_chars = 150
+rapid_input_window = "3s"
+large_deletion_ratio = 0.3
+inactivity = "120s"
+
+[metrics]
+enabled = true

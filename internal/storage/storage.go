@@ -1,0 +1,76 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	"example.com/potampad/backend/internal/config"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*/*.sql
+var migrationFiles embed.FS
+
+var errDatabase = errors.New("database initialization failed")
+
+// Open opens the selected DB and verifies connectivity without leaking its DSN.
+func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
+	driver, dsn := "pgx", cfg.DSN
+	if cfg.Driver == "sqlite" {
+		driver = "sqlite"
+		path, err := filepath.Abs(cfg.SQLitePath)
+		if err != nil {
+			return nil, fmt.Errorf("resolve sqlite path: %w", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create sqlite directory: %w", err)
+		}
+		u := url.URL{Scheme: "file", Path: path}
+		q := u.Query()
+		q.Add("_pragma", "foreign_keys(1)")
+		q.Add("_pragma", "busy_timeout(5000)")
+		q.Add("_pragma", "journal_mode(WAL)")
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		return nil, errDatabase
+	}
+	if cfg.Driver == "sqlite" {
+		db.SetMaxOpenConns(1)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		return nil, errors.Join(errDatabase, db.Close())
+	}
+	return db, nil
+}
+
+// Migrate applies embedded dialect-specific migrations. No business writes yet.
+func Migrate(ctx context.Context, db *sql.DB, driver string) error {
+	dialect := goose.Dialect("postgres")
+	if driver == "sqlite" {
+		dialect = goose.Dialect("sqlite3")
+	}
+	files, err := fs.Sub(migrationFiles, "migrations/"+driver)
+	if err != nil {
+		return fmt.Errorf("migration files: %w", err)
+	}
+	provider, err := goose.NewProvider(dialect, db, files)
+	if err != nil {
+		return fmt.Errorf("migration provider: %w", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+	return nil
+}

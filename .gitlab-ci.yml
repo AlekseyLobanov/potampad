@@ -1,0 +1,83 @@
+# Override GO_CI_IMAGE with your own registry digest after building the CI image.
+image: "$GO_CI_IMAGE"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - when: always
+
+stages:
+  - check
+
+variables:
+  GO_CI_IMAGE: "golang:1.27.1-trixie@sha256:8f58fd67ea075142d947a60e0caa4317746a55118d312f027793d382c7741734"
+  GOPATH: "$CI_PROJECT_DIR/.cache/go"
+  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
+  GOTOOLCHAIN: local
+  CACHE_POLICY: pull
+
+check:
+  stage: check
+  interruptible: true
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        CACHE_POLICY: pull-push
+    - when: on_success
+  cache:
+    - key:
+        prefix: go1.27.1-linux-amd64-modules
+        files:
+          - go.mod
+          - go.sum
+      paths:
+        - .cache/go/pkg/mod/
+      policy: "$CACHE_POLICY"
+    - key:
+        prefix: go1.27.1-linux-amd64-build
+        files:
+          - go.mod
+          - go.sum
+      paths:
+        - .cache/go-build/
+      policy: "$CACHE_POLICY"
+  before_script:
+    - if ! command -v python3 >/dev/null; then apt-get update && apt-get install -y --no-install-recommends python3; fi
+    - if ! command -v golangci-lint >/dev/null; then sh .gitlab/ci/install-lint.sh; fi
+  script:
+    - make check
+    - ./bin/potampad config validate --config config.example.toml
+  artifacts:
+    when: always
+    paths:
+      - coverage.out
+    expire_in: 1 week
+
+# Optional maintenance job: requires a registry and a Docker-enabled runner.
+build-ci-image:
+  stage: .pre
+  image: docker:28.5.2-cli
+  services:
+    - name: docker:28.5.2-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  cache: []
+  when: manual
+  allow_failure: true
+  interruptible: false
+  script:
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build --pull --tag "$CI_REGISTRY_IMAGE/ci:$CI_COMMIT_SHA" .gitlab/ci
+    - docker push "$CI_REGISTRY_IMAGE/ci:$CI_COMMIT_SHA"
+    - docker inspect --format '{{index .RepoDigests 0}}' "$CI_REGISTRY_IMAGE/ci:$CI_COMMIT_SHA" > ci-image.txt
+    - cat ci-image.txt
+  artifacts:
+    paths:
+      - ci-image.txt

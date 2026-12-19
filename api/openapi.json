@@ -1,0 +1,550 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PotamPad API scaffold",
+    "version": "0.1.0",
+    "description": "Routes and access intent only. Domain endpoints return 501. Not final OpenAPI schemas."
+  },
+  "paths": {
+    "/api/v1/capabilities": {
+      "get": {
+        "summary": "Правила alias, языки, версии и возможности deployment",
+        "x-planned-access": "A",
+        "x-implementation": "scaffold",
+        "responses": {
+          "200": {
+            "description": "Scaffold capabilities"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms": {
+      "post": {
+        "summary": "Создать; optional alias/language/name; reviewer-сессия и секрет один раз",
+        "x-planned-access": "A",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/join": {
+      "post": {
+        "summary": "Получить/продолжить participant-сессию",
+        "x-planned-access": "A, open",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/reviewer": {
+      "post": {
+        "summary": "Выдать/повысить reviewer-сессию; работает после close",
+        "x-planned-access": "Секрет",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/session": {
+      "get": {
+        "summary": "Собственные роль, права, срок действия; closed guest без содержимого",
+        "x-planned-access": "session",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Logout/отзыв текущей технической сессии",
+        "x-planned-access": "session",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}": {
+      "get": {
+        "summary": "Metadata комнаты и lifecycle",
+        "x-planned-access": "M",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/settings": {
+      "get": {
+        "summary": "Effective settings с проекцией по роли",
+        "x-planned-access": "M",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/participant": {
+      "patch": {
+        "summary": "Собственное display name, durable rename event",
+        "x-planned-access": "W",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/clients": {
+      "post": {
+        "summary": "Новый editor client и согласованный bootstrap",
+        "x-planned-access": "M",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/document": {
+      "get": {
+        "summary": "Текущие текст, язык, revision и event_seq",
+        "x-planned-access": "M",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Только язык; текст меняется исключительно updates",
+        "x-planned-access": "W",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/updates": {
+      "post": {
+        "summary": "Принять неизменяемый batch",
+        "x-planned-access": "W + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/clients/{client_id}/batches/{batch_id}": {
+      "get": {
+        "summary": "Receipt принятого batch",
+        "x-planned-access": "M + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "client_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "batch_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/sync": {
+      "get": {
+        "summary": "Durable catch-up после разрешённого cursor",
+        "x-planned-access": "M + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/ws": {
+      "get": {
+        "summary": "WebSocket upgrade",
+        "x-planned-access": "M + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/events": {
+      "get": {
+        "summary": "SSE stream",
+        "x-planned-access": "M + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/presence": {
+      "get": {
+        "summary": "Текущие ephemeral участники/clients",
+        "x-planned-access": "M",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "post": {
+        "summary": "Cursor/heartbeat через HTTP fallback",
+        "x-planned-access": "M + свой client",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/close": {
+      "post": {
+        "summary": "Атомарное идемпотентное завершение",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/events": {
+      "get": {
+        "summary": "Полный durable журнал, страницы по event_seq",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/revisions": {
+      "get": {
+        "summary": "Список логических версий, включая версии внутри batch",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/revisions/{revision}": {
+      "get": {
+        "summary": "Восстановленный текст и metadata выбранной версии",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "revision",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/diff": {
+      "get": {
+        "summary": "Diff двух существующих ревизий",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/analytics": {
+      "get": {
+        "summary": "Агрегаты timeline и markers на согласованном срезе",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/rooms/{alias}/history/export": {
+      "get": {
+        "summary": "Переносимый JSON на фиксированном срезе",
+        "x-planned-access": "R",
+        "x-implementation": "not-implemented",
+        "responses": {
+          "501": {
+            "description": "Not implemented; v1 response schemas TBD"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

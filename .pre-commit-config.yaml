@@ -1,0 +1,30 @@
+minimum_pre_commit_version: "4.6.2"
+
+repos:
+  - repo: local
+    hooks:
+      - id: make-check
+        name: make check
+        entry: make check
+        language: system
+        pass_filenames: false
+        always_run: true
+
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.2.77
+    hooks:
+      - id: rumdl
+        files: '\.(md|markdown)$'
+      - id: rumdl-fmt
+        files: '\.(md|markdown)$'
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: trailing-whitespace
