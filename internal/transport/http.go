@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +17,8 @@ const (
 	stageKey         = "stage"
 	statusKey        = "status"
 	readinessTimeout = 2 * time.Second
+	requestIDHeader  = "X-Request-ID"
+	adminSessionPath = "/api/v1/admin/session"
 )
 
 type Pinger interface{ PingContext(context.Context) error }
@@ -27,7 +30,7 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 	r.Use(func(c *gin.Context) {
 		defer func() {
 			if recover() != nil {
-				c.AbortWithStatus(http.StatusInternalServerError)
+				writeAPIError(c, http.StatusInternalServerError, "internal_error", "Internal server error")
 			}
 		}()
 		c.Next()
@@ -44,7 +47,7 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{statusKey: "database_reachable", stageKey: scaffoldStage})
 	})
 	r.GET("/api/v1/capabilities", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{stageKey: scaffoldStage, "protocol_version": 1, "room_operations_available": false, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages})
+		c.JSON(http.StatusOK, gin.H{stageKey: scaffoldStage, "protocol_version": 1, "room_operations_available": false, "public_creation_enabled": cfg.Creation.PublicCreationEnabled, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages})
 	})
 	for _, route := range plannedRoutes() {
 		r.Handle(route.method, route.path, notImplemented)
@@ -52,7 +55,7 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 	static := webui.Handler()
 	r.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+			writeAPIError(c, http.StatusNotFound, "not_found", "API route not found")
 			return
 		}
 		static.ServeHTTP(c.Writer, c.Request)
@@ -61,7 +64,27 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 }
 
 func notImplemented(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "not_implemented", stageKey: scaffoldStage})
+	writeAPIError(c, http.StatusNotImplemented, "not_implemented", "This API operation is not implemented")
+}
+
+type apiError struct {
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Details map[string]any `json:"details"`
+}
+
+type errorEnvelope struct {
+	Error     apiError `json:"error"`
+	RequestID string   `json:"request_id"`
+}
+
+func writeAPIError(c *gin.Context, status int, code, message string) {
+	requestID := rand.Text()
+	c.Header(requestIDHeader, requestID)
+	c.AbortWithStatusJSON(status, errorEnvelope{
+		Error:     apiError{Code: code, Message: message, Details: map[string]any{}},
+		RequestID: requestID,
+	})
 }
 
 type route struct{ method, path string }
@@ -71,6 +94,7 @@ func plannedRoutes() []route {
 		{http.MethodPost, "/api/v1/rooms"},
 		{http.MethodPost, "/api/v1/rooms/:alias/join"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"},
+		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"},
 		{http.MethodGet, "/api/v1/rooms/:alias/session"},
 		{http.MethodDelete, "/api/v1/rooms/:alias/session"},
 		{http.MethodGet, "/api/v1/rooms/:alias"},
@@ -87,11 +111,22 @@ func plannedRoutes() []route {
 		{http.MethodGet, "/api/v1/rooms/:alias/presence"},
 		{http.MethodPost, "/api/v1/rooms/:alias/presence"},
 		{http.MethodPost, "/api/v1/rooms/:alias/close"},
+		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"},
+		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/events"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/diff"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/analytics"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/export"},
+		{http.MethodPost, adminSessionPath},
+		{http.MethodGet, adminSessionPath},
+		{http.MethodDelete, adminSessionPath},
+		{http.MethodGet, "/api/v1/admin/settings"},
+		{http.MethodPatch, "/api/v1/admin/settings"},
+		{http.MethodGet, "/api/v1/admin/rooms"},
+		{http.MethodPost, "/api/v1/admin/rooms"},
+		{http.MethodPost, "/api/v1/admin/rooms/:id/review"},
+		{http.MethodDelete, "/api/v1/admin/rooms/:id"},
 	}
 }

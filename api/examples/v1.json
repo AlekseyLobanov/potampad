@@ -1,0 +1,333 @@
+{
+  "contract_version": 1,
+  "capabilities": {
+    "stage": "scaffold",
+    "protocol_version": 1,
+    "room_operations_available": false,
+    "public_creation_enabled": true,
+    "alias": {
+      "allow_custom": true,
+      "wordlist_id": "en-common-v1",
+      "word_count": 3,
+      "min_length": 3,
+      "max_length": 64
+    },
+    "languages": [
+      "plaintext",
+      "python",
+      "go",
+      "cpp",
+      "java",
+      "javascript",
+      "typescript",
+      "sql",
+      "json",
+      "markdown"
+    ]
+  },
+  "create_room": {
+    "request": {
+      "alias": "quiet-blue-hippo",
+      "language": "python",
+      "display_name": "Alex"
+    },
+    "response": {
+      "room": {
+        "id": "019b3f00-0000-7000-8000-000000000001",
+        "alias": "quiet-blue-hippo",
+        "status": "open",
+        "created_at": "2026-12-19T10:00:00Z"
+      },
+      "session": {
+        "participant_id": "019b3f00-0000-7000-8000-000000000002",
+        "role": "reviewer",
+        "display_name": "Alex",
+        "expires_at": "2026-12-20T10:00:00Z",
+        "rights": {
+          "can_edit": true,
+          "can_review": true,
+          "can_close": true,
+          "can_issue_reviewer_link": true
+        }
+      },
+      "room_url": "/r/quiet-blue-hippo",
+      "reviewer_url": "/r/quiet-blue-hippo#reviewer=ExampleOnlySecret1234",
+      "reviewer_secret": "ExampleOnlySecret1234"
+    }
+  },
+  "join_room": {
+    "request": {
+      "display_name": "Sam"
+    },
+    "response": {
+      "room": {
+        "id": "019b3f00-0000-7000-8000-000000000001",
+        "alias": "quiet-blue-hippo",
+        "status": "open",
+        "created_at": "2026-12-19T10:00:00Z"
+      },
+      "session": {
+        "participant_id": "019b3f00-0000-7000-8000-000000000005",
+        "role": "participant",
+        "display_name": "Sam",
+        "expires_at": "2026-12-20T10:00:00Z",
+        "rights": {
+          "can_edit": true,
+          "can_review": false,
+          "can_close": false,
+          "can_issue_reviewer_link": false
+        }
+      }
+    }
+  },
+  "reviewer_exchange": {
+    "request": {
+      "secret": "ExampleOnlySecret1234"
+    },
+    "response": {
+      "room": {
+        "id": "019b3f00-0000-7000-8000-000000000001",
+        "alias": "quiet-blue-hippo",
+        "status": "open",
+        "created_at": "2026-12-19T10:00:00Z"
+      },
+      "session": {
+        "participant_id": "019b3f00-0000-7000-8000-000000000002",
+        "role": "reviewer",
+        "display_name": "Alex",
+        "expires_at": "2026-12-20T10:00:00Z",
+        "rights": {
+          "can_edit": true,
+          "can_review": true,
+          "can_close": true,
+          "can_issue_reviewer_link": true
+        }
+      }
+    }
+  },
+  "bootstrap": {
+    "client_id": "019b3f00-0000-7000-8000-000000000003",
+    "initial_revision": 0,
+    "initial_event_seq": 1,
+    "room": {
+      "id": "019b3f00-0000-7000-8000-000000000001",
+      "alias": "quiet-blue-hippo",
+      "status": "open",
+      "created_at": "2026-12-19T10:00:00Z"
+    },
+    "document": {
+      "text": "",
+      "language": "python",
+      "revision": 0,
+      "event_seq": 1
+    },
+    "settings": {
+      "settings_schema_version": 1,
+      "settings_revision": 1,
+      "policy_id": "default-v1",
+      "protocol_version": 1,
+      "changes_format": "codemirror.changeset.v1",
+      "default_language": "python",
+      "allowed_languages": [
+        "plaintext",
+        "python",
+        "go",
+        "javascript",
+        "typescript",
+        "java",
+        "cpp",
+        "sql",
+        "json",
+        "markdown"
+      ],
+      "sync": {
+        "batch_interval_ms": 250,
+        "max_batch_updates": 64,
+        "max_batch_bytes": 1048576,
+        "pending_warning_ms": 2000
+      },
+      "limits": {
+        "max_document_bytes": 262144,
+        "max_participants": 32,
+        "max_selections_per_client": 8
+      },
+      "presence": {
+        "update_interval_ms": 100,
+        "heartbeat_interval_ms": 15000,
+        "ttl_ms": 45000
+      }
+    },
+    "rights": {
+      "can_edit": true,
+      "can_review": false,
+      "can_close": false,
+      "can_issue_reviewer_link": false
+    }
+  },
+  "reviewer_policy": {
+    "settings_schema_version": 1,
+    "settings_revision": 1,
+    "policy_id": "default-v1",
+    "protocol_version": 1,
+    "changes_format": "codemirror.changeset.v1",
+    "default_language": "python",
+    "allowed_languages": [
+      "plaintext",
+      "python",
+      "go",
+      "javascript",
+      "typescript",
+      "java",
+      "cpp",
+      "sql",
+      "json",
+      "markdown"
+    ],
+    "sync": {
+      "batch_interval_ms": 250,
+      "max_batch_updates": 64,
+      "max_batch_bytes": 1048576,
+      "pending_warning_ms": 2000
+    },
+    "limits": {
+      "max_document_bytes": 262144,
+      "max_participants": 32,
+      "max_selections_per_client": 8
+    },
+    "presence": {
+      "update_interval_ms": 100,
+      "heartbeat_interval_ms": 15000,
+      "ttl_ms": 45000
+    },
+    "history": {
+      "snapshot_every_revisions": 256,
+      "group_pause_ms": 1000,
+      "group_max_age_ms": 60000
+    },
+    "analytics": {
+      "version": "heuristics.v1",
+      "large_addition_chars": 200,
+      "large_paste_chars": 200,
+      "rapid_input_chars": 80,
+      "rapid_input_window_ms": 1000,
+      "large_deletion_ratio": 0.3,
+      "inactivity_ms": 120000
+    }
+  },
+  "delegated_review": {
+    "room": {
+      "id": "019b3f00-0000-7000-8000-000000000001",
+      "alias": "quiet-blue-hippo",
+      "status": "open",
+      "created_at": "2026-12-19T10:00:00Z"
+    },
+    "session": {
+      "participant_id": "019b3f00-0000-7000-8000-000000000002",
+      "role": "delegated_reviewer",
+      "display_name": "Alex",
+      "expires_at": "2026-12-20T10:00:00Z",
+      "rights": {
+        "can_edit": false,
+        "can_review": true,
+        "can_close": false,
+        "can_issue_reviewer_link": false
+      }
+    },
+    "room_url": "/r/quiet-blue-hippo"
+  },
+  "not_implemented": {
+    "error": {
+      "code": "not_implemented",
+      "message": "This API operation is not implemented",
+      "details": {}
+    },
+    "request_id": "example-not-implemented"
+  },
+  "stale_revision": {
+    "error": {
+      "code": "stale_revision",
+      "message": "Catch up before retrying",
+      "details": {
+        "head_revision": 1,
+        "head_event_seq": 2
+      }
+    },
+    "request_id": "example-stale-revision"
+  },
+  "ws_push": {
+    "type": "edit.push",
+    "request_id": "example-push",
+    "payload": {
+      "protocol_version": 1,
+      "client_id": "019b3f00-0000-7000-8000-000000000003",
+      "batch_id": "019b3f00-0000-7000-8000-000000000004",
+      "base_revision": 0,
+      "updates": [
+        {
+          "changes": [
+            [
+              0,
+              "x = 1",
+              ""
+            ]
+          ],
+          "input_kind": "typing"
+        }
+      ]
+    }
+  },
+  "ws_update": {
+    "type": "edit.accepted",
+    "protocol_version": 1,
+    "event_seq": 2,
+    "recorded_at": "2026-12-19T10:00:00Z",
+    "payload": {
+      "base_revision": 0,
+      "last_revision": 1,
+      "client_id": "019b3f00-0000-7000-8000-000000000003",
+      "participant_id": "019b3f00-0000-7000-8000-000000000002",
+      "batch_id": "019b3f00-0000-7000-8000-000000000004",
+      "updates": [
+        {
+          "changes": [
+            [
+              0,
+              "x = 1",
+              ""
+            ]
+          ],
+          "input_kind": "typing"
+        }
+      ]
+    }
+  },
+  "sse_update": {
+    "id": "2",
+    "event": "edit.accepted",
+    "data": {
+      "type": "edit.accepted",
+      "protocol_version": 1,
+      "event_seq": 2,
+      "recorded_at": "2026-12-19T10:00:00Z",
+      "payload": {
+        "base_revision": 0,
+        "last_revision": 1,
+        "client_id": "019b3f00-0000-7000-8000-000000000003",
+        "participant_id": "019b3f00-0000-7000-8000-000000000002",
+        "batch_id": "019b3f00-0000-7000-8000-000000000004",
+        "updates": [
+          {
+            "changes": [
+              [
+                0,
+                "x = 1",
+                ""
+              ]
+            ],
+            "input_kind": "typing"
+          }
+        ]
+      }
+    }
+  }
+}

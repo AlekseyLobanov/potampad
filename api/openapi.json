@@ -1,550 +1,5413 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "PotamPad API scaffold",
-    "version": "0.1.0",
-    "description": "Routes and access intent only. Domain endpoints return 501. Not final OpenAPI schemas."
+    "title": "PotamPad API",
+    "version": "1.0.0",
+    "description": "PotamPad v1 protocol contract. Planned routes return 501 until implemented. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure on HTTPS. An active delegated review session takes precedence for its room until logout."
   },
   "paths": {
     "/api/v1/capabilities": {
       "get": {
-        "summary": "Правила alias, языки, версии и возможности deployment",
-        "x-planned-access": "A",
-        "x-implementation": "scaffold",
+        "operationId": "capabilities",
+        "summary": "Read supported protocol, alias rules, languages and public creation policy",
+        "security": [],
         "responses": {
           "200": {
-            "description": "Scaffold capabilities"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-implementation": "scaffold"
       }
     },
     "/api/v1/rooms": {
       "post": {
-        "summary": "Создать; optional alias/language/name; reviewer-сессия и секрет один раз",
-        "x-planned-access": "A",
-        "x-implementation": "not-implemented",
+        "operationId": "createRoom",
+        "summary": "Create a room and issue the creator a reviewer session",
+        "security": [],
         "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateRoomResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "501": {
-            "description": "Not implemented; v1 response schemas TBD"
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoomRequest"
+              }
+            }
           }
         }
       }
     },
     "/api/v1/rooms/{alias}/join": {
-      "post": {
-        "summary": "Получить/продолжить participant-сессию",
-        "x-planned-access": "A, open",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "joinRoom",
+        "summary": "Join an open room or continue the current participant session",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomSession"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRoomRequest"
+              }
+            }
           }
         }
-      ]
+      }
     },
     "/api/v1/rooms/{alias}/reviewer": {
-      "post": {
-        "summary": "Выдать/повысить reviewer-сессию; работает после close",
-        "x-planned-access": "Секрет",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "exchangeReviewerSecret",
+        "summary": "Exchange a reviewer secret, including after closure",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomSession"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerRequest"
+              }
+            }
           }
         }
-      ]
+      }
+    },
+    "/api/v1/rooms/{alias}/reviewer-links": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "createReviewerLink",
+        "summary": "Issue a new link. Requires a regular reviewer, including after closure",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerLink"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/session": {
-      "get": {
-        "summary": "Собственные роль, права, срок действия; closed guest без содержимого",
-        "x-planned-access": "session",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
         }
+      ],
+      "get": {
+        "operationId": "getSession",
+        "summary": "Read own session or closed status",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStatus"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
       },
       "delete": {
-        "summary": "Logout/отзыв текущей технической сессии",
-        "x-planned-access": "session",
-        "x-implementation": "not-implemented",
+        "operationId": "logout",
+        "summary": "Revoke the current session",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
         "responses": {
+          "204": {
+            "description": "No response body"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
           "501": {
-            "description": "Not implemented; v1 response schemas TBD"
+            "$ref": "#/components/responses/NotImplemented"
           }
-        }
-      },
-      "parameters": [
-        {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
           }
-        }
-      ]
+        ]
+      }
     },
     "/api/v1/rooms/{alias}": {
-      "get": {
-        "summary": "Metadata комнаты и lifecycle",
-        "x-planned-access": "M",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "getRoom",
+        "summary": "Read room metadata",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      }
     },
     "/api/v1/rooms/{alias}/settings": {
-      "get": {
-        "summary": "Effective settings с проекцией по роли",
-        "x-planned-access": "M",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "getRoomSettings",
+        "summary": "Read the room policy projection for the current role",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      }
     },
     "/api/v1/rooms/{alias}/participant": {
-      "patch": {
-        "summary": "Собственное display name, durable rename event",
-        "x-planned-access": "W",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "patch": {
+        "operationId": "renameParticipant",
+        "summary": "Rename the current participant in an open room",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenameResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
           }
         }
-      ]
+      }
     },
     "/api/v1/rooms/{alias}/clients": {
-      "post": {
-        "summary": "Новый editor client и согласованный bootstrap",
-        "x-planned-access": "M",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "post": {
+        "operationId": "bootstrapClient",
+        "summary": "Reserve an editor client and read one consistent head and access floor",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bootstrap"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/document": {
-      "get": {
-        "summary": "Текущие текст, язык, revision и event_seq",
-        "x-planned-access": "M",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
         }
+      ],
+      "get": {
+        "operationId": "getDocument",
+        "summary": "Read the current text and language",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
       },
       "patch": {
-        "summary": "Только язык; текст меняется исключительно updates",
-        "x-planned-access": "W",
-        "x-implementation": "not-implemented",
+        "operationId": "switchDocumentLanguage",
+        "summary": "Change document language with a metadata version precondition",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
         "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "501": {
-            "description": "Not implemented; v1 response schemas TBD"
+            "$ref": "#/components/responses/NotImplemented"
           }
-        }
-      },
-      "parameters": [
-        {
-          "name": "alias",
-          "in": "path",
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguageRequest"
+              }
+            }
           }
         }
-      ]
+      }
     },
     "/api/v1/rooms/{alias}/updates": {
-      "post": {
-        "summary": "Принять неизменяемый batch",
-        "x-planned-access": "W + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "pushUpdates",
+        "summary": "Commit one immutable batch for an owned client",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditPush"
+              }
+            }
           }
         }
-      ]
+      }
     },
     "/api/v1/rooms/{alias}/clients/{client_id}/batches/{batch_id}": {
-      "get": {
-        "summary": "Receipt принятого batch",
-        "x-planned-access": "M + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         },
         {
-          "name": "client_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_client_id"
         },
         {
-          "name": "batch_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_batch_id"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "getReceipt",
+        "summary": "Resolve the outcome of an owned batch",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      }
     },
     "/api/v1/rooms/{alias}/sync": {
-      "get": {
-        "summary": "Durable catch-up после разрешённого cursor",
-        "x-planned-access": "M + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "syncRoom",
+        "summary": "Read ordered durable events after the applied cursor",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/client_id"
+          },
+          {
+            "$ref": "#/components/parameters/resume_after_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/ws": {
-      "get": {
-        "summary": "WebSocket upgrade",
-        "x-planned-access": "M + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "openWebSocket",
+        "summary": "Upgrade to an ordered connection. Browser Origin must match the public origin",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/client_id"
+          },
+          {
+            "$ref": "#/components/parameters/resume_after_event_seq"
+          }
+        ],
+        "x-client-messages": [
+          {
+            "$ref": "#/components/schemas/WSEditPush"
+          },
+          {
+            "$ref": "#/components/schemas/WSPresenceUpdate"
+          }
+        ],
+        "x-server-messages": [
+          {
+            "$ref": "#/components/schemas/Event"
+          },
+          {
+            "$ref": "#/components/schemas/EphemeralEvent"
+          },
+          {
+            "$ref": "#/components/schemas/WSReceipt"
+          },
+          {
+            "$ref": "#/components/schemas/Error"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/events": {
-      "get": {
-        "summary": "SSE stream",
-        "x-planned-access": "M + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "streamEvents",
+        "summary": "Stream durable events with id equal to event_seq. Ephemeral events omit id",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "204": {
+            "description": "Terminal access closure. Do not reconnect"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/client_id"
+          },
+          {
+            "$ref": "#/components/parameters/resume_after_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/last_event_id"
+          }
+        ],
+        "x-event-data": [
+          {
+            "$ref": "#/components/schemas/Event"
+          },
+          {
+            "$ref": "#/components/schemas/EphemeralEvent"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/presence": {
-      "get": {
-        "summary": "Текущие ephemeral участники/clients",
-        "x-planned-access": "M",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
-      "post": {
-        "summary": "Cursor/heartbeat через HTTP fallback",
-        "x-planned-access": "M + свой client",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "get": {
+        "operationId": "getPresence",
+        "summary": "Read current ephemeral presence",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      },
+      "post": {
+        "operationId": "updatePresence",
+        "summary": "Publish selection or heartbeat for an owned client",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No response body"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceUpdate"
+              }
+            }
           }
         }
-      ]
+      }
     },
     "/api/v1/rooms/{alias}/close": {
-      "post": {
-        "summary": "Атомарное идемпотентное завершение",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "closeRoom",
+        "summary": "Close atomically as regular reviewer. Repeat returns prior final revision",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
+    },
+    "/api/v1/rooms/{alias}/history-boundary": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "setHistoryBoundary",
+        "summary": "Set an idempotent boundary for the owned client and revision",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No response body"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
           "required": true,
-          "schema": {
-            "type": "string"
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryBoundary"
+              }
+            }
           }
         }
-      ]
+      }
+    },
+    "/api/v1/rooms/{alias}/history/groups": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "get": {
+        "operationId": "listGroups",
+        "summary": "List sealed groups with a separate pending group",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/after_revision"
+          },
+          {
+            "$ref": "#/components/parameters/through_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/history/events": {
-      "get": {
-        "summary": "Полный durable журнал, страницы по event_seq",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "listEvents",
+        "summary": "Page through events within a fixed cut",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/after_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/through_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/history/revisions": {
-      "get": {
-        "summary": "Список логических версий, включая версии внутри batch",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
-      },
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
+          "$ref": "#/components/parameters/path_alias"
         }
-      ]
+      ],
+      "get": {
+        "operationId": "listRevisions",
+        "summary": "Page through logical revisions within a fixed cut",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/after_revision"
+          },
+          {
+            "$ref": "#/components/parameters/through_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ]
+      }
     },
     "/api/v1/rooms/{alias}/history/revisions/{revision}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        },
+        {
+          "$ref": "#/components/parameters/path_revision"
+        }
+      ],
       "get": {
-        "summary": "Восстановленный текст и metadata выбранной версии",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
+        "operationId": "readRevision",
+        "summary": "Reconstruct text at the selected revision and metadata boundary",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
         "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "501": {
-            "description": "Not implemented; v1 response schemas TBD"
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/at_event_seq"
+          }
+        ]
+      }
+    },
+    "/api/v1/rooms/{alias}/history/diff": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "get": {
+        "operationId": "readDiff",
+        "summary": "Read structured diff chunks",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diff"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/from_revision"
+          },
+          {
+            "$ref": "#/components/parameters/to_revision"
+          }
+        ]
+      }
+    },
+    "/api/v1/rooms/{alias}/history/analytics": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "get": {
+        "operationId": "readAnalytics",
+        "summary": "Read analytics and its thresholds on a fixed cut",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Analytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/through_event_seq"
+          },
+          {
+            "$ref": "#/components/parameters/start_at"
+          },
+          {
+            "$ref": "#/components/parameters/end_at"
+          },
+          {
+            "$ref": "#/components/parameters/max_points"
+          }
+        ]
+      }
+    },
+    "/api/v1/rooms/{alias}/history/export": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "get": {
+        "operationId": "exportHistory",
+        "summary": "Export a self-contained replay at a consistent cut",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      }
+    },
+    "/api/v1/admin/session": {
+      "post": {
+        "operationId": "loginAdmin",
+        "summary": "Exchange the configured admin token for a separate short-lived session",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSession"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLogin"
+              }
+            }
           }
         }
       },
+      "get": {
+        "operationId": "getAdminSession",
+        "summary": "Read current administrator session metadata",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSession"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      },
+      "delete": {
+        "operationId": "logoutAdmin",
+        "summary": "Revoke current administrator session",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No response body"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/settings": {
+      "get": {
+        "operationId": "getAdminSettings",
+        "summary": "Read editable defaults and their sources",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned"
+      },
+      "patch": {
+        "operationId": "patchAdminSettings",
+        "summary": "Apply versioned overrides or reset to inherited values",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSettingsPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/rooms": {
+      "get": {
+        "operationId": "listAdminRooms",
+        "summary": "Search room summaries by alias using opaque cursor pagination",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRoomPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/alias"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createAdminRoom",
+        "summary": "Create a room regardless of public creation policy",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateRoomResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoomRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/rooms/{id}/review": {
       "parameters": [
         {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
+          "$ref": "#/components/parameters/path_id"
+        }
+      ],
+      "post": {
+        "operationId": "openAdminReview",
+        "summary": "Issue delegated read-only review without access to reviewer secrets",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminReview"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/rooms/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_id"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteAdminRoom",
+        "summary": "Immediately delete by stable room ID. Repeats are safe",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No response body"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "x-implementation": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "roomCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "potampad_room"
+      },
+      "roomBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "adminCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "potampad_admin"
+      },
+      "delegatedCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "potampad_review",
+        "description": "Read-only delegated review. No text mutations, close or reviewer-link issuance."
+      }
+    },
+    "parameters": {
+      "path_alias": {
+        "name": "alias",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "description": "Canonical room alias"
+        }
+      },
+      "path_id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "path_client_id": {
+        "name": "client_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "path_batch_id": {
+        "name": "batch_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "path_revision": {
+        "name": "revision",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "after_event_seq": {
+        "name": "after_event_seq",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "through_event_seq": {
+        "name": "through_event_seq",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "after_revision": {
+        "name": "after_revision",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "at_event_seq": {
+        "name": "at_event_seq",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "from_revision": {
+        "name": "from_revision",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "to_revision": {
+        "name": "to_revision",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "start_at": {
+        "name": "start_at",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        }
+      },
+      "end_at": {
+        "name": "end_at",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        }
+      },
+      "max_points": {
+        "name": "max_points",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "client_id": {
+        "name": "client_id",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "alias": {
+        "name": "alias",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "csrf": {
+        "name": "X-PotamPad-CSRF",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "1"
+          ]
+        },
+        "description": "Required for browser mutations using cookie mode. The server requires a matching public Origin."
+      },
+      "last_event_id": {
+        "name": "Last-Event-ID",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "description": "Delivery hint. Resume from the application-supplied after_event_seq."
+      },
+      "resume_after_event_seq": {
+        "name": "after_event_seq",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "invalid_alias, invalid_changeset, invalid_settings, invalid_cursor",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "session_required, invalid_reviewer_secret, invalid_admin_token",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "reviewer_required, sync_before_join, client_forbidden, public_creation_disabled, invalid_origin, csrf_required",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "room_not_found, revision_not_found, batch_not_found, not_found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "alias_taken, stale_revision, idempotency_conflict, state_conflict",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Closed": {
+        "description": "room_closed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "batch_too_large, document_too_large",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "rate_limited",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "not_implemented",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "storage_unavailable, server_busy",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ChangeSet": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "description": "Canonical CodeMirror ChangeSet JSON. Coordinates are UTF-16. Replacement arrays begin with the source length followed by inserted LF-separated lines."
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ]
+          },
+          "request_id": {
             "type": "string"
           }
         },
-        {
-          "name": "revision",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
-    "/api/v1/rooms/{alias}/history/diff": {
-      "get": {
-        "summary": "Diff двух существующих ревизий",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "request_id"
+        ]
       },
-      "parameters": [
-        {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
+      "AliasRules": {
+        "type": "object",
+        "properties": {
+          "allow_custom": {
+            "type": "boolean"
+          },
+          "wordlist_id": {
             "type": "string"
+          },
+          "word_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "min_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
-        }
-      ]
-    },
-    "/api/v1/rooms/{alias}/history/analytics": {
-      "get": {
-        "summary": "Агрегаты timeline и markers на согласованном срезе",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
+        },
+        "additionalProperties": false,
+        "required": [
+          "allow_custom",
+          "wordlist_id",
+          "word_count",
+          "min_length",
+          "max_length"
+        ]
       },
-      "parameters": [
-        {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
+      "Capabilities": {
+        "type": "object",
+        "properties": {
+          "stage": {
             "type": "string"
+          },
+          "protocol_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "room_operations_available": {
+            "type": "boolean"
+          },
+          "public_creation_enabled": {
+            "type": "boolean"
+          },
+          "alias": {
+            "$ref": "#/components/schemas/AliasRules"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "plaintext",
+                "python",
+                "go",
+                "javascript",
+                "typescript",
+                "java",
+                "cpp",
+                "sql",
+                "json",
+                "markdown"
+              ]
+            }
           }
-        }
-      ]
-    },
-    "/api/v1/rooms/{alias}/history/export": {
-      "get": {
-        "summary": "Переносимый JSON на фиксированном срезе",
-        "x-planned-access": "R",
-        "x-implementation": "not-implemented",
-        "responses": {
-          "501": {
-            "description": "Not implemented; v1 response schemas TBD"
-          }
-        }
+        },
+        "additionalProperties": false,
+        "required": [
+          "stage",
+          "protocol_version",
+          "room_operations_available",
+          "public_creation_enabled",
+          "alias",
+          "languages"
+        ]
       },
-      "parameters": [
-        {
-          "name": "alias",
-          "in": "path",
-          "required": true,
-          "schema": {
+      "Rights": {
+        "type": "object",
+        "properties": {
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_review": {
+            "type": "boolean"
+          },
+          "can_close": {
+            "type": "boolean"
+          },
+          "can_issue_reviewer_link": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "can_edit",
+          "can_review",
+          "can_close",
+          "can_issue_reviewer_link"
+        ]
+      },
+      "Room": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Canonical room alias"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "alias",
+          "status",
+          "created_at"
+        ]
+      },
+      "Document": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "language",
+          "revision",
+          "event_seq"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "participant",
+              "reviewer",
+              "delegated_reviewer"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "rights": {
+            "$ref": "#/components/schemas/Rights"
+          },
+          "token": {
+            "type": "string",
+            "description": "Returned only for an explicitly requested bearer session."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "participant_id",
+          "role",
+          "display_name",
+          "expires_at",
+          "rights"
+        ]
+      },
+      "SessionStatus": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Session"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "closed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ]
+          }
+        ]
+      },
+      "CreateRoomRequest": {
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ]
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "cookie",
+              "bearer"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "JoinRoomRequest": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "cookie",
+              "bearer"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewerRequest": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "session_mode": {
+            "type": "string",
+            "enum": [
+              "cookie",
+              "bearer"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "secret"
+        ]
+      },
+      "CreateRoomResponse": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "room_url": {
+            "type": "string"
+          },
+          "reviewer_url": {
+            "type": "string"
+          },
+          "reviewer_secret": {
             "type": "string"
           }
-        }
-      ]
+        },
+        "additionalProperties": false,
+        "required": [
+          "room",
+          "session",
+          "room_url",
+          "reviewer_url",
+          "reviewer_secret"
+        ]
+      },
+      "ReviewerLink": {
+        "type": "object",
+        "properties": {
+          "reviewer_url": {
+            "type": "string"
+          },
+          "reviewer_secret": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reviewer_url",
+          "reviewer_secret"
+        ]
+      },
+      "RoomSession": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "room",
+          "session"
+        ]
+      },
+      "SyncSettings": {
+        "type": "object",
+        "properties": {
+          "batch_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_batch_updates": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_batch_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "pending_warning_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "batch_interval_ms",
+          "max_batch_updates",
+          "max_batch_bytes",
+          "pending_warning_ms"
+        ]
+      },
+      "RoomLimits": {
+        "type": "object",
+        "properties": {
+          "max_document_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_participants": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_selections_per_client": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "max_document_bytes",
+          "max_participants",
+          "max_selections_per_client"
+        ]
+      },
+      "PresenceSettings": {
+        "type": "object",
+        "properties": {
+          "update_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "heartbeat_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ttl_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "update_interval_ms",
+          "heartbeat_interval_ms",
+          "ttl_ms"
+        ]
+      },
+      "HistorySettings": {
+        "type": "object",
+        "properties": {
+          "snapshot_every_revisions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "group_pause_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "group_max_age_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "snapshot_every_revisions",
+          "group_pause_ms",
+          "group_max_age_ms"
+        ]
+      },
+      "AnalyticsSettings": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "large_addition_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "large_paste_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "rapid_input_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "rapid_input_window_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "large_deletion_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "inactivity_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "large_addition_chars",
+          "large_paste_chars",
+          "rapid_input_chars",
+          "rapid_input_window_ms",
+          "large_deletion_ratio",
+          "inactivity_ms"
+        ]
+      },
+      "RoomSettings": {
+        "type": "object",
+        "properties": {
+          "settings_schema_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "settings_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "policy_id": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "changes_format": {
+            "type": "string",
+            "enum": [
+              "codemirror.changeset.v1"
+            ]
+          },
+          "allowed_languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "plaintext",
+                "python",
+                "go",
+                "javascript",
+                "typescript",
+                "java",
+                "cpp",
+                "sql",
+                "json",
+                "markdown"
+              ]
+            }
+          },
+          "default_language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ]
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncSettings"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/RoomLimits"
+          },
+          "presence": {
+            "$ref": "#/components/schemas/PresenceSettings"
+          },
+          "history": {
+            "$ref": "#/components/schemas/HistorySettings"
+          },
+          "analytics": {
+            "$ref": "#/components/schemas/AnalyticsSettings"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Only review sessions receive history and analytics.",
+        "required": [
+          "settings_schema_version",
+          "settings_revision",
+          "policy_id",
+          "protocol_version",
+          "changes_format",
+          "allowed_languages",
+          "default_language",
+          "sync",
+          "limits",
+          "presence"
+        ]
+      },
+      "Bootstrap": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "initial_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "initial_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "room": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "document": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/RoomSettings"
+          },
+          "rights": {
+            "$ref": "#/components/schemas/Rights"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client_id",
+          "initial_revision",
+          "initial_event_seq",
+          "room",
+          "document",
+          "settings",
+          "rights"
+        ]
+      },
+      "RenameRequest": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "display_name"
+        ]
+      },
+      "RenameResponse": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "display_name",
+          "event_seq"
+        ]
+      },
+      "LanguageRequest": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ]
+          },
+          "expected_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "language",
+          "expected_event_seq"
+        ]
+      },
+      "Edit": {
+        "type": "object",
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/ChangeSet"
+          },
+          "input_kind": {
+            "type": "string",
+            "enum": [
+              "typing",
+              "paste",
+              "drop",
+              "completion",
+              "undo",
+              "redo",
+              "ime",
+              "unknown"
+            ]
+          },
+          "client_elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "internal_copy_hint": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "changes"
+        ]
+      },
+      "EditPush": {
+        "type": "object",
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Edit"
+            },
+            "minItems": 1
+          },
+          "delivery_hint": {
+            "type": "string",
+            "enum": [
+              "live",
+              "backlog"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "batch_id",
+          "client_id",
+          "base_revision",
+          "updates"
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "batch_id",
+          "client_id",
+          "original_base_revision",
+          "base_revision",
+          "last_revision",
+          "event_seq"
+        ]
+      },
+      "CanonicalEdit": {
+        "type": "object",
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Edit"
+            },
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "base_revision",
+          "last_revision",
+          "client_id",
+          "participant_id",
+          "batch_id",
+          "updates"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "room.created",
+              "edit.accepted",
+              "document.language_changed",
+              "participant.renamed",
+              "room.closed",
+              "event.redacted"
+            ]
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "payload": {
+            "description": "Payload depends on type. Edit events use CanonicalEdit.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanonicalEdit"
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "event_seq",
+          "type",
+          "recorded_at",
+          "payload"
+        ]
+      },
+      "SyncPage": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "next_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "head_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "head_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "events",
+          "next_event_seq",
+          "head_revision",
+          "head_event_seq",
+          "has_more"
+        ]
+      },
+      "Selection": {
+        "type": "object",
+        "properties": {
+          "anchor": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "anchor",
+          "head"
+        ]
+      },
+      "PresenceUpdate": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "presence_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Selection"
+            }
+          },
+          "primary": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client_id",
+          "presence_seq",
+          "revision",
+          "selections",
+          "primary"
+        ]
+      },
+      "PresenceEntry": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/PresenceUpdate"
+          },
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client",
+          "participant_id",
+          "display_name"
+        ]
+      },
+      "PresenceSnapshot": {
+        "type": "object",
+        "properties": {
+          "participant_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceEntry"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "participant_count",
+          "clients"
+        ]
+      },
+      "CloseResult": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "closed"
+            ]
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "closed_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "final_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "final_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "room_id",
+          "status",
+          "closed_at",
+          "closed_by",
+          "final_revision",
+          "final_event_seq"
+        ]
+      },
+      "HistoryBoundary": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "through_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "cursor_move",
+              "disconnect"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client_id",
+          "through_revision",
+          "reason"
+        ]
+      },
+      "HistoryGroup": {
+        "type": "object",
+        "properties": {
+          "first_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "author": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "op_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "end_reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "first_revision",
+          "last_revision",
+          "author",
+          "type",
+          "started_at",
+          "ended_at",
+          "added",
+          "deleted",
+          "op_count",
+          "end_reason"
+        ]
+      },
+      "PendingGroup": {
+        "type": "object",
+        "properties": {
+          "first_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "author": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "op_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "first_revision",
+          "last_revision",
+          "author",
+          "type",
+          "started_at",
+          "updated_at",
+          "added",
+          "deleted",
+          "op_count"
+        ]
+      },
+      "GroupsPage": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryGroup"
+            }
+          },
+          "pending_group": {
+            "type": "object",
+            "properties": {
+              "first_revision": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "last_revision": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "author": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC RFC 3339"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC RFC 3339"
+              },
+              "added": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "deleted": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "op_count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "first_revision",
+              "last_revision",
+              "author",
+              "type",
+              "started_at",
+              "updated_at",
+              "added",
+              "deleted",
+              "op_count"
+            ],
+            "nullable": true
+          },
+          "next_after_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "through_event_seq",
+          "groups",
+          "pending_group",
+          "next_after_revision",
+          "has_more"
+        ]
+      },
+      "EventsPage": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "next_after_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "through_event_seq",
+          "events",
+          "next_after_event_seq",
+          "has_more"
+        ]
+      },
+      "RevisionEntry": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "author": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "event_seq",
+          "author",
+          "recorded_at",
+          "added",
+          "deleted"
+        ]
+      },
+      "RevisionsPage": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RevisionEntry"
+            }
+          },
+          "next_after_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "through_event_seq",
+          "revisions",
+          "next_after_revision",
+          "has_more"
+        ]
+      },
+      "DiffChunk": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "equal",
+              "insert",
+              "delete"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "text"
+        ]
+      },
+      "Diff": {
+        "type": "object",
+        "properties": {
+          "from_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "to_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "chunks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffChunk"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from_revision",
+          "to_revision",
+          "chunks"
+        ]
+      },
+      "TimelineBucket": {
+        "type": "object",
+        "properties": {
+          "first_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "char_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "first_revision",
+          "last_revision",
+          "started_at",
+          "ended_at",
+          "added",
+          "deleted",
+          "char_count"
+        ]
+      },
+      "Marker": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "first_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "last_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "first_revision",
+          "last_revision",
+          "recorded_at",
+          "details"
+        ]
+      },
+      "Analytics": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "algorithm_version": {
+            "type": "string"
+          },
+          "time_basis": {
+            "type": "string"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/AnalyticsSettings"
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineBucket"
+            }
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Marker"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "through_event_seq",
+          "algorithm_version",
+          "time_basis",
+          "thresholds",
+          "buckets",
+          "markers"
+        ]
+      },
+      "PortableChange": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "insert": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "insert"
+        ]
+      },
+      "PortableEdit": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortableChange"
+            }
+          },
+          "input_kind": {
+            "type": "string"
+          },
+          "input_kind_source": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "changes",
+          "input_kind",
+          "input_kind_source"
+        ]
+      },
+      "HistoryCut": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "through_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "room_status_at_cut": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "through_event_seq",
+          "through_revision",
+          "room_status_at_cut"
+        ]
+      },
+      "RosterEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "initial_display_name": {
+            "type": "string"
+          },
+          "display_name_at_cut": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "initial_display_name",
+          "display_name_at_cut"
+        ]
+      },
+      "ExportDocument": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "text": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "text",
+          "language"
+        ]
+      },
+      "ExportEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor_role": {
+            "type": "string",
+            "enum": [
+              "participant",
+              "reviewer",
+              "delegated_reviewer"
+            ]
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortableEdit"
+            }
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "recorded_at"
+        ]
+      },
+      "HistoryExport": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "potampad-history"
+            ]
+          },
+          "format_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "position_encoding": {
+            "type": "string",
+            "enum": [
+              "utf-16"
+            ]
+          },
+          "line_ending": {
+            "type": "string",
+            "enum": [
+              "LF"
+            ]
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "cut": {
+            "$ref": "#/components/schemas/HistoryCut"
+          },
+          "room": {
+            "type": "object",
+            "properties": {
+              "alias": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                "description": "Canonical room alias"
+              }
+            },
+            "required": [
+              "alias"
+            ]
+          },
+          "policy": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterEntry"
+            }
+          },
+          "initial_document": {
+            "$ref": "#/components/schemas/ExportDocument"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportEvent"
+            }
+          },
+          "final_document": {
+            "$ref": "#/components/schemas/ExportDocument"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "format_version",
+          "position_encoding",
+          "line_ending",
+          "exported_at",
+          "cut",
+          "room",
+          "policy",
+          "participants",
+          "initial_document",
+          "events",
+          "final_document"
+        ]
+      },
+      "AdminLogin": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token"
+        ]
+      },
+      "AdminSession": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "expires_at"
+        ]
+      },
+      "Overrides": {
+        "type": "object",
+        "properties": {
+          "creation.public_creation_enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "room_defaults.policy_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "room_defaults.default_language": {
+            "type": "string",
+            "enum": [
+              "plaintext",
+              "python",
+              "go",
+              "javascript",
+              "typescript",
+              "java",
+              "cpp",
+              "sql",
+              "json",
+              "markdown"
+            ],
+            "nullable": true
+          },
+          "room_defaults.allowed_languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "plaintext",
+                "python",
+                "go",
+                "javascript",
+                "typescript",
+                "java",
+                "cpp",
+                "sql",
+                "json",
+                "markdown"
+              ]
+            },
+            "nullable": true
+          },
+          "room_defaults.ttl": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.max_document_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.max_participants": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.max_selections_per_client": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.sync.batch_interval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.sync.max_batch_updates": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.sync.max_batch_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.sync.pending_warning": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.history.snapshot_every_revisions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.history.group_pause": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.history.group_max_age": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.presence.update_interval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.presence.heartbeat_interval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.presence.ttl": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.analytics.version": {
+            "type": "string",
+            "nullable": true
+          },
+          "room_defaults.analytics.large_addition_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.analytics.large_paste_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.analytics.rapid_input_chars": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.analytics.rapid_input_window": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          },
+          "room_defaults.analytics.large_deletion_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "room_defaults.analytics.inactivity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Dotted TOML field names. Null resets to the lower layer. Duration overrides use milliseconds."
+      },
+      "AdminSettings": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "values": {
+            "type": "object",
+            "properties": {
+              "creation.public_creation_enabled": {
+                "type": "boolean"
+              },
+              "room_defaults.policy_id": {
+                "type": "string"
+              },
+              "room_defaults.default_language": {
+                "type": "string",
+                "enum": [
+                  "plaintext",
+                  "python",
+                  "go",
+                  "javascript",
+                  "typescript",
+                  "java",
+                  "cpp",
+                  "sql",
+                  "json",
+                  "markdown"
+                ]
+              },
+              "room_defaults.allowed_languages": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "plaintext",
+                    "python",
+                    "go",
+                    "javascript",
+                    "typescript",
+                    "java",
+                    "cpp",
+                    "sql",
+                    "json",
+                    "markdown"
+                  ]
+                }
+              },
+              "room_defaults.ttl": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.max_document_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.max_participants": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.max_selections_per_client": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.sync.batch_interval": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.sync.max_batch_updates": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.sync.max_batch_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.sync.pending_warning": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.history.snapshot_every_revisions": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.history.group_pause": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.history.group_max_age": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.presence.update_interval": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.presence.heartbeat_interval": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.presence.ttl": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.analytics.version": {
+                "type": "string"
+              },
+              "room_defaults.analytics.large_addition_chars": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.analytics.large_paste_chars": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.analytics.rapid_input_chars": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.analytics.rapid_input_window": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "room_defaults.analytics.large_deletion_ratio": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "room_defaults.analytics.inactivity": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "creation.public_creation_enabled",
+              "room_defaults.policy_id",
+              "room_defaults.default_language",
+              "room_defaults.allowed_languages",
+              "room_defaults.ttl",
+              "room_defaults.max_document_bytes",
+              "room_defaults.max_participants",
+              "room_defaults.max_selections_per_client",
+              "room_defaults.sync.batch_interval",
+              "room_defaults.sync.max_batch_updates",
+              "room_defaults.sync.max_batch_bytes",
+              "room_defaults.sync.pending_warning",
+              "room_defaults.history.snapshot_every_revisions",
+              "room_defaults.history.group_pause",
+              "room_defaults.history.group_max_age",
+              "room_defaults.presence.update_interval",
+              "room_defaults.presence.heartbeat_interval",
+              "room_defaults.presence.ttl",
+              "room_defaults.analytics.version",
+              "room_defaults.analytics.large_addition_chars",
+              "room_defaults.analytics.large_paste_chars",
+              "room_defaults.analytics.rapid_input_chars",
+              "room_defaults.analytics.rapid_input_window",
+              "room_defaults.analytics.large_deletion_ratio",
+              "room_defaults.analytics.inactivity"
+            ]
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "default",
+                "environment",
+                "toml",
+                "admin"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "values",
+          "sources"
+        ]
+      },
+      "AdminSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/Overrides"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "expected_version",
+          "overrides"
+        ]
+      },
+      "RoomSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Canonical room alias"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC RFC 3339"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "alias",
+          "status",
+          "created_at",
+          "last_activity_at",
+          "revision"
+        ]
+      },
+      "AdminRoomPage": {
+        "type": "object",
+        "properties": {
+          "rooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomSummary"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "rooms",
+          "next_cursor"
+        ]
+      },
+      "AdminReview": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "room_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "room",
+          "session",
+          "room_url"
+        ]
+      },
+      "WSEditPush": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "edit.push"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/EditPush"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "request_id",
+          "payload"
+        ]
+      },
+      "WSPresenceUpdate": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "presence.update"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/PresenceUpdate"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "request_id",
+          "payload"
+        ]
+      },
+      "WSReceipt": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "edit.receipt"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "request_id",
+          "payload"
+        ]
+      },
+      "EphemeralEvent": {
+        "type": "object",
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "presence.updated",
+              "presence.joined",
+              "presence.left",
+              "heartbeat",
+              "session.role_changed",
+              "access.closed"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "type",
+          "payload"
+        ]
+      }
     }
   }
 }
