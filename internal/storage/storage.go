@@ -21,8 +21,9 @@ import (
 var migrationFiles embed.FS
 
 const (
-	sqliteDriver        = "sqlite"
-	sqliteDirectoryMode = 0o700
+	sqliteDriver         = "sqlite"
+	sqliteDirectoryMode  = 0o700
+	sqliteMaxConnections = 4
 )
 
 var errDatabase = errors.New("database initialization failed")
@@ -44,6 +45,7 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 		q.Add("_pragma", "foreign_keys(1)")
 		q.Add("_pragma", "busy_timeout(5000)")
 		q.Add("_pragma", "journal_mode(WAL)")
+		q.Set("_txlock", "immediate")
 		u.RawQuery = q.Encode()
 		dsn = u.String()
 	}
@@ -52,7 +54,7 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 		return nil, errDatabase
 	}
 	if cfg.Driver == sqliteDriver {
-		db.SetMaxOpenConns(1)
+		db.SetMaxOpenConns(sqliteMaxConnections)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		return nil, errors.Join(errDatabase, db.Close())
@@ -60,7 +62,7 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 	return db, nil
 }
 
-// Migrate applies embedded dialect-specific migrations. No business writes yet.
+// Migrate applies the embedded migrations for the selected database.
 func Migrate(ctx context.Context, db *sql.DB, driver string) error {
 	dialect := goose.Dialect("postgres")
 	if driver == sqliteDriver {

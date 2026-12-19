@@ -1,0 +1,216 @@
+package storage
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"example.com/potampad/backend/internal/settings"
+	"go.uber.org/zap"
+)
+
+var (
+	ErrAliasTaken   = errors.New("room alias is taken")
+	ErrInvalidRoom  = errors.New("invalid room properties")
+	ErrRoomNotFound = errors.New("room not found")
+)
+
+type Rooms struct {
+	driver string
+	logger *zap.Logger
+	db     *sql.DB
+}
+
+func NewRooms(driver string, logger *zap.Logger, db *sql.DB) *Rooms {
+	return &Rooms{driver: driver, logger: logger.Named("rooms"), db: db}
+}
+
+type CreateInput struct {
+	Alias, Language, DisplayName  string
+	Policy                        settings.Policy
+	ReviewerDigest, SessionDigest [sha256.Size]byte
+	SessionTTL                    time.Duration
+}
+
+type Room struct {
+	ID, Alias, Status     string
+	ReviewerID, SessionID string
+	CreatedAt             time.Time
+	Revision, EventSeq    int64
+}
+
+// Create stores the alias reservation, complete policy snapshot, creator
+// access, initial head, and creation event atomically.
+func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
+	policy, err := settings.Resolve(in.Policy, nil)
+	if err != nil {
+		return Room{}, fmt.Errorf("validate room policy: %w", err)
+	}
+	if in.Alias == "" || in.DisplayName == "" || in.SessionTTL <= 0 || !slices.Contains(policy.AllowedLanguages, in.Language) {
+		return Room{}, ErrInvalidRoom
+	}
+	policyJSON, err := json.Marshal(policy)
+	if err != nil {
+		return Room{}, fmt.Errorf("encode policy snapshot: %w", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	room := Room{
+		ID: newUUID(now), Alias: in.Alias, Status: "open", ReviewerID: newUUID(now), SessionID: newUUID(now),
+		CreatedAt: now, EventSeq: 1,
+	}
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return Room{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := reserveAlias(ctx, tx, room.Alias); err != nil {
+		return Room{}, err
+	}
+	if err := s.persistRoom(ctx, tx, room, in, string(policyJSON)); err != nil {
+		return Room{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Room{}, fmt.Errorf("commit room creation: %w", err)
+	}
+	s.logger.Debug("room created", zap.String("room_id", room.ID))
+	return room, nil
+}
+
+func (s *Rooms) beginWrite(ctx context.Context) (*sql.Tx, error) {
+	var options *sql.TxOptions
+	if s.driver != sqliteDriver {
+		options = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := s.db.BeginTx(ctx, options)
+	if err != nil {
+		return nil, fmt.Errorf("begin room write: %w", err)
+	}
+	return tx, nil
+}
+
+func reserveAlias(ctx context.Context, tx *sql.Tx, alias string) error {
+	result, err := tx.ExecContext(ctx, "INSERT INTO reserved_aliases(alias) VALUES($1) ON CONFLICT(alias) DO NOTHING", alias)
+	if err != nil {
+		return fmt.Errorf("reserve alias: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check alias reservation: %w", err)
+	}
+	if count == 0 {
+		return ErrAliasTaken
+	}
+	return nil
+}
+
+func (s *Rooms) persistRoom(ctx context.Context, tx *sql.Tx, room Room, in CreateInput, policyJSON string) error {
+	now := s.timestamp(room.CreatedAt)
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO rooms(id,alias,status,reviewer_secret_hash,created_at,last_activity_at)
+VALUES($1,$2,'open',$3,$4,$4)`, room.ID, room.Alias, in.ReviewerDigest[:], now); err != nil {
+		return fmt.Errorf("insert room: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO room_settings(room_id,schema_version,policy_id,policy_json,created_at)
+VALUES($1,$2,$3,$4,$5)`, room.ID, in.Policy.SchemaVersion, in.Policy.PolicyID, policyJSON, now); err != nil {
+		return fmt.Errorf("insert policy snapshot: %w", err)
+	}
+	if err := s.persistCreator(ctx, tx, room, in); err != nil {
+		return err
+	}
+	return s.initializeDocument(ctx, tx, room, in.Language)
+}
+
+func (s *Rooms) persistCreator(ctx context.Context, tx *sql.Tx, room Room, in CreateInput) error {
+	now := s.timestamp(room.CreatedAt)
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO participants(id,room_id,role,initial_display_name,display_name,joined_at)
+VALUES($1,$2,'reviewer',$3,$3,$4)`, room.ReviewerID, room.ID, in.DisplayName, now); err != nil {
+		return fmt.Errorf("insert room creator: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO sessions(id,room_id,participant_id,token_hash,created_at,expires_at)
+VALUES($1,$2,$3,$4,$5,$6)`, room.SessionID, room.ID, room.ReviewerID, in.SessionDigest[:], now,
+		s.timestamp(room.CreatedAt.Add(in.SessionTTL))); err != nil {
+		return fmt.Errorf("insert creator session: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO reviewer_grants(room_id,secret_hash,created_at) VALUES($1,$2,$3)`, room.ID, in.ReviewerDigest[:], now); err != nil {
+		return fmt.Errorf("insert reviewer grant: %w", err)
+	}
+	return nil
+}
+
+func (s *Rooms) initializeDocument(ctx context.Context, tx *sql.Tx, room Room, language string) error {
+	now := s.timestamp(room.CreatedAt)
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO document_heads(room_id,revision,event_seq,content,language,length_utf16,char_count,size_bytes,line_count)
+VALUES($1,0,1,'',$2,0,0,0,1)`, room.ID, language); err != nil {
+		return fmt.Errorf("insert document head: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,0,'',$2)`, room.ID, now); err != nil {
+		return fmt.Errorf("insert initial snapshot: %w", err)
+	}
+	event, _ := json.Marshal(map[string]string{"initial_language": language})
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO room_events(room_id,seq,event_type,participant_id,actor_role_at_event,recorded_at,payload)
+VALUES($1,1,'room.created',$2,'reviewer',$3,$4)`, room.ID, room.ReviewerID, now, string(event)); err != nil {
+		return fmt.Errorf("insert room creation event: %w", err)
+	}
+	return nil
+}
+
+// lockRoom serializes mutations beyond creation. SQLite begins its write
+// transaction with the writer lock already held.
+func (s *Rooms) lockRoom(ctx context.Context, tx *sql.Tx, id string) error {
+	const selectRoom = "SELECT 1 FROM rooms WHERE id=$1"
+	query := selectRoom + " FOR UPDATE"
+	if s.driver == sqliteDriver {
+		query = selectRoom
+	}
+	var found int
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&found); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrRoomNotFound
+		}
+		return fmt.Errorf("lock room: %w", err)
+	}
+	return nil
+}
+
+const sqliteTimestampLayout = "2006-01-02T15:04:05.000000Z"
+
+func (s *Rooms) timestamp(t time.Time) any {
+	if s.driver == sqliteDriver {
+		return t.UTC().Format(sqliteTimestampLayout)
+	}
+	return t.UTC()
+}
+
+func newUUID(now time.Time) string {
+	const (
+		version     = 0x70
+		variant     = 0x80
+		versionMask = 0x0f
+		variantMask = 0x3f
+	)
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	milliseconds := uint64(now.UnixMilli())
+	for i := 5; i >= 0; i-- {
+		id[i] = byte(milliseconds)
+		milliseconds >>= 8
+	}
+	id[6] = id[6]&versionMask | version
+	id[8] = id[8]&variantMask | variant
+	raw := hex.EncodeToString(id[:])
+	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+}

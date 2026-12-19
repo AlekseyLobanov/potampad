@@ -1,0 +1,220 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/settings"
+	"go.uber.org/zap"
+)
+
+func TestRoomContract(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			t.Run("concurrent alias reservation", func(t *testing.T) {
+				checkRoomCreate(t, store, db)
+			})
+			t.Run("roll back room and reservation", func(t *testing.T) {
+				checkRoomRollback(t, store, db)
+			})
+			t.Run("foreign keys and write lock", func(t *testing.T) {
+				checkRoomLock(t, store, db, driver)
+			})
+		})
+	}
+}
+
+func openRoomContractDB(t *testing.T, driver string) *sql.DB {
+	t.Helper()
+	var cfg config.Database
+	cfg.Driver = driver
+	if driver == "postgres" {
+		cfg.DSN = os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
+		if cfg.DSN == "" {
+			t.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
+		}
+	} else {
+		cfg.SQLitePath = filepath.Join(t.TempDir(), "contract.db")
+	}
+	db, err := Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for range 2 {
+		if err := Migrate(t.Context(), db, driver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func roomInput(name string) CreateInput {
+	return CreateInput{
+		Alias: name, Language: "python", DisplayName: "Creator",
+		Policy: settings.DefaultPolicy(), ReviewerDigest: sha256.Sum256([]byte("review-" + name)),
+		SessionDigest: sha256.Sum256([]byte("session-" + name)), SessionTTL: time.Hour,
+	}
+}
+
+func checkRoomCreate(t *testing.T, store *Rooms, db *sql.DB) {
+	t.Helper()
+	name := "race-" + newUUID(time.Now())
+	in := roomInput(name)
+	var race sync.WaitGroup
+	errs := make(chan error, 2)
+	created := make(chan Room, 2)
+	for _, tag := range []string{"a", "b"} {
+		race.Go(func() {
+			input := in
+			input.SessionDigest = sha256.Sum256([]byte(name + tag))
+			room, err := store.Create(t.Context(), input)
+			errs <- err
+			if err == nil {
+				created <- room
+			}
+		})
+	}
+	race.Wait()
+	close(errs)
+	var won, conflicts int
+	for err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, ErrAliasTaken):
+			conflicts++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if won != 1 || conflicts != 1 {
+		t.Fatalf("create successes = %d, conflicts = %d", won, conflicts)
+	}
+	room := <-created
+	if room.Alias != name || room.EventSeq != 1 || room.Revision != 0 || !isV7(room.ID) || !isV7(room.ReviewerID) || !isV7(room.SessionID) {
+		t.Fatalf("invalid room: %+v", room)
+	}
+	in.Policy.AllowedLanguages[0] = "changed"
+	verifyInitialState(t, db, room)
+}
+
+func verifyInitialState(t *testing.T, db *sql.DB, room Room) {
+	t.Helper()
+	var raw []byte
+	err := db.QueryRowContext(t.Context(), "SELECT policy_json FROM room_settings WHERE room_id=$1", room.ID).Scan(&raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy settings.Policy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if policy.AllowedLanguages[0] != "plaintext" || policy.SchemaVersion != settings.SchemaVersion {
+		t.Fatalf("wrong policy snapshot: %+v", policy)
+	}
+	var snapshots, head, creation int
+	err = db.QueryRowContext(t.Context(), `
+SELECT (SELECT COUNT(*) FROM snapshots WHERE room_id=$1 AND revision=0),
+       (SELECT COUNT(*) FROM document_heads WHERE room_id=$1 AND revision=0 AND event_seq=1),
+       (SELECT COUNT(*) FROM room_events WHERE room_id=$1 AND seq=1 AND event_type='room.created')`, room.ID).Scan(&snapshots, &head, &creation)
+	if err != nil || snapshots != 1 || head != 1 || creation != 1 {
+		t.Fatalf("initial state: snapshot=%d head=%d event=%d err=%v", snapshots, head, creation, err)
+	}
+}
+
+func checkRoomRollback(t *testing.T, store *Rooms, db *sql.DB) {
+	t.Helper()
+	in := roomInput("rollback-" + newUUID(time.Now()))
+	if _, err := store.Create(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	in.Alias += "-retry"
+	if _, err := store.Create(t.Context(), in); err == nil || errors.Is(err, ErrAliasTaken) {
+		t.Fatalf("expected session digest collision: %v", err)
+	}
+	var count int
+	err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM rooms WHERE alias=$1", in.Alias).Scan(&count)
+	if err != nil || count != 0 {
+		t.Fatalf("partially committed room: %d %v", count, err)
+	}
+	in.SessionDigest = sha256.Sum256([]byte(in.Alias))
+	if _, err := store.Create(t.Context(), in); err != nil {
+		t.Fatalf("rolled-back alias was reserved: %v", err)
+	}
+}
+
+func checkRoomLock(t *testing.T, store *Rooms, db *sql.DB, driver string) {
+	t.Helper()
+	ctx := t.Context()
+	room, err := store.Create(ctx, roomInput("lock-"+newUUID(time.Now())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := store.lockRoom(ctx, tx, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Close() }()
+	if driver == "sqlite" {
+		assertSQLiteLock(ctx, t, second)
+	} else {
+		assertPostgresLock(ctx, t, second, room.ID)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	unknownID := newUUID(time.Now())
+	if _, err := second.ExecContext(ctx, `
+INSERT INTO snapshots(room_id, revision, content, created_at) VALUES($1, 0, '', $2)`, unknownID, time.Now().UTC()); err == nil {
+		t.Fatal("foreign key enforced only on initial connection, or not at all")
+	}
+}
+
+func assertSQLiteLock(ctx context.Context, t *testing.T, conn *sql.Conn) {
+	t.Helper()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		t.Fatal("first SQLite transaction did not reserve the writer lock")
+	}
+}
+
+func assertPostgresLock(ctx context.Context, t *testing.T, conn *sql.Conn, id string) {
+	t.Helper()
+	var value string
+	err := conn.QueryRowContext(ctx, "SELECT id FROM rooms WHERE id=$1 FOR UPDATE NOWAIT", id).Scan(&value)
+	if err == nil || !strings.Contains(err.Error(), "55P03") {
+		t.Fatalf("expected PostgreSQL lock contention: %v", err)
+	}
+}
+
+func isV7(id string) bool {
+	return len(id) == 36 && id[14] == '7' && strings.ContainsRune("89ab", rune(id[19]))
+}

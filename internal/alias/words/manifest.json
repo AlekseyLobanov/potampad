@@ -1,0 +1,11 @@
+{
+  "id": "en-common-v1",
+  "source": "https://www.eff.org/files/2016/09/08/eff_short_wordlist_1.txt",
+  "source_name": "EFF Short Wordlist #1",
+  "source_sha256": "8f5ca830b8bffb6fe39c9736c024a00a6a6411adb3f83a9be8bfeeb6e067ae69",
+  "license": "CC-BY-4.0",
+  "filter": "Preserve source order, strip dice-roll codes, and exclude non-letter entries and gore from user-visible aliases",
+  "minimum_word_length": 3,
+  "maximum_word_length": 5,
+  "count": 1294
+}

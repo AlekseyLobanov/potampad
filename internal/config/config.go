@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/settings"
 	"github.com/spf13/viper"
 )
@@ -185,9 +186,14 @@ func (cfg Config) validateRuntime() error {
 	default:
 		return fmt.Errorf("unsupported database driver: %w", errInvalidConfig)
 	}
-	if cfg.Alias.WordCount < 1 || cfg.Alias.MinLength < 1 || cfg.Alias.MaxLength < cfg.Alias.MinLength ||
-		cfg.Alias.GenerationAttempts < 1 || cfg.Reviewer.SecretLength < minimumReviewerSecretLength {
-		return fmt.Errorf("alias or reviewer limits: %w", errInvalidConfig)
+	if cfg.Alias.GenerationAttempts < 1 || cfg.Reviewer.SecretLength < minimumReviewerSecretLength {
+		return fmt.Errorf("alias generation or reviewer limits: %w", errInvalidConfig)
+	}
+	if _, err := alias.NewGenerator(alias.Rules{
+		WordlistID: cfg.Alias.WordlistID, WordCount: cfg.Alias.WordCount,
+		MinLength: cfg.Alias.MinLength, MaxLength: cfg.Alias.MaxLength,
+	}); err != nil {
+		return fmt.Errorf("alias configuration: %w", err)
 	}
 	return nil
 }
