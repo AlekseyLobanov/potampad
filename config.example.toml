@@ -14,6 +14,13 @@ sqlite_path = "./data/potampad.db"
 
 auto_migrate = false
 
+# An explicit TOML value overrides its POTAMPAD_ environment fallback.
+[admin]
+# token_file = "/run/secrets/potampad_admin_token"
+
+[creation]
+public_creation_enabled = true
+
 [alias]
 allow_custom = true
 wordlist_id = "en-common-v1"
@@ -29,6 +36,7 @@ secret_length = 20
 policy_id = "default-v1"
 default_language = "python"
 allowed_languages = ["plaintext", "python", "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"]
+ttl = "168h"
 max_participants = 32
 max_document_bytes = 262144
 max_selections_per_client = 8
@@ -41,6 +49,8 @@ pending_warning = "2s"
 
 [room_defaults.history]
 snapshot_every_revisions = 256
+group_pause = "1s"
+group_max_age = "60s"
 
 [room_defaults.presence]
 update_interval = "100ms"
@@ -51,8 +61,8 @@ ttl = "45s"
 version = "heuristics.v1"
 large_addition_chars = 200
 large_paste_chars = 200
-rapid_input_chars = 150
-rapid_input_window = "3s"
+rapid_input_chars = 80
+rapid_input_window = "1000ms"
 large_deletion_ratio = 0.3
 inactivity = "120s"
 

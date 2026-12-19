@@ -1,0 +1,259 @@
+package settings
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+)
+
+const SchemaVersion = 1
+
+var ErrInvalidPolicy = errors.New("invalid room policy")
+
+// Policy is the server-side snapshot for a single room. Durations use Go's
+// native time.Duration. Administrative override values use integer milliseconds.
+type Policy struct {
+	SchemaVersion          int           `mapstructure:"-"`
+	PolicyID               string        `mapstructure:"policy_id"`
+	DefaultLanguage        string        `mapstructure:"default_language"`
+	AllowedLanguages       []string      `mapstructure:"allowed_languages"`
+	TTL                    time.Duration `mapstructure:"ttl"`
+	MaxParticipants        int           `mapstructure:"max_participants"`
+	MaxDocumentBytes       int           `mapstructure:"max_document_bytes"`
+	MaxSelectionsPerClient int           `mapstructure:"max_selections_per_client"`
+	Sync                   Sync          `mapstructure:"sync"`
+	History                History       `mapstructure:"history"`
+	Presence               Presence      `mapstructure:"presence"`
+	Analytics              Analytics     `mapstructure:"analytics"`
+}
+
+type Sync struct {
+	BatchInterval   time.Duration `mapstructure:"batch_interval"`
+	MaxBatchUpdates int           `mapstructure:"max_batch_updates"`
+	MaxBatchBytes   int           `mapstructure:"max_batch_bytes"`
+	PendingWarning  time.Duration `mapstructure:"pending_warning"`
+}
+
+type History struct {
+	SnapshotEveryRevisions int           `mapstructure:"snapshot_every_revisions"`
+	GroupPause             time.Duration `mapstructure:"group_pause"`
+	GroupMaxAge            time.Duration `mapstructure:"group_max_age"`
+}
+
+type Presence struct {
+	UpdateInterval    time.Duration `mapstructure:"update_interval"`
+	HeartbeatInterval time.Duration `mapstructure:"heartbeat_interval"`
+	TTL               time.Duration `mapstructure:"ttl"`
+}
+
+type Analytics struct {
+	Version            string        `mapstructure:"version"`
+	LargeAdditionChars int           `mapstructure:"large_addition_chars"`
+	LargePasteChars    int           `mapstructure:"large_paste_chars"`
+	RapidInputChars    int           `mapstructure:"rapid_input_chars"`
+	RapidInputWindow   time.Duration `mapstructure:"rapid_input_window"`
+	LargeDeletionRatio float64       `mapstructure:"large_deletion_ratio"`
+	Inactivity         time.Duration `mapstructure:"inactivity"`
+}
+
+const (
+	defaultRoomTTL           = 7 * 24 * time.Hour
+	defaultMaxParticipants   = 32
+	defaultMaxDocumentBytes  = 262144
+	defaultMaxSelections     = 8
+	defaultBatchInterval     = 250 * time.Millisecond
+	defaultMaxBatchUpdates   = 64
+	defaultMaxBatchBytes     = 1048576
+	defaultPendingWarning    = 2 * time.Second
+	defaultSnapshotInterval  = 256
+	defaultPresenceInterval  = 100 * time.Millisecond
+	defaultHeartbeatInterval = 15 * time.Second
+	defaultPresenceTTL       = 45 * time.Second
+	defaultLargeAddition     = 200
+	defaultLargePaste        = 200
+	defaultRapidInput        = 80
+	defaultDeletionRatio     = 0.3
+	defaultInactivity        = 2 * time.Minute
+)
+
+func DefaultPolicy() Policy {
+	return Policy{
+		SchemaVersion:          SchemaVersion,
+		PolicyID:               "default-v1",
+		DefaultLanguage:        "python",
+		AllowedLanguages:       supportedLanguages(),
+		TTL:                    defaultRoomTTL,
+		MaxParticipants:        defaultMaxParticipants,
+		MaxDocumentBytes:       defaultMaxDocumentBytes,
+		MaxSelectionsPerClient: defaultMaxSelections,
+		Sync: Sync{
+			BatchInterval:   defaultBatchInterval,
+			MaxBatchUpdates: defaultMaxBatchUpdates,
+			MaxBatchBytes:   defaultMaxBatchBytes,
+			PendingWarning:  defaultPendingWarning,
+		},
+		History: History{
+			SnapshotEveryRevisions: defaultSnapshotInterval,
+			GroupPause:             time.Second,
+			GroupMaxAge:            time.Minute,
+		},
+		Presence: Presence{
+			UpdateInterval:    defaultPresenceInterval,
+			HeartbeatInterval: defaultHeartbeatInterval,
+			TTL:               defaultPresenceTTL,
+		},
+		Analytics: Analytics{
+			Version:            "heuristics.v1",
+			LargeAdditionChars: defaultLargeAddition,
+			LargePasteChars:    defaultLargePaste,
+			RapidInputChars:    defaultRapidInput,
+			RapidInputWindow:   time.Second,
+			LargeDeletionRatio: defaultDeletionRatio,
+			Inactivity:         defaultInactivity,
+		},
+	}
+}
+
+// Overrides uses the dotted TOML names of editable fields. A null value
+// inherits the lower-priority source. Unknown fields are rejected.
+type Overrides map[string]json.RawMessage
+
+func Resolve(base Policy, overrides Overrides) (Policy, error) {
+	base.AllowedLanguages = slices.Clone(base.AllowedLanguages)
+	fields := base.fields()
+	for key, raw := range overrides {
+		field, ok := fields[key]
+		if !ok {
+			return Policy{}, fmt.Errorf("unknown field %q: %w", key, ErrInvalidPolicy)
+		}
+		if err := decodeOverride(raw, field); err != nil {
+			return Policy{}, fmt.Errorf("override %q: %w", key, err)
+		}
+	}
+	if err := base.validate(); err != nil {
+		return Policy{}, err
+	}
+	return base, nil
+}
+
+func decodeOverride(raw json.RawMessage, field any) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	if duration, ok := field.(*time.Duration); ok {
+		var ms int64
+		if err := json.Unmarshal(raw, &ms); err != nil {
+			return fmt.Errorf("decode duration in milliseconds: %w", err)
+		}
+		if ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
+			return fmt.Errorf("duration out of range: %w", ErrInvalidPolicy)
+		}
+		*duration = time.Duration(ms) * time.Millisecond
+		return nil
+	}
+	if err := json.Unmarshal(raw, field); err != nil {
+		return fmt.Errorf("decode field: %w", err)
+	}
+	return nil
+}
+
+// DefaultValues provides typed defaults keyed by TOML path for the config loader.
+func DefaultValues() map[string]any {
+	policy := DefaultPolicy()
+	fields := policy.fields()
+	values := make(map[string]any, len(fields))
+	for key, field := range fields {
+		switch field := field.(type) {
+		case *string:
+			values[key] = *field
+		case *[]string:
+			values[key] = *field
+		case *int:
+			values[key] = *field
+		case *float64:
+			values[key] = *field
+		case *time.Duration:
+			values[key] = *field
+		}
+	}
+	return values
+}
+
+func (p *Policy) fields() map[string]any {
+	return map[string]any{
+		"room_defaults.policy_id":                        &p.PolicyID,
+		"room_defaults.default_language":                 &p.DefaultLanguage,
+		"room_defaults.allowed_languages":                &p.AllowedLanguages,
+		"room_defaults.ttl":                              &p.TTL,
+		"room_defaults.max_participants":                 &p.MaxParticipants,
+		"room_defaults.max_document_bytes":               &p.MaxDocumentBytes,
+		"room_defaults.max_selections_per_client":        &p.MaxSelectionsPerClient,
+		"room_defaults.sync.batch_interval":              &p.Sync.BatchInterval,
+		"room_defaults.sync.max_batch_updates":           &p.Sync.MaxBatchUpdates,
+		"room_defaults.sync.max_batch_bytes":             &p.Sync.MaxBatchBytes,
+		"room_defaults.sync.pending_warning":             &p.Sync.PendingWarning,
+		"room_defaults.history.snapshot_every_revisions": &p.History.SnapshotEveryRevisions,
+		"room_defaults.history.group_pause":              &p.History.GroupPause,
+		"room_defaults.history.group_max_age":            &p.History.GroupMaxAge,
+		"room_defaults.presence.update_interval":         &p.Presence.UpdateInterval,
+		"room_defaults.presence.heartbeat_interval":      &p.Presence.HeartbeatInterval,
+		"room_defaults.presence.ttl":                     &p.Presence.TTL,
+		"room_defaults.analytics.version":                &p.Analytics.Version,
+		"room_defaults.analytics.large_addition_chars":   &p.Analytics.LargeAdditionChars,
+		"room_defaults.analytics.large_paste_chars":      &p.Analytics.LargePasteChars,
+		"room_defaults.analytics.rapid_input_chars":      &p.Analytics.RapidInputChars,
+		"room_defaults.analytics.rapid_input_window":     &p.Analytics.RapidInputWindow,
+		"room_defaults.analytics.large_deletion_ratio":   &p.Analytics.LargeDeletionRatio,
+		"room_defaults.analytics.inactivity":             &p.Analytics.Inactivity,
+	}
+}
+
+func (p Policy) validate() error {
+	if p.SchemaVersion != SchemaVersion || p.PolicyID == "" || p.TTL <= 0 ||
+		p.MaxParticipants < 1 || p.MaxDocumentBytes < 1 || p.MaxSelectionsPerClient < 1 {
+		return fmt.Errorf("room limits or version: %w", ErrInvalidPolicy)
+	}
+	if p.Sync.BatchInterval <= 0 || p.Sync.PendingWarning <= 0 || p.Sync.MaxBatchUpdates < 1 || p.Sync.MaxBatchBytes < 1 ||
+		p.History.SnapshotEveryRevisions < 1 || p.History.GroupPause <= 0 || p.History.GroupMaxAge <= 0 {
+		return fmt.Errorf("sync or history limits: %w", ErrInvalidPolicy)
+	}
+	if p.Presence.UpdateInterval <= 0 || p.Presence.HeartbeatInterval <= 0 || p.Presence.TTL <= p.Presence.HeartbeatInterval {
+		return fmt.Errorf("presence limits: %w", ErrInvalidPolicy)
+	}
+	if err := p.validateLanguages(); err != nil {
+		return err
+	}
+	return p.Analytics.validate()
+}
+
+func supportedLanguages() []string {
+	return []string{"plaintext", "python", "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"}
+}
+
+func (p Policy) validateLanguages() error {
+	if !slices.Contains(p.AllowedLanguages, p.DefaultLanguage) {
+		return fmt.Errorf("default language not allowed: %w", ErrInvalidPolicy)
+	}
+	supported := supportedLanguages()
+	seen := make(map[string]bool, len(p.AllowedLanguages))
+	for _, language := range p.AllowedLanguages {
+		if !slices.Contains(supported, language) || seen[language] {
+			return fmt.Errorf("unsupported or duplicate language: %w", ErrInvalidPolicy)
+		}
+		seen[language] = true
+	}
+	return nil
+}
+
+func (a Analytics) validate() error {
+	if a.Version == "" || a.RapidInputWindow <= 0 || a.Inactivity <= 0 ||
+		!(a.LargeDeletionRatio > 0 && a.LargeDeletionRatio <= 1) ||
+		a.LargeAdditionChars < 1 || a.LargePasteChars < 1 || a.RapidInputChars < 1 {
+		return fmt.Errorf("analytics limits: %w", ErrInvalidPolicy)
+	}
+	return nil
+}

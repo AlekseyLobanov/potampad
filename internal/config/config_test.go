@@ -1,11 +1,14 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"example.com/potampad/backend/internal/settings"
 )
 
 func TestExample(t *testing.T) {
@@ -19,34 +22,120 @@ func TestExample(t *testing.T) {
 	}
 }
 
-func TestEnvironment(t *testing.T) {
+func TestPrecedence(t *testing.T) {
 	isolateEnv(t)
-	t.Setenv("POTAMPAD_DATABASE_DRIVER", "postgres")
-	t.Setenv("POTAMPAD_DATABASE_DSN", "postgres://example")
+	t.Chdir(t.TempDir())
+	t.Setenv("POTAMPAD_ALIAS_ALLOW_CUSTOM", "true")
+	t.Setenv("POTAMPAD_METRICS_ENABLED", "true")
 	t.Setenv("POTAMPAD_ROOM_DEFAULTS_SYNC_BATCH_INTERVAL", "500ms")
-	cfg, err := Load("../../config.example.toml")
+	t.Setenv("POTAMPAD_CREATION_PUBLIC_CREATION_ENABLED", "false")
+	t.Setenv("POTAMPAD_ADMIN_TOKEN", "synthetic-token")
+
+	path := writeConfig(t, `
+[alias]
+allow_custom = false
+[metrics]
+enabled = false
+[room_defaults]
+max_participants = 10
+`)
+	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Database.DSN != "postgres://example" || cfg.RoomDefaults.Sync.BatchInterval != 500*time.Millisecond {
-		t.Fatal("environment ignored")
+	if cfg.Alias.AllowCustom || cfg.Metrics.Enabled || cfg.RoomDefaults.Sync.BatchInterval != 500*time.Millisecond {
+		t.Fatalf("wrong TOML/env precedence: %+v %+v", cfg.Alias, cfg.RoomDefaults.Sync)
 	}
-	t.Setenv("POTAMPAD_DATABASE_DSN_FILE", "example")
-	if _, err := Load("../../config.example.toml"); err == nil {
-		t.Fatal("expected secret conflict")
+	const participants = "room_defaults.max_participants"
+	const public = "creation.public_creation_enabled"
+	const batch = "room_defaults.sync.batch_interval"
+	dto, err := cfg.ResolveSettings(settings.Overrides{
+		participants: json.RawMessage("4"),
+		public:       json.RawMessage("true"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dto.RoomDefaults.MaxParticipants != 4 || !dto.Creation.PublicCreationEnabled ||
+		dto.Sources[participants] != "admin" || dto.Sources[batch] != "environment" {
+		t.Fatalf("wrong overrides or sources: %+v", dto)
+	}
+	reset, err := cfg.ResolveSettings(settings.Overrides{
+		participants: json.RawMessage("null"),
+		public:       json.RawMessage("null"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset.RoomDefaults.MaxParticipants != 10 || reset.Creation.PublicCreationEnabled ||
+		reset.Sources[participants] != "toml" || reset.Sources[public] != "environment" ||
+		reset.Sources["room_defaults.ttl"] != "default" {
+		t.Fatalf("wrong reset or sources: %+v", reset)
+	}
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"synthetic-token", "dsn", "token_file", "trusted_proxies"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("settings exposed a deployment value %q", secret)
+		}
 	}
 }
 
-func TestSecretFile(t *testing.T) {
+func TestInvalidSources(t *testing.T) {
 	isolateEnv(t)
-	path := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(path, []byte("abc\n"), 0o600); err != nil {
+	t.Chdir(t.TempDir())
+	for _, invalid := range []string{
+		"[room_defaults]\nmax_participants = 0",
+		"[room_defaults]\nsync = false",
+		"[room_defaults.sync]\nunknown = 1",
+		"[room_defaults]\nmax_participants = 1.5",
+		"[room_defaults]\ndefault_language = ''",
+		"[alias]\nallow_custom = 'false'",
+	} {
+		if _, err := Load(writeConfig(t, invalid)); err == nil {
+			t.Errorf("accepted invalid TOML: %q", invalid)
+		}
+	}
+	t.Setenv("POTAMPAD_METRICS_ENABLED", "")
+	if _, err := Load(""); err == nil {
+		t.Fatal("an explicitly empty boolean from env was ignored")
+	}
+}
+
+func TestSecretSources(t *testing.T) {
+	isolateEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dsn")
+	if err := os.WriteFile(path, []byte("toml-dsn\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	value, err := resolveDSN(path)
-	if err != nil || value != "abc" {
-		t.Fatal("file resolution failed", err)
+	t.Setenv("POTAMPAD_DATABASE_DSN", "env-dsn")
+	t.Setenv("POTAMPAD_ADMIN_TOKEN", "env-token")
+	cfg, err := Load(writeConfig(t, "[database]\ndriver = 'postgres'\ndsn_file = '"+path+"'\n[admin]\ntoken='toml-token'"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if cfg.Database.DSN != "toml-dsn" || cfg.Admin.Token != "toml-token" {
+		t.Fatal("secret sources did not follow TOML precedence")
+	}
+	if _, err := Load(writeConfig(t, "[database]\ndsn = 'both'\ndsn_file = 'both'")); err == nil {
+		t.Fatal("accepted conflicting TOML secrets")
+	}
+	t.Setenv("POTAMPAD_DATABASE_DSN_FILE", path)
+	if _, err := Load(writeConfig(t, "")); err == nil {
+		t.Fatal("accepted conflicting environment secrets")
+	}
+}
+
+func writeConfig(t *testing.T, data string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestBadConfig(t *testing.T) {

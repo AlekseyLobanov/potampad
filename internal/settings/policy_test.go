@@ -1,0 +1,51 @@
+package settings_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"example.com/potampad/backend/internal/settings"
+)
+
+func TestPolicy(t *testing.T) {
+	base := settings.DefaultPolicy()
+	if base.TTL != 7*24*time.Hour || base.Analytics.RapidInputChars != 80 ||
+		base.Analytics.RapidInputWindow != time.Second || base.History.GroupPause != time.Second ||
+		base.History.GroupMaxAge != time.Minute || base.SchemaVersion != 1 {
+		t.Fatalf("unexpected defaults: %+v", base)
+	}
+
+	effective, err := settings.Resolve(base, settings.Overrides{
+		"room_defaults.history.group_pause":   json.RawMessage("250"),
+		"room_defaults.history.group_max_age": json.RawMessage("500"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if effective.History.GroupPause != 250*time.Millisecond || effective.History.GroupMaxAge != 500*time.Millisecond {
+		t.Fatalf("wrong group boundaries: %+v", effective.History)
+	}
+	effective.AllowedLanguages[0] = "changed"
+	if base.AllowedLanguages[0] != "plaintext" {
+		t.Fatal("snapshot shares its language slice with the source")
+	}
+
+	for _, tc := range []struct{ field, raw string }{
+		{"room_defaults.history.group_pause", "0"},
+		{"room_defaults.history.group_max_age", "0"},
+		{"room_defaults.history.group_max_age", "1.5"},
+		{"room_defaults.history.group_max_age", "9223372036854775807"},
+		{"room_defaults.allowed_languages", "[]"},
+		{"room_defaults.allowed_languages", `["plaintext", "python", "python"]`},
+		{"room_defaults.analytics.rapid_input_chars", `"80"`},
+		{"room_defaults.analytics.large_deletion_ratio", "1.1"},
+		{"room_defaults.schema_version", "2"},
+	} {
+		t.Run(tc.field+"/"+tc.raw, func(t *testing.T) {
+			if _, err := settings.Resolve(base, settings.Overrides{tc.field: json.RawMessage(tc.raw)}); err == nil {
+				t.Fatal("invalid override accepted")
+			}
+		})
+	}
+}
