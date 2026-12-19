@@ -17,29 +17,41 @@ import (
 	"go.uber.org/fx"
 )
 
+const shutdownTimeout = 10 * time.Second
+
+var errServerExit = errors.New("HTTP server exited unsuccessfully")
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if err := newCommand().ExecuteContext(ctx); err != nil {
+	err := newCommand().ExecuteContext(ctx)
+	cancel()
+	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
+
 func newCommand() *cobra.Command {
 	var path string
 	root := &cobra.Command{Use: "potampad", Short: "PotamPad backend scaffold", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().StringVar(&path, "config", "", "TOML file (default optional config.toml)")
 	root.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return serve(c.Context(), path) }}, &cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		_, err := fmt.Fprintln(c.OutOrStdout(), "potampad 0.1.0-scaffold")
-		return err
+		if err != nil {
+			return fmt.Errorf("write command output: %w", err)
+		}
+		return nil
 	}})
 	conf := &cobra.Command{Use: "config"}
 	conf.AddCommand(&cobra.Command{Use: "validate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if _, err := config.Load(path); err != nil {
-			return err
+			return fmt.Errorf("load configuration: %w", err)
 		}
 		_, err := fmt.Fprintln(c.OutOrStdout(), "configuration valid")
-		return err
+		if err != nil {
+			return fmt.Errorf("write command output: %w", err)
+		}
+		return nil
 	}})
 	root.AddCommand(conf)
 	migrate := &cobra.Command{Use: "migrate"}
@@ -47,38 +59,43 @@ func newCommand() *cobra.Command {
 	root.AddCommand(migrate)
 	return root
 }
+
 func migrateUp(ctx context.Context, path string) (err error) {
 	cfg, err := config.Load(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("load migration configuration: %w", err)
 	}
 	db, err := storage.Open(ctx, cfg.Database)
 	if err != nil {
-		return err
+		return fmt.Errorf("open migration database: %w", err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	return storage.Migrate(ctx, db, cfg.Database.Driver)
+	if err := storage.Migrate(ctx, db, cfg.Database.Driver); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	return nil
 }
+
 func serve(ctx context.Context, path string) (err error) {
 	cfg, err := config.Load(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("load server configuration: %w", err)
 	}
 	logger, cleanup, err := logging.New(cfg.Logging)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize server logs: %w", err)
 	}
 	defer func() { err = errors.Join(err, cleanup()) }()
 	start, cancel := context.WithTimeout(ctx, fx.DefaultTimeout)
 	defer cancel()
 	db, err := storage.Open(start, cfg.Database)
 	if err != nil {
-		return err
+		return fmt.Errorf("open server database: %w", err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	a := app.New(cfg, logger, db)
 	if err := a.Start(start); err != nil {
-		return err
+		return fmt.Errorf("start server: %w", err)
 	}
 	var exitCode int
 	select {
@@ -86,11 +103,13 @@ func serve(ctx context.Context, path string) (err error) {
 	case sig := <-a.Wait():
 		exitCode = sig.ExitCode
 	}
-	stop, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	stop, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer stopCancel()
-	err = a.Stop(stop)
+	if stopErr := a.Stop(stop); stopErr != nil {
+		err = fmt.Errorf("stop server: %w", stopErr)
+	}
 	if exitCode != 0 {
-		err = errors.Join(err, fmt.Errorf("server exit code %d", exitCode))
+		err = errors.Join(err, fmt.Errorf("server exit code %d: %w", exitCode, errServerExit))
 	}
 	return err
 }

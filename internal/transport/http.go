@@ -11,6 +11,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	scaffoldStage    = "scaffold"
+	stageKey         = "stage"
+	statusKey        = "status"
+	readinessTimeout = 2 * time.Second
+)
+
 type Pinger interface{ PingContext(context.Context) error }
 
 // NewRouter exposes only health and capabilities; all domain routes fail closed.
@@ -26,18 +33,18 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 		c.Next()
 	})
 	// Do not install Gin's request logger: request paths and data can be private.
-	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok", "stage": "scaffold"}) })
+	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok", stageKey: scaffoldStage}) })
 	r.GET("/readyz", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+			c.JSON(http.StatusServiceUnavailable, gin.H{statusKey: "unavailable"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "database_reachable", "stage": "scaffold"})
+		c.JSON(http.StatusOK, gin.H{statusKey: "database_reachable", stageKey: scaffoldStage})
 	})
 	r.GET("/api/v1/capabilities", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"stage": "scaffold", "protocol_version": 1, "room_operations_available": false, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages})
+		c.JSON(http.StatusOK, gin.H{stageKey: scaffoldStage, "protocol_version": 1, "room_operations_available": false, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages})
 	})
 	for _, route := range plannedRoutes() {
 		r.Handle(route.method, route.path, notImplemented)
@@ -52,8 +59,9 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 	})
 	return r
 }
+
 func notImplemented(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "not_implemented", "stage": "scaffold"})
+	c.JSON(http.StatusNotImplemented, gin.H{"error": "not_implemented", stageKey: scaffoldStage})
 }
 
 type route struct{ method, path string }

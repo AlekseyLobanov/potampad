@@ -18,6 +18,7 @@ func TestExample(t *testing.T) {
 		t.Fatal("wrong defaults")
 	}
 }
+
 func TestEnvironment(t *testing.T) {
 	isolateEnv(t)
 	t.Setenv("POTAMPAD_DATABASE_DRIVER", "postgres")
@@ -35,6 +36,7 @@ func TestEnvironment(t *testing.T) {
 		t.Fatal("expected secret conflict")
 	}
 }
+
 func TestSecretFile(t *testing.T) {
 	isolateEnv(t)
 	path := filepath.Join(t.TempDir(), "secret")
@@ -46,6 +48,7 @@ func TestSecretFile(t *testing.T) {
 		t.Fatal("file resolution failed", err)
 	}
 }
+
 func TestBadConfig(t *testing.T) {
 	isolateEnv(t)
 	path := filepath.Join(t.TempDir(), "config.toml")

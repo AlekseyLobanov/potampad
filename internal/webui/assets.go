@@ -18,7 +18,8 @@ func Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/r/") {
+		if r.URL.Path == "/" || r.URL.Path == "/admin" ||
+			strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/room/") {
 			w.Header().Set("Cache-Control", "no-store")
 			http.ServeFileFS(w, r, dist, "index.html")
 			return

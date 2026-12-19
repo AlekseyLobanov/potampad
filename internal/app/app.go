@@ -17,6 +17,11 @@ import (
 	"go.uber.org/zap"
 )
 
+const (
+	readHeaderTimeout = 5 * time.Second
+	idleTimeout       = time.Minute
+)
+
 func New(cfg config.Config, logger *zap.Logger, db *sql.DB) *fx.App {
 	return fx.New(fx.Supply(cfg, logger, db), fx.WithLogger(func(l *zap.Logger) fxevent.Logger {
 		events := &fxevent.ZapLogger{Logger: l.Named("fx")}
@@ -24,12 +29,14 @@ func New(cfg config.Config, logger *zap.Logger, db *sql.DB) *fx.App {
 		return events
 	}), fx.Invoke(registerHTTP))
 }
+
 func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Logger, shutdowner fx.Shutdowner) {
-	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewRouter(cfg, db), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	logger = logger.Named("http")
+	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewRouter(cfg, db), ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if cfg.Database.AutoMigrate {
 			if err := storage.Migrate(ctx, db, cfg.Database.Driver); err != nil {
-				return err
+				return fmt.Errorf("auto-migrate database: %w", err)
 			}
 		}
 		var listen net.ListenConfig

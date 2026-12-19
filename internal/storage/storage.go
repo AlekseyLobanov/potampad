@@ -12,26 +12,31 @@ import (
 	"path/filepath"
 
 	"example.com/potampad/backend/internal/config"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/stdlib" // Register the PostgreSQL database/sql driver.
 	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // Register the SQLite database/sql driver.
 )
 
 //go:embed migrations/*/*.sql
 var migrationFiles embed.FS
+
+const (
+	sqliteDriver        = "sqlite"
+	sqliteDirectoryMode = 0o700
+)
 
 var errDatabase = errors.New("database initialization failed")
 
 // Open opens the selected DB and verifies connectivity without leaking its DSN.
 func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 	driver, dsn := "pgx", cfg.DSN
-	if cfg.Driver == "sqlite" {
-		driver = "sqlite"
+	if cfg.Driver == sqliteDriver {
+		driver = sqliteDriver
 		path, err := filepath.Abs(cfg.SQLitePath)
 		if err != nil {
 			return nil, fmt.Errorf("resolve sqlite path: %w", err)
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), sqliteDirectoryMode); err != nil {
 			return nil, fmt.Errorf("create sqlite directory: %w", err)
 		}
 		u := url.URL{Scheme: "file", Path: path}
@@ -46,7 +51,7 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 	if err != nil {
 		return nil, errDatabase
 	}
-	if cfg.Driver == "sqlite" {
+	if cfg.Driver == sqliteDriver {
 		db.SetMaxOpenConns(1)
 	}
 	if err := db.PingContext(ctx); err != nil {
@@ -58,7 +63,7 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 // Migrate applies embedded dialect-specific migrations. No business writes yet.
 func Migrate(ctx context.Context, db *sql.DB, driver string) error {
 	dialect := goose.Dialect("postgres")
-	if driver == "sqlite" {
+	if driver == sqliteDriver {
 		dialect = goose.Dialect("sqlite3")
 	}
 	files, err := fs.Sub(migrationFiles, "migrations/"+driver)
