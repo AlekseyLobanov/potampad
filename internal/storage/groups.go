@@ -204,6 +204,19 @@ func (s *Rooms) expireGroup(ctx context.Context, id string, now time.Time) error
 }
 
 func (s *Rooms) DisconnectHistory(ctx context.Context, actor collaboration.Actor, client string, through int64) error {
+	// New edits after this check have revisions beyond the caller's cursor.
+	// Recheck the candidate under the write lock before sealing it.
+	var pending bool
+	if err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM history_groups g JOIN rooms r ON r.id=g.room_id
+    WHERE r.alias=$1 AND g.client_id=$2 AND g.ended_at IS NULL AND g.last_revision<=$3
+)`, actor.Alias, client, through).Scan(&pending); err != nil {
+		return fmt.Errorf("check pending disconnect boundary: %w", err)
+	}
+	if !pending {
+		return nil
+	}
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err

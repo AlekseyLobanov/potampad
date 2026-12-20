@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -146,5 +147,28 @@ func advanceHistory(t *testing.T, store *Rooms, actor collaboration.Actor, clien
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestIdleDisconnectDoesNotWaitForSQLiteWriter(t *testing.T) {
+	store := NewRooms("sqlite", zap.NewNop(), openRoomContractDB(t, "sqlite"))
+	ctx := t.Context()
+	in := roomInput("idle-disconnect")
+	if _, err := store.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	_, client, err := store.Bootstrap(ctx, in.Alias, in.SessionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.beginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	running, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := store.DisconnectHistory(running, collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}, client, 0); err != nil {
+		t.Fatalf("idle disconnect competed with a room writer: %v", err)
 	}
 }
