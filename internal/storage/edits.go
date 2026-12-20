@@ -132,7 +132,7 @@ func canonicalizeBatch(ctx context.Context, tx *sql.Tx, state RoomAccess, batch 
 	if base == revision {
 		return batch.Updates, nil
 	}
-	baseText, since, err := replayForRebase(ctx, tx, state.Room.ID, base, revision)
+	baseText, since, err := readRevisionAndSuffix(ctx, tx, state.Room.ID, base, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func validatePending(batch collaboration.Batch, text string, limit int) ([]colla
 	return pending, nil
 }
 
-func replayForRebase(ctx context.Context, tx *sql.Tx, roomID string, base, revision int64) (string, []collaboration.Update, error) {
+func readRevisionAndSuffix(ctx context.Context, tx *sql.Tx, roomID string, base, revision int64) (string, []collaboration.Update, error) {
 	var snap int64
 	var text string
 	if err := tx.QueryRowContext(ctx, `
@@ -204,7 +204,7 @@ ORDER BY base_revision`, roomID, snap, revision)
 		if err := json.Unmarshal(raw, &updates); err != nil {
 			return "", nil, fmt.Errorf("decode accepted edit batch: %w", err)
 		}
-		applied, text, suffix, err = applyRange(updates, client, start, applied, base, text, suffix)
+		applied, text, suffix, err = applyRange(updates, client, start, applied, base, revision, text, suffix)
 		if err != nil {
 			return "", nil, err
 		}
@@ -218,9 +218,12 @@ ORDER BY base_revision`, roomID, snap, revision)
 	return text, suffix, nil
 }
 
-func applyRange(edits []collaboration.Edit, client string, start, applied, base int64, text string, suffix []collaboration.Update) (int64, string, []collaboration.Update, error) {
+func applyRange(edits []collaboration.Edit, client string, start, applied, base, through int64, text string, suffix []collaboration.Update) (int64, string, []collaboration.Update, error) {
 	for index, edit := range edits {
 		rev := start + int64(index) + 1
+		if rev > through {
+			break
+		}
 		if rev <= applied {
 			continue
 		}
@@ -228,11 +231,11 @@ func applyRange(edits []collaboration.Edit, client string, start, applied, base 
 			return 0, "", nil, fmt.Errorf("missing canonical revision: %w", errDatabase)
 		}
 		if rev <= base {
-			result, err := changeset.Apply(text, edit.Changes)
+			replayed, err := history.Replay(text, []json.RawMessage{edit.Changes})
 			if err != nil {
 				return 0, "", nil, fmt.Errorf("replay base text: %w", err)
 			}
-			text = result.Text
+			text = replayed
 		} else {
 			suffix = append(suffix, collaboration.Update{ClientID: client, Changes: edit.Changes})
 		}

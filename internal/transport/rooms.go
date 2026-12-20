@@ -13,6 +13,7 @@ import (
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/history"
 	"example.com/potampad/backend/internal/presence"
 	"example.com/potampad/backend/internal/realtime"
 	"example.com/potampad/backend/internal/room"
@@ -57,6 +58,12 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPost, "/api/v1/rooms/:alias/close"}:                               h.closeRoom,
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"}:                    h.historyBoundary,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
+		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"}:                       h.historyView(history.GroupsView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/events"}:                       h.historyView(history.EventsView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions"}:                    h.historyView(history.RevisionsView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"}:          h.historyView(history.RevisionView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/diff"}:                         h.historyView(history.DiffView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/analytics"}:                    h.historyView(history.AnalyticsView),
 	}
 }
 
@@ -247,6 +254,8 @@ func roomOutcome(err error) (int, string, string) {
 		return http.StatusBadRequest, "invalid_request", "Invalid room properties"
 	case errors.Is(err, storage.ErrAliasTaken):
 		return http.StatusConflict, "alias_taken", "Room alias is already taken"
+	case errors.Is(err, storage.ErrRevisionNotFound):
+		return http.StatusNotFound, "revision_not_found", "Revision not found"
 	case errors.Is(err, storage.ErrRoomNotFound):
 		return http.StatusNotFound, "room_not_found", "Room was not found"
 	case errors.Is(err, access.ErrSessionRequired):

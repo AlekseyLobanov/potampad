@@ -14,6 +14,7 @@ import (
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/history"
 	"example.com/potampad/backend/internal/settings"
 	"example.com/potampad/backend/internal/storage"
 	"go.uber.org/zap"
@@ -43,6 +44,7 @@ type repository interface {
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
 	Bootstrap(context.Context, string, access.Digest) (storage.RoomAccess, string, error)
 	CheckClient(context.Context, string, string, access.Digest) error
+	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
 	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, error)
 	MarkHistoryBoundary(context.Context, collaboration.Actor, storage.HistoryBoundary) error
 	DisconnectHistory(context.Context, collaboration.Actor, string, int64) error
@@ -322,6 +324,14 @@ func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credenti
 		return fmt.Errorf("check editor client: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) ReviewHistory(ctx context.Context, actor collaboration.Actor, q history.Query) (any, error) {
+	data, err := s.repo.ReviewHistory(ctx, actor, q)
+	if err != nil {
+		return nil, fmt.Errorf("read reviewer history: %w", err)
+	}
+	return data, nil
 }
 
 func (s *Service) Close(ctx context.Context, actor collaboration.Actor) (storage.CloseResult, error) {

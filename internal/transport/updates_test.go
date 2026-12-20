@@ -105,3 +105,35 @@ func TestGuestExportAndCloseGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewHistoryHTTP(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	client := editorClient(t, router, owner)
+	push := `{"protocol_version":1,"base_revision":0,"batch_id":"` + retryBatchID + `","client_id":"` + client + `","updates":[{"changes":[[0,"abc"]],"input_kind":"typing"}]}`
+	if response := browserCall(router, http.MethodPost, editRoom+"/updates", push, owner); response.Code != 200 {
+		t.Fatalf("prepare history: %d %s", response.Code, response.Body)
+	}
+	for _, tc := range []struct {
+		path     string
+		want     int
+		contains string
+	}{
+		{"/history/groups?after_revision=0&limit=1", 200, `"pending_group"`},
+		{"/history/events?after_event_seq=0&through_event_seq=2", 200, `"type":"edit.accepted"`},
+		{"/history/revisions?after_revision=0", 200, `"revision":1`},
+		{"/history/revisions/0?at_event_seq=1", 200, `"text":""`},
+		{"/history/revisions/1", 200, `"text":"abc"`},
+		{"/history/revisions/2", 404, "revision_not_found"},
+		{"/history/diff?from_revision=0&to_revision=1", 200, `"insert"`},
+		{"/history/analytics?max_points=1", 200, `"char_count":3`},
+		{"/history/analytics?start_at=no", 400, "invalid_cursor"},
+		{"/history/analytics?max_points=0", 400, "invalid_cursor"},
+		{"/history/groups?limit=999", 400, "invalid_cursor"},
+	} {
+		response := browserCall(router, http.MethodGet, editRoom+tc.path, "", owner)
+		if response.Code != tc.want || !strings.Contains(response.Body.String(), tc.contains) {
+			t.Errorf("%s: %d %s", tc.path, response.Code, response.Body)
+		}
+	}
+}

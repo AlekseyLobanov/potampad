@@ -1,6 +1,7 @@
 package history
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -89,5 +90,20 @@ func TestDeleteDirectionAndAuthor(t *testing.T) {
 	group, sealed = Advance(group, base, p)
 	if len(sealed) != 1 || sealed[0].Author != "b" || group.Author != "a" {
 		t.Fatalf("switch back to author A: %+v %+v", group, sealed)
+	}
+}
+
+func TestReplayAndDiff(t *testing.T) {
+	got, err := Replay("", []json.RawMessage{json.RawMessage(`[[0,"a😀"]]`), json.RawMessage(`[1,[2,"b"]]`)})
+	if err != nil || got != "ab" {
+		t.Fatalf("replay = %q %v", got, err)
+	}
+	if _, err := Replay("😀", []json.RawMessage{json.RawMessage(`[1,[1]]`)}); err == nil {
+		t.Fatal("split surrogate accepted")
+	}
+	diff := Diff("a😀c", "aбc")
+	if len(diff) != 4 || diff[0].Text != "a" || diff[1].Type != "delete" || diff[1].Text != "😀" ||
+		diff[2].Type != "insert" || diff[2].Text != "б" || diff[3].Text != "c" {
+		t.Fatalf("invalid structured diff: %+v", diff)
 	}
 }
