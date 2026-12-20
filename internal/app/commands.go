@@ -62,14 +62,16 @@ func Serve(ctx context.Context, path string) error {
 	return run(ctx, path, true, serverComponents(), fx.Provide(openDatabase, newLogger), fx.WithLogger(fxLogger))
 }
 
+type commandAction func(context.Context) error
+
 func Validate(ctx context.Context, path string, out io.Writer) error {
-	return run(ctx, path, false, fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle, _ config.Config) {
-		lc.Append(fx.StartHook(func() error {
+	return run(ctx, path, false, fx.NopLogger, fx.Provide(func(_ config.Config) commandAction {
+		return func(context.Context) error {
 			if _, err := fmt.Fprintln(out, "configuration valid"); err != nil {
 				return fmt.Errorf("write command output: %w", err)
 			}
 			return nil
-		}))
+		}
 	}))
 }
 
@@ -97,8 +99,8 @@ func MigrationStatus(ctx context.Context, path string, out io.Writer) error {
 }
 
 func runMigration(ctx context.Context, path string, action func(context.Context, *sql.DB, string) error) error {
-	return run(ctx, path, false, fx.NopLogger, fx.Provide(openDatabase), fx.Invoke(func(lc fx.Lifecycle, cfg config.Config, db *sql.DB) {
-		lc.Append(fx.StartHook(func(ctx context.Context) error { return action(ctx, db, cfg.Database.Driver) }))
+	return run(ctx, path, false, fx.NopLogger, fx.Provide(openDatabase, func(cfg config.Config, db *sql.DB) commandAction {
+		return func(ctx context.Context) error { return action(ctx, db, cfg.Database.Driver) }
 	}))
 }
 
@@ -111,6 +113,10 @@ func run(ctx context.Context, path string, wait bool, options ...fx.Option) (err
 	defer cancel()
 	resources := &commandResources{}
 	defer func() { err = errors.Join(err, resources.release()) }()
+	var action commandAction
+	if !wait {
+		options = append(options, fx.Populate(&action))
+	}
 	graph := fx.New(fx.Supply(resources), fx.Provide(func() context.Context { return start }, func() (config.Config, error) {
 		cfg, err := config.Load(path)
 		if err != nil {
@@ -129,11 +135,14 @@ func run(ctx context.Context, path string, wait bool, options ...fx.Option) (err
 		case signal := <-graph.Wait():
 			exitCode = signal.ExitCode
 		}
+	} else {
+		// Wait for one-shot work to unwind before stopping Fx and closing its providers.
+		err = action(ctx)
 	}
 	stop, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer stopCancel()
 	if stopErr := graph.Stop(stop); stopErr != nil {
-		err = fmt.Errorf("stop command: %w", stopErr)
+		err = errors.Join(err, fmt.Errorf("stop command: %w", stopErr))
 	}
 	if exitCode != 0 {
 		err = errors.Join(err, fmt.Errorf("server exit code %d: %w", exitCode, errServerExit))

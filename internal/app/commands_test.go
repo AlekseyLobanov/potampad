@@ -3,12 +3,16 @@ package app
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestMaintenanceCommands(t *testing.T) {
@@ -84,5 +88,51 @@ func TestCommandStopAfterCancellation(t *testing.T) {
 	cancel()
 	if err := Serve(ctx, path); err == nil {
 		t.Fatal("canceled startup succeeded")
+	}
+}
+
+func TestCanceledMigrationWaitsForCleanup(t *testing.T) {
+	path, _ := commandTestConfig(t, "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	started := make(chan struct{})
+	unwind := make(chan struct{})
+	release := sync.OnceFunc(func() { close(unwind) })
+	defer release()
+	result := make(chan error, 1)
+	go func() {
+		result <- runMigration(ctx, path, func(ctx context.Context, db *sql.DB, _ string) error {
+			close(started)
+			<-ctx.Done()
+			<-unwind
+			if err := db.PingContext(context.WithoutCancel(ctx)); err != nil {
+				return fmt.Errorf("migration cleanup needs the database: %w", err)
+			}
+			return ctx.Err()
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("migration failed to start: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("migration did not start")
+	}
+
+	cancel()
+	select {
+	case err := <-result:
+		t.Fatalf("command returned before migration cleanup: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("migration result: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("migration did not finish")
 	}
 }
