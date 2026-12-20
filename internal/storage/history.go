@@ -145,7 +145,7 @@ func revisionText(ctx context.Context, tx *sql.Tx, cut historyCut, rev int64) (s
 	if rev == cut.state.Document.Revision {
 		return cut.state.Document.Text, nil
 	}
-	text, _, err := readRevisionAndSuffix(ctx, tx, cut.state.Room.ID, rev, rev)
+	text, _, err := readRevisionAndSuffix(ctx, tx, cut.state.Room.ID, cut.state.Room.Status == access.ClosedStatus, rev, rev)
 	return text, err
 }
 
@@ -212,32 +212,59 @@ func reviewFacts(ctx context.Context, tx *sql.Tx, cut historyCut, after, through
 	if err != nil {
 		return nil, err
 	}
+	var facts []revisionFact
+	for cursor := after; cursor < through; {
+		last := through
+		if cut.state.Room.Status == access.ClosedStatus {
+			last = min(last, cursor+archiveReadRevisions)
+		}
+		var page []revisionFact
+		text, page, err = reviewFactPage(ctx, tx, cut, cursor, last, text)
+		if err != nil {
+			return nil, err
+		}
+		if facts == nil {
+			facts = page
+		} else {
+			facts = append(facts, page...)
+		}
+		cursor = last
+	}
+	return facts, nil
+}
+
+func reviewFactPage(ctx context.Context, tx *sql.Tx, cut historyCut, after, through int64, text string) (string, []revisionFact, error) {
+	archive, err := loadEventArchive(ctx, tx, cut.state.Room.Status == access.ClosedStatus,
+		cut.state.Room.ID, after, through, archiveByRevision)
+	if err != nil {
+		return "", nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT b.base_revision,b.client_id,b.batch_id,e.seq,e.participant_id,e.recorded_at,e.payload
+SELECT b.base_revision,b.client_id,b.batch_id,e.seq,e.participant_id,e.recorded_at,e.payload,e.archive_first
 FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
 WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3 ORDER BY b.base_revision`, cut.state.Room.ID, after, through)
 	if err != nil {
-		return nil, fmt.Errorf("read accepted revision range: %w", err)
+		return "", nil, fmt.Errorf("read accepted revision range: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var facts []revisionFact
 	for rows.Next() {
-		batch, err := readRevisionBatch(rows)
+		batch, err := readRevisionBatch(rows, archive)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		text, facts, err = applyReviewBatch(batch, text, after, through, facts)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate accepted revision range: %w", err)
+		return "", nil, fmt.Errorf("iterate accepted revision range: %w", err)
 	}
 	if int64(len(facts)) != through-after {
-		return nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
+		return "", nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
 	}
-	return facts, nil
+	return text, facts, nil
 }
 
 type revisionBatch struct {
@@ -247,13 +274,18 @@ type revisionBatch struct {
 	edits                        []collaboration.Edit
 }
 
-func readRevisionBatch(rows *sql.Rows) (revisionBatch, error) {
+func readRevisionBatch(rows *sql.Rows, archive eventArchive) (revisionBatch, error) {
 	var b revisionBatch
 	var at timestampValue
 	var payload []byte
-	err := rows.Scan(&b.base, &b.client, &b.id, &b.event, &b.author, &at, &payload)
+	var first sql.NullInt64
+	err := rows.Scan(&b.base, &b.client, &b.id, &b.event, &b.author, &at, &payload, &first)
 	if err != nil {
 		return b, fmt.Errorf("scan revision batch: %w", err)
+	}
+	payload, err = archive.payload(first, b.event, payload)
+	if err != nil {
+		return b, err
 	}
 	var event collaboration.CanonicalEdit
 	if err := json.Unmarshal(payload, &event); err != nil {

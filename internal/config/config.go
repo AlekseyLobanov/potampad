@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/alias"
@@ -21,6 +22,7 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
+	Archive       Archive                  `mapstructure:"archive"`
 	CodeExecution settings.ExecutionPolicy `mapstructure:"code_execution"`
 	Server        Server                   `mapstructure:"server"`
 	Database      Database                 `mapstructure:"database"       json:"-"`
@@ -32,6 +34,32 @@ type Config struct {
 	RoomDefaults  settings.Policy          `mapstructure:"room_defaults"`
 	Metrics       Metrics                  `mapstructure:"metrics"`
 	sources       map[string]string
+}
+
+// Archive controls bounded background compaction of closed rooms.
+type Archive struct {
+	Snapshots         bool          `mapstructure:"snapshots"`
+	Events            bool          `mapstructure:"events"`
+	Interval          time.Duration `mapstructure:"interval"`
+	Timeout           time.Duration `mapstructure:"timeout"`
+	StepsPerSweep     int           `mapstructure:"steps_per_sweep"`
+	BlockBytes        int           `mapstructure:"block_bytes"`
+	BlockEvents       int           `mapstructure:"block_events"`
+	SnapshotMinBytes  int           `mapstructure:"snapshot_min_bytes"`
+	MinSavingsPercent int           `mapstructure:"min_savings_percent"`
+}
+
+func (a Archive) Enabled() bool { return a.Snapshots || a.Events }
+
+const defaultArchiveTimeout = 20 * time.Second
+
+func (a Archive) validate() error {
+	if a.Interval <= 0 || a.Timeout <= 0 || a.StepsPerSweep < 1 || a.StepsPerSweep > 1024 ||
+		a.BlockBytes < 1024 || a.BlockBytes > 262144 || a.BlockEvents < 1 || a.BlockEvents > 256 ||
+		a.SnapshotMinBytes < 1 || a.SnapshotMinBytes > 262144 || a.MinSavingsPercent < 1 || a.MinSavingsPercent > 99 {
+		return fmt.Errorf("archive limits: %w", errInvalidConfig)
+	}
+	return nil
 }
 
 type Server struct {
@@ -226,6 +254,9 @@ func (cfg Config) validateRuntime() error {
 	if !validMetricsPath(cfg.Metrics.Path) {
 		return fmt.Errorf("metrics.path must be a static path outside API, health and UI routes: %w", errInvalidConfig)
 	}
+	if err := cfg.Archive.validate(); err != nil {
+		return err
+	}
 	switch cfg.Database.Driver {
 	case "sqlite":
 		if cfg.Database.SQLitePath == "" {
@@ -312,6 +343,15 @@ func defaults() map[string]any {
 	values["server.public_url"] = "http://localhost:8080"
 	values["server.trusted_proxies"] = []string{}
 	values["logging.outputs"] = []Output{{Format: "json", Level: "info", Path: "stderr"}}
+	values["archive.snapshots"] = false
+	values["archive.events"] = false
+	values["archive.interval"] = time.Minute
+	values["archive.timeout"] = defaultArchiveTimeout
+	values["archive.steps_per_sweep"] = 32
+	values["archive.block_bytes"] = 32768
+	values["archive.block_events"] = 128
+	values["archive.snapshot_min_bytes"] = 4096
+	values["archive.min_savings_percent"] = 15
 	values["database.driver"] = "sqlite"
 	values["database.sqlite_path"] = "./data/potampad.db"
 	values["database.auto_migrate"] = false

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/changeset"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/export"
@@ -116,8 +117,13 @@ func exportEvents(ctx context.Context, tx *sql.Tx, state historyCut, cut *export
 }
 
 func exportEventPage(ctx context.Context, tx *sql.Tx, state historyCut, cut *export.Cut, p *exportProgress) error {
+	archive, err := loadEventArchive(ctx, tx, state.state.Room.Status == access.ClosedStatus,
+		state.state.Room.ID, p.event+1, min(state.event, p.event+exportPageSize), archiveByEvent)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT seq,event_type,recorded_at,participant_id,actor_role_at_event,payload
+SELECT seq,event_type,recorded_at,participant_id,actor_role_at_event,payload,archive_first
 FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
 		state.state.Room.ID, p.event, state.event, exportPageSize)
 	if err != nil {
@@ -125,7 +131,7 @@ FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		event, raw, err := scanExportEvent(rows)
+		event, raw, err := scanExportEvent(rows, archive)
 		if err != nil {
 			return err
 		}
@@ -144,17 +150,19 @@ FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
 	return nil
 }
 
-func scanExportEvent(rows *sql.Rows) (export.Event, []byte, error) {
+func scanExportEvent(rows *sql.Rows, archive eventArchive) (export.Event, []byte, error) {
 	var event export.Event
 	var stamp timestampValue
 	var participant, role sql.NullString
 	var raw []byte
-	err := rows.Scan(&event.Seq, &event.Type, &stamp, &participant, &role, &raw)
+	var first sql.NullInt64
+	err := rows.Scan(&event.Seq, &event.Type, &stamp, &participant, &role, &raw, &first)
 	if err != nil {
 		return export.Event{}, nil, fmt.Errorf("scan export event: %w", err)
 	}
 	event.RecordedAt, event.ParticipantID, event.ActorRole = stamp.Time, participant.String, role.String
-	return event, raw, nil
+	raw, err = archive.payload(first, event.Seq, raw)
+	return event, raw, err
 }
 
 func (p *exportProgress) apply(event *export.Event, raw []byte) error {

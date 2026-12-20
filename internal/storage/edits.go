@@ -141,7 +141,7 @@ func canonicalizeBatch(ctx context.Context, tx *sql.Tx, state RoomAccess, batch 
 	if base == revision {
 		return batch.Updates, nil
 	}
-	baseText, since, err := readRevisionAndSuffix(ctx, tx, state.Room.ID, base, revision)
+	baseText, since, err := readRevisionAndSuffix(ctx, tx, state.Room.ID, false, base, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -185,48 +185,88 @@ func validatePending(batch collaboration.Batch, text string, limit int) ([]colla
 	return pending, nil
 }
 
-func readRevisionAndSuffix(ctx context.Context, tx *sql.Tx, roomID string, base, revision int64) (string, []collaboration.Update, error) {
-	var snap int64
-	var text string
-	if err := tx.QueryRowContext(ctx, `
-SELECT revision,content FROM snapshots WHERE room_id=$1 AND revision<=$2 ORDER BY revision DESC LIMIT 1`, roomID, base).
-		Scan(&snap, &text); err != nil {
-		return "", nil, fmt.Errorf("read base snapshot: %w", err)
-	}
-	rows, err := tx.QueryContext(ctx, `
-SELECT b.base_revision,b.client_id,e.payload->'updates'
-FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
-WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3
-ORDER BY b.base_revision`, roomID, snap, revision)
+func readRevisionAndSuffix(ctx context.Context, tx *sql.Tx, roomID string, closed bool, base, revision int64) (string, []collaboration.Update, error) {
+	snap, text, err := readSnapshot(ctx, tx, roomID, base)
 	if err != nil {
-		return "", nil, fmt.Errorf("read canonical suffix: %w", err)
+		return "", nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	suffix := make([]collaboration.Update, 0, revision-base)
-	applied := snap
-	for rows.Next() {
-		var start int64
-		var client string
-		var raw []byte
-		if err := rows.Scan(&start, &client, &raw); err != nil {
-			return "", nil, fmt.Errorf("read accepted edit batch: %w", err)
+	replay := editReplay{text: text, applied: snap, suffix: suffix}
+	for replay.applied < revision {
+		through := revision
+		if closed {
+			through = min(through, replay.applied+archiveReadRevisions)
 		}
-		var updates []collaboration.Edit
-		if err := json.Unmarshal(raw, &updates); err != nil {
-			return "", nil, fmt.Errorf("decode accepted edit batch: %w", err)
-		}
-		applied, text, suffix, err = applyRange(updates, client, start, applied, base, revision, text, suffix)
-		if err != nil {
+		if err := replay.read(ctx, tx, roomID, closed, base, through); err != nil {
 			return "", nil, err
 		}
 	}
+	return replay.text, replay.suffix, nil
+}
+
+type editReplay struct {
+	text    string
+	applied int64
+	suffix  []collaboration.Update
+}
+
+func (r *editReplay) read(ctx context.Context, tx *sql.Tx, roomID string, closed bool, base, through int64) error {
+	archive, err := loadEventArchive(ctx, tx, closed, roomID, r.applied, through, archiveByRevision)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `
+SELECT b.base_revision,b.client_id,e.seq,e.archive_first,e.payload->'updates'
+FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
+WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3
+ORDER BY b.base_revision`, roomID, r.applied, through)
+	if err != nil {
+		return fmt.Errorf("read canonical suffix: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var start, seq int64
+		var first sql.NullInt64
+		var client string
+		var raw []byte
+		if err := rows.Scan(&start, &client, &seq, &first, &raw); err != nil {
+			return fmt.Errorf("read accepted edit batch: %w", err)
+		}
+		updates, err := readCanonicalUpdates(archive, first, seq, raw)
+		if err != nil {
+			return err
+		}
+		r.applied, r.text, r.suffix, err = applyRange(updates, client, start, r.applied, base, through, r.text, r.suffix)
+		if err != nil {
+			return err
+		}
+	}
 	if err := rows.Err(); err != nil {
-		return "", nil, fmt.Errorf("iterate canonical suffix: %w", err)
+		return fmt.Errorf("iterate canonical suffix: %w", err)
 	}
-	if applied != revision {
-		return "", nil, fmt.Errorf("incomplete canonical suffix: %w", errDatabase)
+	if r.applied != through {
+		return fmt.Errorf("incomplete canonical suffix: %w", errDatabase)
 	}
-	return text, suffix, nil
+	return nil
+}
+
+func readCanonicalUpdates(archive eventArchive, first sql.NullInt64, seq int64, raw []byte) ([]collaboration.Edit, error) {
+	if first.Valid {
+		payload, err := archive.payload(first, seq, raw)
+		if err != nil {
+			return nil, err
+		}
+		var event collaboration.CanonicalEdit
+		if err := json.Unmarshal(payload, &event); err != nil {
+			return nil, fmt.Errorf("decode archived edit batch: %w", err)
+		}
+		return event.Updates, nil
+	}
+	var updates []collaboration.Edit
+	if err := json.Unmarshal(raw, &updates); err != nil {
+		return nil, fmt.Errorf("decode accepted edit batch: %w", err)
+	}
+	return updates, nil
 }
 
 func applyRange(edits []collaboration.Edit, client string, start, applied, base, through int64, text string, suffix []collaboration.Update) (int64, string, []collaboration.Update, error) {

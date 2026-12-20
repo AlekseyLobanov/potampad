@@ -90,15 +90,20 @@ func readSyncEvents(ctx context.Context, tx *sql.Tx, state RoomAccess, after int
 		HeadRevision: state.Document.Revision, HeadEventSeq: state.Document.EventSeq,
 		NextEventSeq: after, Events: make([]collaboration.Event, 0, limit),
 	}
+	archive, err := loadEventArchive(ctx, tx, state.Room.Status == access.ClosedStatus,
+		state.Room.ID, after+1, min(state.Document.EventSeq, after+int64(limit)), archiveByEvent)
+	if err != nil {
+		return collaboration.SyncPage{}, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT seq,event_type,recorded_at,payload FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3
+SELECT seq,event_type,recorded_at,payload,archive_first FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3
 ORDER BY seq LIMIT $4`, state.Room.ID, after, state.Document.EventSeq, limit)
 	if err != nil {
 		return collaboration.SyncPage{}, fmt.Errorf("select ordered events: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		event, err := readEvent(rows, state.Session.Rights.CanReview)
+		event, err := readEvent(rows, state.Session.Rights.CanReview, archive)
 		if err != nil {
 			return collaboration.SyncPage{}, err
 		}
@@ -117,12 +122,17 @@ ORDER BY seq LIMIT $4`, state.Room.ID, after, state.Document.EventSeq, limit)
 
 const acceptedEditEvent = "edit.accepted"
 
-func readEvent(rows *sql.Rows, review bool) (collaboration.Event, error) {
+func readEvent(rows *sql.Rows, review bool, archive eventArchive) (collaboration.Event, error) {
 	event := collaboration.Event{ProtocolVersion: collaboration.LegacyProtocol}
 	var stamp timestampValue
 	var payload []byte
-	if err := rows.Scan(&event.EventSeq, &event.Type, &stamp, &payload); err != nil {
+	var first sql.NullInt64
+	if err := rows.Scan(&event.EventSeq, &event.Type, &stamp, &payload, &first); err != nil {
 		return collaboration.Event{}, fmt.Errorf("read durable event: %w", err)
+	}
+	payload, err := archive.payload(first, event.EventSeq, payload)
+	if err != nil {
+		return collaboration.Event{}, err
 	}
 	event.RecordedAt, event.Payload = stamp.Time, payload
 	if !review && event.Type == acceptedEditEvent {

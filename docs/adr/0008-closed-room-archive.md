@@ -1,0 +1,51 @@
+# ADR 0008 · Closed-room archive
+
+## Context
+
+Closed rooms retain snapshots and the canonical edit journal for review, analytics,
+sync and portable export. The archive keeps the original event sequence, batch
+receipts and revision boundaries while reducing the bytes stored in closed rooms.
+
+## Decision
+
+Use two independent installation options under `[archive]`. Both are off by
+default. Start with `snapshots` on SQLite and `events` on PostgreSQL, then measure
+database size, live request latency, CPU and RAM for the actual workload.
+
+Closed-room snapshots can replace their text with a zlib blob and its original
+length. A versioned block can hold several complete canonical event payloads.
+Event rows keep their keys and refer to a block by its first sequence. Persist
+block and references within one transaction. Batch receipts retain their original
+format and scope. Reads restore the payload before existing projection and replay.
+Keep other event types and overly large individual edit payloads inline.
+
+Archive work is resumable and limited by the configured number of transactions per
+sweep. Each transaction handles at most one snapshot and one event block. The room
+write lock serializes archive steps, restore and purge. PostgreSQL uses the room
+row lock and SQLite uses its write transaction. Reads use the existing consistent
+transaction. An open room is ineligible for archive work.
+
+Use `potampad archive compact` for an explicit pass over existing closed rooms with
+the enabled formats. The background worker uses the same operations. A completed
+room is considered processed for that format. Changing the block size or threshold
+applies to work still pending for that format. Use a legacy restore before
+re-encoding completed rooms.
+
+## Deployment and rollback
+
+Apply migration 00008 and update all backend instances before enabling archive
+writes. The previous binary's `migrate check` reports the newer migration as unknown.
+Use this check as a deployment gate. Serve traffic against an archived database
+with a binary that understands 00008.
+
+Disabling archive writes keeps the new binary compatible with both representations.
+Before returning to an older binary, stop archive writers and run
+`potampad archive restore` with both format options disabled. The migration down
+refuses to remove archive support while archived payloads remain. Run
+`potampad migrate down 7` after the restore and then start the old binary. Recheck
+the last accepted revision and portable export after returning to the legacy
+format.
+
+Allocated pages can outlive removed payloads until the database reuses or
+reclaims that space. Measure both the stored payload and physical database size.
+Plan database maintenance separately from archive sweeps.

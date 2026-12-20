@@ -52,6 +52,16 @@ func newCommand() *cobra.Command {
 		}},
 	)
 	root.AddCommand(migrate)
+	archive := &cobra.Command{Use: "archive", Short: "Maintain packed closed-room history"}
+	archive.AddCommand(
+		&cobra.Command{Use: "compact", Short: "Pack existing closed rooms with the configured archive formats", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			return app.Archive(c.Context(), path, false)
+		}},
+		&cobra.Command{Use: "restore", Short: "Restore legacy rows before a schema downgrade", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			return app.Archive(c.Context(), path, true)
+		}},
+	)
+	root.AddCommand(archive)
 	return root
 }
 

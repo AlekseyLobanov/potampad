@@ -94,6 +94,7 @@ func registerHTTP(p serverLifecycle) {
 	historyStop := make(chan struct{})
 	retentionCtx, stopRetention := context.WithCancel(context.Background())
 	retentionDone := make(chan struct{})
+	archiveDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if p.Config.Database.AutoMigrate {
@@ -119,6 +120,7 @@ func registerHTTP(p serverLifecycle) {
 		}
 		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
 		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Logger.Named("retention"), retentionDone)
+		go sweepArchive(retentionCtx, p.Store, p.Config.Archive, p.Logger.Named("archive"), archiveDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
 			if err := p.Server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -140,6 +142,10 @@ func registerHTTP(p serverLifecycle) {
 		}
 		select {
 		case <-historyDone:
+		case <-ctx.Done():
+		}
+		select {
+		case <-archiveDone:
 		case <-ctx.Done():
 		}
 		if err := p.Server.Shutdown(ctx); err != nil {
