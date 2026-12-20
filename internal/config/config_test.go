@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 func TestExample(t *testing.T) {

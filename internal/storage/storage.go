@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"example.com/potampad/backend/deploy/migrations"
-	"example.com/potampad/backend/internal/config"
+	"github.com/AlekseyLobanov/potampad/deploy/migrations"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 	_ "github.com/jackc/pgx/v5/stdlib" // Register the PostgreSQL database/sql driver.
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite" // Register the SQLite database/sql driver.

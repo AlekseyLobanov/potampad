@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/realtime"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/realtime"
 	"github.com/gin-gonic/gin"
 	"modernc.org/sqlite"
 	sqlitecode "modernc.org/sqlite/lib"

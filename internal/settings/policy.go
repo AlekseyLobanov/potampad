@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/access"
 )
 
 const SchemaVersion = 1

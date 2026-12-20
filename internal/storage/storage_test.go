@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"example.com/potampad/backend/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/pressly/goose/v3"
 )
 

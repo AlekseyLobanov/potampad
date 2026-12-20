@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/fx"

@@ -3,7 +3,7 @@ package realtime
 import (
 	"sync"
 
-	"example.com/potampad/backend/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
 )
 
 const noticeCapacity = 64

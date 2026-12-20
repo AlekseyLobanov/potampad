@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"go.uber.org/zap"
 )
 

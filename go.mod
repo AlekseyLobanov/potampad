@@ -1,4 +1,4 @@
-module example.com/potampad/backend
+module github.com/AlekseyLobanov/potampad
 
 go 1.27.1
 

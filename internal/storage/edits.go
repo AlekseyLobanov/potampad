@@ -12,10 +12,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/changeset"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 )
 
 func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (collaboration.BatchResult, error) {

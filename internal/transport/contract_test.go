@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 func TestRouteParity(t *testing.T) {

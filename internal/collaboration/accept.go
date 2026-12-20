@@ -9,7 +9,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"example.com/potampad/backend/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
 )
 
 // MaxRebaseRevisions bounds the authoritative suffix scanned by the spike.

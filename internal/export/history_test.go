@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"example.com/potampad/backend/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
 )
 
 func TestPortableReplay(t *testing.T) {

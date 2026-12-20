@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 	"go.uber.org/zap"
 )
 

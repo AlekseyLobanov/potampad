@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 )

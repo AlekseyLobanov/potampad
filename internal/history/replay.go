@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"example.com/potampad/backend/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
 )
 
 // Replay applies canonical revisions in order to a known snapshot.

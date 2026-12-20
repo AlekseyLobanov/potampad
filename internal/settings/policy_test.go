@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 func TestPolicy(t *testing.T) {

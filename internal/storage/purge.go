@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 func purgeRoom(ctx context.Context, tx *sql.Tx, id string) error {

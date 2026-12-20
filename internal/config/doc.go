@@ -1,2 +1,4 @@
-// Package config typed TOML/env configuration, secret resolution and startup validation. Room-specific policy persistence comes with M1.
+// Package config resolves TOML, environment variables and secrets into typed
+// settings. It validates deployment options and combines room defaults with
+// administrator overrides.
 package config

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"example.com/potampad/backend/internal/room"
+	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/gin-gonic/gin"
 )
 

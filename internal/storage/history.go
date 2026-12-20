@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/analytics"
-	"example.com/potampad/backend/internal/changeset"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/analytics"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 )
 
 var ErrRevisionNotFound = errors.New("revision not found")

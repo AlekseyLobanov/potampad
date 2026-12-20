@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 
-	"example.com/potampad/backend/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 )
 
 const (

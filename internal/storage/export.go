@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"example.com/potampad/backend/internal/changeset"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/export"
-	"example.com/potampad/backend/internal/history"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/export"
+	"github.com/AlekseyLobanov/potampad/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 const exportPageSize = 100

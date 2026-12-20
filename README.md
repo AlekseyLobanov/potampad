@@ -1,44 +1,69 @@
-# PotamPad backend
+# PotamPad
 
-Public Go backend for an anonymous history-first collaborative code editor.
-The current repository is an **initial scaffold, not a usable editor**.
+[![CI](https://github.com/AlekseyLobanov/potampad/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/AlekseyLobanov/potampad/actions/workflows/ci.yml)
+[![Coverage Status](https://coveralls.io/repos/github/AlekseyLobanov/potampad/badge.svg?branch=master)](https://coveralls.io/github/AlekseyLobanov/potampad?branch=master)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
 
-## Run independently
+PotamPad is a self-hosted collaborative code editor with a replayable history.
+Create a room, share the participant link and edit together without accounts.
+Reviewers can revisit a revision, compare changes and export the session as JSON.
+Keep reviewer links private. They grant access to room history.
 
-Requirements: Go 1.27.1 (inherited template), golangci-lint 2.14.0, Python 3,
-GNU Make. PostgreSQL 17 or SQLite (default, pure-Go driver).
+This is the main project repository. It contains the Go server, database
+migrations and HTTP API. The [web editor](https://github.com/AlekseyLobanov/potampad-frontend)
+is built separately and can be embedded in the same executable.
+
+## Quick start
+
+For a fresh local build, install Git, GNU Make, Go 1.27.1 and Node.js 22.12+
+with npm. Run these commands from an empty directory.
 
 ```sh
-make bootstrap        # first run resolves go.mod/go.sum; review and commit
-make fmt
-make build
-./bin/potampad migrate up --config config.example.toml
-./bin/potampad serve --config config.example.toml
+git clone https://github.com/AlekseyLobanov/potampad.git
+git clone https://github.com/AlekseyLobanov/potampad-frontend.git
+cd potampad-frontend
+npm ci
+npm run build
+cd ../potampad
+cp -R ../potampad-frontend/dist internal/webui/
+make build BUILD_TAGS=potampad_web
+
+sed 's/0.0.0.0:8080/127.0.0.1:8080/' config.example.toml > config.toml
+./bin/potampad migrate up
+./bin/potampad serve
 ```
 
-`/healthz`, `/readyz` (database connectivity only), `/api/v1/capabilities` and a
-fallback static page work once dependencies are resolved. Room API returns 501.
-Postgres: set `POTAMPAD_DATABASE_DRIVER=postgres` and
-`POTAMPAD_DATABASE_DSN` or `POTAMPAD_DATABASE_DSN_FILE` (not both).
+Open [localhost:8080](http://localhost:8080) and create a room. Try its
+participant link in a private window to see the other side of the session.
+The example uses SQLite in `./data/`. Node.js is only needed at build time.
 
-The initial Go module is `example.com/potampad/backend`. To select the final
-module, use `python3 scripts/set-module-path.py <GO_MODULE_PATH>` and `make tidy`.
+## Run your own instance
 
-## Architecture
+Use one server process per database. Set `server.public_url` to the browser's
+actual origin. For a public deployment, configure HTTPS and WebSocket forwarding
+and decide who may create rooms. The example allows public creation.
 
-Go, Fx, Zap, Cobra, Viper/TOML, Gin, `database/sql`, pgx, modernc SQLite,
-Goose. Planned integrations: coder/websocket, UUIDv7 via google/uuid,
-Prometheus; Resty only if an outbound HTTP client becomes necessary. Add these
-when their actual code lands, not as unused go.mod entries. No Node runtime.
+- [Operations guide](docs/operations.md) covers PostgreSQL, SQLite, migrations, reverse proxies, metrics, backups and recovery.
+- [Example configuration](config.example.toml) lists server and room settings.
+- [OpenAPI contract](api/openapi.json) describes the HTTP API.
+- [Architecture](docs/architecture.md) and [design decisions](docs/adr/) explain synchronization and storage.
 
-The full v1 contract is developed in stages: room-scoped anonymous sessions,
-reviewer capability, server-supplied policy, central revision log with batched
-CodeMirror ChangeSets + periodic snapshots, WebSocket and HTTP/SSE fallback,
-ephemeral presence, reviewer analytics and portable JSON. See `api/openapi.json`
-for the 26 planned endpoints and `docs/architecture.md` for boundaries.
+## Development
 
-`make check` preserves the source template's lint and coverage policy. Initial
-Go lockfile is inherited (new module checksums and graph need `make bootstrap`).
-The scaffold has not passed the full Go toolchain/CI yet; do not treat it as a
-release. Metrics config is reserved; a metrics endpoint is not wired yet. The license of this new repository must be selected by the owner before
-public distribution; no license is silently assigned.
+For API-only development, run `make build` without the web tag and use the same
+migration and server commands. The root page then links to the API.
+For hot reload, follow the [frontend development guide](https://github.com/AlekseyLobanov/potampad-frontend#development).
+
+Run `make check` with Python 3 and golangci-lint 2.14.0 installed. It checks
+module files, formatting, lint, race tests, coverage and the build. Every Go
+package must reach 70% statement coverage. CI runs both database backends
+and sends `coverage.out` to Coveralls. To include PostgreSQL locally, see
+[testing both databases](docs/operations.md#test-both-databases).
+
+Report [server or integration issues](https://github.com/AlekseyLobanov/potampad/issues)
+here and [editor issues](https://github.com/AlekseyLobanov/potampad-frontend/issues)
+in the frontend repository. Omit room content, invite links and credentials.
+
+## License
+
+[GNU AGPL v3.0 only](LICENSE) · [CodeMirror notice](internal/collaboration/LICENSE.codemirror) · [Wordlist attribution](internal/alias/words/NOTICE.md)

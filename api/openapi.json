@@ -3,7 +3,7 @@
   "info": {
     "title": "PotamPad API",
     "version": "1.0.0",
-    "description": "PotamPad v1 protocol contract. Planned routes return 501 until implemented. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure. An active delegated review session takes precedence for its room until logout."
+    "description": "PotamPad v1 protocol contract. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure. An active delegated review session takes precedence for its room until logout."
   },
   "paths": {
     "/api/v1/capabilities": {
@@ -22,8 +22,7 @@
               }
             }
           }
-        },
-        "x-implementation": "scaffold"
+        }
       }
     },
     "/api/v1/rooms": {
@@ -77,7 +76,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -154,7 +152,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -231,7 +228,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -309,7 +305,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -379,8 +374,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       },
       "delete": {
         "operationId": "logout",
@@ -422,7 +416,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -482,8 +475,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       }
     },
     "/api/v1/rooms/{alias}/settings": {
@@ -538,8 +530,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       }
     },
     "/api/v1/rooms/{alias}/participant": {
@@ -595,7 +586,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -666,7 +656,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -726,8 +715,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       },
       "patch": {
         "operationId": "switchDocumentLanguage",
@@ -779,7 +767,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -919,7 +906,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -992,8 +978,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       }
     },
     "/api/v1/rooms/{alias}/sync": {
@@ -1052,7 +1037,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/client_id"
@@ -1115,7 +1099,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/client_id"
@@ -1207,7 +1190,6 @@
             "description": "Terminal access closure. Do not reconnect"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/client_id"
@@ -1281,8 +1263,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       },
       "post": {
         "operationId": "updatePresence",
@@ -1324,7 +1305,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -1392,7 +1372,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -1446,7 +1425,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -1520,7 +1498,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/after_revision"
@@ -1590,7 +1567,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/after_event_seq"
@@ -1660,7 +1636,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/after_revision"
@@ -1733,7 +1708,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/at_event_seq"
@@ -1797,7 +1771,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/from_revision"
@@ -1864,7 +1837,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/through_event_seq"
@@ -1933,8 +1905,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       }
     },
     "/api/v1/admin/session": {
@@ -1988,7 +1959,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -2046,8 +2016,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       },
       "delete": {
         "operationId": "logoutAdmin",
@@ -2077,7 +2046,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -2117,8 +2085,7 @@
           "501": {
             "$ref": "#/components/responses/NotImplemented"
           }
-        },
-        "x-implementation": "planned"
+        }
       },
       "patch": {
         "operationId": "patchAdminSettings",
@@ -2161,7 +2128,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -2215,7 +2181,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/alias"
@@ -2285,7 +2250,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -2363,7 +2327,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
@@ -2405,7 +2368,6 @@
             "$ref": "#/components/responses/NotImplemented"
           }
         },
-        "x-implementation": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"

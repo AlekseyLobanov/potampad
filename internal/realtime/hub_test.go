@@ -3,7 +3,7 @@ package realtime
 import (
 	"testing"
 
-	"example.com/potampad/backend/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
 )
 
 func TestNotificationsCoalesce(t *testing.T) {
