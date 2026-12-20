@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/potampad/backend/internal/admin"
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/room"
-	"example.com/potampad/backend/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/admin"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/room"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"go.uber.org/zap"
 )
 

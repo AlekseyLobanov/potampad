@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 )

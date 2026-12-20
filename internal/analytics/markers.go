@@ -3,7 +3,7 @@ package analytics
 import (
 	"time"
 
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 type Fact struct {

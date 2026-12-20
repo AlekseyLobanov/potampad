@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/storage"
-	"example.com/potampad/backend/logging"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"github.com/AlekseyLobanov/potampad/logging"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 	"go.uber.org/zap"

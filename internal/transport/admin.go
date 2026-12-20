@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"example.com/potampad/backend/internal/admin"
-	"example.com/potampad/backend/internal/room"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/admin"
+	"github.com/AlekseyLobanov/potampad/internal/room"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/gin-gonic/gin"
 )
 

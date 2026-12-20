@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"example.com/potampad/backend/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 
-	"example.com/potampad/backend/internal/admin"
-	"example.com/potampad/backend/internal/config"
-	"example.com/potampad/backend/internal/presence"
-	"example.com/potampad/backend/internal/realtime"
-	"example.com/potampad/backend/internal/room"
-	"example.com/potampad/backend/internal/storage"
-	"example.com/potampad/backend/internal/webui"
+	"github.com/AlekseyLobanov/potampad/internal/admin"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/realtime"
+	"github.com/AlekseyLobanov/potampad/internal/room"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/webui"
 	"github.com/gin-gonic/gin"
 )
 

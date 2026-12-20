@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"example.com/potampad/backend/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 )
 
 type ping struct{}

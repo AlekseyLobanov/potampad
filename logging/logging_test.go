@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/potampad/backend/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 )
 
 func TestIndependentOutputs(t *testing.T) {

@@ -9,11 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 )
 
 const (
@@ -366,7 +367,13 @@ func makeRunResult(state RoomAccess, id string, req FinishRunRequest) (RunFinish
 	if len(req.Stdout) > limit || len(req.Stderr) > limit-len(req.Stdout) {
 		return RunFinished{}, ErrExecutionOutput
 	}
-	return RunFinished{RunID: id, Status: req.Status, Stdout: req.Stdout, Stderr: req.Stderr, DurationMS: &req.DurationMS}, nil
+	// PostgreSQL JSONB cannot represent NUL. Keep the same plain-text
+	// projection on both stores and enforce the original input byte limit.
+	return RunFinished{
+		RunID: id, Status: req.Status, DurationMS: &req.DurationMS,
+		Stdout: strings.ReplaceAll(req.Stdout, "\x00", ""),
+		Stderr: strings.ReplaceAll(req.Stderr, "\x00", ""),
+	}, nil
 }
 
 func (s *Rooms) StopRun(ctx context.Context, actor collaboration.Actor, id string, req StopRunRequest) (RunTerminalReply, error) {

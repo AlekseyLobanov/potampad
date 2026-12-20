@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/history"
-	"example.com/potampad/backend/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"go.uber.org/zap"
 )
 
@@ -354,5 +354,43 @@ func TestExecutionBootstrapAfterLanguageChange(t *testing.T) {
 	if err != nil || state.Execution.ActiveRun == nil || state.Execution.ActiveRun.RunID != start.RunID ||
 		state.Execution.ShowActive {
 		t.Fatalf("late join exposed old run output: %v", err)
+	}
+}
+
+func TestExecutionOutputNUL(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			actor, client := executionFixture(t, store)
+			start, err := store.StartRun(t.Context(), actor, StartRunRequest{
+				Command: executionCommandFor(client), EventSeq: 1, Language: "python",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish := FinishRunRequest{
+				Command: executionCommandFor(client), FinishToken: start.FinishToken, Status: RunCompleted,
+				Stdout: "out\x00put\n", Stderr: "\x00error\x00\n",
+			}
+			outcome, err := store.FinishRun(t.Context(), actor, start.RunID, finish)
+			if err != nil || outcome.Status != RunCompleted {
+				t.Fatalf("run with NUL did not finish: %+v %v", outcome, err)
+			}
+			retry, err := store.FinishRun(t.Context(), actor, start.RunID, finish)
+			if err != nil || retry != outcome {
+				t.Fatalf("duplicate finish was not idempotent: %+v %v", retry, err)
+			}
+			page, err := store.ReadSync(t.Context(), actor, client, 2, 1)
+			if err != nil || len(page.Events) != 1 || page.Events[0].Type != "execution.finished" {
+				t.Fatalf("expected a single terminal event: %+v %v", page, err)
+			}
+			var result RunFinished
+			if err := json.Unmarshal(page.Events[0].Payload, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Stdout != "output\n" || result.Stderr != "error\n" {
+				t.Fatalf("terminal event did not preserve the surrounding output: %q, %q", result.Stdout, result.Stderr)
+			}
+		})
 	}
 }

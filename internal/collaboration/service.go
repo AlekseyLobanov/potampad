@@ -12,8 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
 )
 
 const (

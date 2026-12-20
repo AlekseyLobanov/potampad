@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/gin-gonic/gin"
 )
 

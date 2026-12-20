@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	"example.com/potampad/backend/internal/changeset"
-	"example.com/potampad/backend/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 )
 
 type Boundary struct {

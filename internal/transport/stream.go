@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/presence"
-	"example.com/potampad/backend/internal/realtime"
-	"example.com/potampad/backend/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/realtime"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
 )
 

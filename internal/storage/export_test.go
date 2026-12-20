@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"example.com/potampad/backend/internal/access"
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/export"
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"go.uber.org/zap"
 )
 

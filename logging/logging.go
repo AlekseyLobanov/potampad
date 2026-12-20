@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"example.com/potampad/backend/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )

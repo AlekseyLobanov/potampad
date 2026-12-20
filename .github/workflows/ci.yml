@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: potampad_test
+          POSTGRES_DB: potampad_contract
+          POSTGRES_PASSWORD: local_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U potampad_test -d potampad_contract"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install golangci-lint
+        run: sudo sh .gitlab/ci/install-lint.sh
+      - run: make check
+        env:
+          POTAMPAD_TEST_POSTGRES_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }} user=potampad_test password=local_test dbname=potampad_contract sslmode=disable
+      - run: ./bin/potampad config validate --config config.example.toml
+      - name: Send coverage to Coveralls
+        uses: coverallsapp/github-action@v2
+        with:
+          file: coverage.out
+          format: golang

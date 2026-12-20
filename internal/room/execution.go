@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"example.com/potampad/backend/internal/collaboration"
-	"example.com/potampad/backend/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
 func (s *Service) SetExecution(ctx context.Context, actor collaboration.Actor, req storage.SetExecutionRequest) (storage.SetExecutionReply, error) {

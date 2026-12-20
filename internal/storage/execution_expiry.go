@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"example.com/potampad/backend/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/access"
 )
 
 // ExpireRuns reconciles saved deadlines, including after process restart.
