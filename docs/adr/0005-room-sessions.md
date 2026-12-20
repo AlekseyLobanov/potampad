@@ -1,4 +1,4 @@
-# ADR 0010 · Room capabilities and sessions
+# ADR 0005 · Room capabilities and sessions
 
 A room has one initial reviewer capability. An existing reviewer can create
 additional capabilities. Only digests are stored. Room entry exchanges a

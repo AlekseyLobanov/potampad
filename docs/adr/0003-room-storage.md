@@ -1,4 +1,4 @@
-# ADR 0005 · Room creation on SQLite and PostgreSQL
+# ADR 0003 · Room creation on SQLite and PostgreSQL
 
 Room creation commits its alias reservation, immutable policy, reviewer grant,
 creator and session, document head, snapshot zero and first event in one

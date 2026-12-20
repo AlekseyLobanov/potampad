@@ -1,4 +1,4 @@
-# ADR 0012 · Ordered delivery and presence
+# ADR 0006 · Ordered delivery and presence
 
 WebSocket and POST use the same validated, transactional batch service.
 WebSocket sends an acknowledgment separately from the durable event. Both

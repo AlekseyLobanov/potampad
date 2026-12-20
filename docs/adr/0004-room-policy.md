@@ -1,4 +1,4 @@
-# 0008 · Room policy resolution
+# ADR 0004 · Room policy resolution
 
 Each room starts with a versioned policy copied in its creation transaction.
 The server resolves new-room defaults from built-in values, environment
