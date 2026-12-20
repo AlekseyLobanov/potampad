@@ -18,10 +18,21 @@ Run migrations as a separate step before starting the server:
 
 ```sh
 potampad config validate --config /etc/potampad/config.toml
-potampad migrate status --config /etc/potampad/config.toml
+potampad migrate check --config /etc/potampad/config.toml
 potampad migrate up --config /etc/potampad/config.toml
 potampad serve --config /etc/potampad/config.toml
 ```
+
+`migrate check` reports the database driver, current schema version, and
+embedded migrations with their applied or pending state. It reads the database
+without running migrations or creating a missing SQLite database.
+
+`migrate up` applies all pending migrations. For a version shown by
+`migrate check`, use `migrate up <version>` to apply migrations through that
+version, or `migrate down <version>` to roll back newer migrations while keeping
+that version applied. `migrate down` rolls back the latest applied migration,
+and `migrate down 0` rolls back all applied migrations. Rollbacks can remove
+application data.
 
 With a container, mount a persistent local volume at `/data` for SQLite and give
 UID 10001 write permission. Run `migrate up` against the same data volume and

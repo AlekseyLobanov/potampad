@@ -22,6 +22,65 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestMigrationCommands(t *testing.T) {
+	isolateEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	dbDir := filepath.Join(dir, "data")
+	dbPath := filepath.Join(dbDir, "test.db")
+	config := fmt.Sprintf("[database]\ndriver = \"sqlite\"\nsqlite_path = %q\n", dbPath)
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (string, error) {
+		c := newCommand()
+		var out bytes.Buffer
+		c.SetOut(&out)
+		c.SetArgs(append([]string{"--config", path, "migrate"}, args...))
+		err := c.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	check := func(want ...string) {
+		t.Helper()
+		out, err := run("check")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range want {
+			if !strings.Contains(out, line+"\n") {
+				t.Errorf("check output missing %q in %q", line, out)
+			}
+		}
+	}
+	check("driver: sqlite", "current version: 00000", "status: uninitialized", "00001 pending 00001_initial.sql")
+	if _, err := os.Stat(dbDir); !os.IsNotExist(err) {
+		t.Fatalf("check must leave the database directory absent: %v", err)
+	}
+
+	for _, step := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"up", "00002"}, []string{"current version: 00002", "status: pending", "00002 applied 00002_rooms.sql", "00003 pending 00003_history_deadlines.sql"}},
+		{[]string{"down"}, []string{"current version: 00001", "00002 pending 00002_rooms.sql"}},
+		{[]string{"up"}, []string{"current version: 00004", "status: up-to-date", "00004 applied 00004_delegated_review.sql"}},
+		{[]string{"down", "2"}, []string{"current version: 00002", "status: pending", "00003 pending 00003_history_deadlines.sql"}},
+		{[]string{"down", "0"}, []string{"current version: 00000", "status: uninitialized"}},
+	} {
+		if _, err := run(step.args...); err != nil {
+			t.Fatalf("%v: %v", step.args, err)
+		}
+		check(step.want...)
+	}
+	for _, args := range [][]string{{"up", "x"}, {"up", "0"}, {"up", "999"}, {"down", "--", "-1"}, {"down", "999"}} {
+		if _, err := run(args...); err == nil {
+			t.Errorf("%v: expected invalid version error", args)
+		}
+	}
+	check("current version: 00000")
+}
+
 func TestCommandLifecycle(t *testing.T) {
 	isolateEnv(t)
 	dir := t.TempDir()

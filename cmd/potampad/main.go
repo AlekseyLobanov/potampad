@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"example.com/potampad/backend/internal/app"
@@ -39,8 +41,10 @@ func newCommand() *cobra.Command {
 	root.AddCommand(conf)
 	migrate := &cobra.Command{Use: "migrate"}
 	migrate.AddCommand(
-		&cobra.Command{Use: "up", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-			return app.Migrate(c.Context(), path)
+		migrationCommand("up [version]", "Apply migrations through version (default: latest)", &path, app.Migrate, app.MigrateUpTo),
+		migrationCommand("down [version]", "Roll back to version (default: one step, 0: all)", &path, app.MigrateDown, app.MigrateDownTo),
+		&cobra.Command{Use: "check", Short: "Inspect the database and available migrations", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			return app.MigrationCheck(c.Context(), path, c.OutOrStdout())
 		}},
 		&cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 			return app.MigrationStatus(c.Context(), path, c.OutOrStdout())
@@ -48,4 +52,26 @@ func newCommand() *cobra.Command {
 	)
 	root.AddCommand(migrate)
 	return root
+}
+
+var errNegativeVersion = errors.New("migration version must be non-negative")
+
+func migrationCommand(
+	use, short string, path *string,
+	withoutTarget func(context.Context, string) error,
+	withTarget func(context.Context, string, int64) error,
+) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return withoutTarget(c.Context(), *path)
+		}
+		version, err := strconv.ParseInt(args[0], 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse migration version: %w", err)
+		}
+		if version < 0 {
+			return errNegativeVersion
+		}
+		return withTarget(c.Context(), *path, version)
+	}}
 }

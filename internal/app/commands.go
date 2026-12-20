@@ -79,6 +79,43 @@ func Migrate(ctx context.Context, path string) error {
 	return runMigration(ctx, path, storage.Migrate)
 }
 
+func MigrateDown(ctx context.Context, path string) error {
+	return runMigration(ctx, path, storage.MigrateDown)
+}
+
+func MigrateUpTo(ctx context.Context, path string, version int64) error {
+	return runMigration(ctx, path, func(ctx context.Context, db *sql.DB, driver string) error {
+		return storage.MigrateTo(ctx, db, driver, version, true)
+	})
+}
+
+func MigrateDownTo(ctx context.Context, path string, version int64) error {
+	return runMigration(ctx, path, func(ctx context.Context, db *sql.DB, driver string) error {
+		return storage.MigrateTo(ctx, db, driver, version, false)
+	})
+}
+
+func MigrationCheck(ctx context.Context, path string, out io.Writer) error {
+	return run(ctx, path, false, fx.NopLogger, fx.Provide(func(cfg config.Config) commandAction {
+		return func(ctx context.Context) error {
+			report, err := storage.InspectMigrations(ctx, cfg.Database)
+			if err != nil {
+				return fmt.Errorf("inspect database migrations: %w", err)
+			}
+			if _, err := fmt.Fprintf(out, "driver: %s\ncurrent version: %05d\nstatus: %s\nmigrations:\n",
+				cfg.Database.Driver, report.CurrentVersion, report.State); err != nil {
+				return fmt.Errorf("write migration check: %w", err)
+			}
+			for _, migration := range report.Migrations {
+				if _, err := fmt.Fprintf(out, "%05d %s %s\n", migration.Version, migrationState(migration), migration.File); err != nil {
+					return fmt.Errorf("write migration check: %w", err)
+				}
+			}
+			return nil
+		}
+	}))
+}
+
 func MigrationStatus(ctx context.Context, path string, out io.Writer) error {
 	return runMigration(ctx, path, func(ctx context.Context, db *sql.DB, driver string) error {
 		statuses, err := storage.MigrationStatuses(ctx, db, driver)
@@ -86,16 +123,19 @@ func MigrationStatus(ctx context.Context, path string, out io.Writer) error {
 			return fmt.Errorf("read migration status: %w", err)
 		}
 		for _, migration := range statuses {
-			state := "pending"
-			if migration.Applied {
-				state = "applied"
-			}
-			if _, err := fmt.Fprintf(out, "%05d %s\n", migration.Version, state); err != nil {
+			if _, err := fmt.Fprintf(out, "%05d %s\n", migration.Version, migrationState(migration)); err != nil {
 				return fmt.Errorf("write migration status: %w", err)
 			}
 		}
 		return nil
 	})
+}
+
+func migrationState(migration storage.MigrationStatus) string {
+	if migration.Applied {
+		return "applied"
+	}
+	return "pending"
 }
 
 func runMigration(ctx context.Context, path string, action func(context.Context, *sql.DB, string) error) error {
