@@ -60,6 +60,9 @@ package must reach 70% statement coverage. CI runs both database backends
 and sends `coverage.out` to Coveralls. To include PostgreSQL locally, see
 [testing both databases](docs/operations.md#test-both-databases).
 
+Use the [load testing guide](docs/load-testing.md) to simulate candidates and
+reviewers and collect API and resource measurements.
+
 Report [server or integration issues](https://github.com/AlekseyLobanov/potampad/issues)
 here and [editor issues](https://github.com/AlekseyLobanov/potampad-frontend/issues)
 in the frontend repository. Omit room content, invite links and credentials.
