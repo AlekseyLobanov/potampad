@@ -45,6 +45,7 @@ type CreateInput struct {
 type Room struct {
 	ID, Alias, Status     string
 	ReviewerID, SessionID string
+	ReviewerSecret        string `json:"-"`
 	CreatedAt             time.Time
 	Revision, EventSeq    int64
 }
@@ -81,6 +82,10 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	}
 	if in.Alias == "" || in.DisplayName == "" || in.SessionTTL <= 0 || !slices.Contains(policy.AllowedLanguages, in.Language) {
 		return Room{}, ErrInvalidRoom
+	}
+	if in.ReviewerDigest == ([sha256.Size]byte{}) {
+		room.ReviewerSecret = access.ReviewerSecret(policy.ReviewerSecretLength)
+		in.ReviewerDigest = access.Hash(room.ReviewerSecret)
 	}
 	policyJSON, err := json.Marshal(policy)
 	if err != nil {

@@ -1,0 +1,83 @@
+package storage
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/collaboration"
+	"go.uber.org/zap"
+)
+
+func TestPurgeRace(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			ctx := t.Context()
+			in := roomInput("purge-" + newUUID(time.Now()))
+			in.Policy.TTL = time.Second
+			expired, err := store.Create(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keep := roomInput("keep-" + newUUID(time.Now()))
+			keep.Policy.TTL = time.Second
+			active, err := store.Create(ctx, keep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count, err := store.PurgeExpired(ctx, active.CreatedAt.Add(time.Second), func(alias string) bool { return alias == active.Alias })
+			if err != nil || count != 1 {
+				t.Fatalf("purge count=%d error=%v", count, err)
+			}
+			if _, err := store.Account(ctx, active.Alias, keep.SessionDigest); err != nil {
+				t.Fatalf("active room lost: %v", err)
+			}
+			if _, err := store.Account(ctx, expired.Alias, in.SessionDigest); !errors.Is(err, access.ErrSessionRequired) {
+				t.Fatalf("deleted session remained: %v", err)
+			}
+			if _, err := store.Create(ctx, in); !errors.Is(err, ErrAliasTaken) {
+				t.Fatalf("deleted alias not reserved: %v", err)
+			}
+			checkDeleteDuringEdit(t, store, active, keep)
+		})
+	}
+}
+
+func checkDeleteDuringEdit(t *testing.T, store *Rooms, target Room, input CreateInput) {
+	t.Helper()
+	ctx := t.Context()
+	_, client, err := store.Bootstrap(ctx, target.Alias, input.SessionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := roomInput("unrelated-" + newUUID(time.Now()))
+	if _, err := store.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	var running sync.WaitGroup
+	results := make(chan error, 2)
+	running.Go(func() {
+		_, err := collaboration.NewService(store).PushBatch(ctx, collaboration.Actor{Alias: target.Alias, Token: input.SessionDigest}, editRequest(client, `[[0,"draft"]]`))
+		if errors.Is(err, ErrRoomNotFound) {
+			err = nil
+		}
+		results <- err
+	})
+	running.Go(func() { _, err := store.DeleteRoom(ctx, target.ID); results <- err })
+	running.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deleted, err := store.DeleteRoom(ctx, target.ID); err != nil || deleted != "" {
+		t.Fatalf("repeated delete: %q %v", deleted, err)
+	}
+	if _, err := store.Account(ctx, other.Alias, other.SessionDigest); err != nil {
+		t.Fatalf("unrelated room lost: %v", err)
+	}
+}

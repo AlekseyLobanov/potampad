@@ -1,0 +1,114 @@
+package transport
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestAdminScopes(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	router := roomRouterForDatabase(t, cfg, db, true)
+	call := func(method, path, body string, status int, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		w := browserCall(router, method, path, body, cookie)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d %s, want %d", method, path, w.Code, w.Body, status)
+		}
+		return w
+	}
+	call(http.MethodGet, adminRoomsPath, "", http.StatusUnauthorized, nil)
+	call(http.MethodPost, adminSessionPath, `{"token":"wrong"}`, http.StatusUnauthorized, nil)
+	session := call(http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, http.StatusOK, nil)
+	sessionCookie := responseCookie(t, session)
+	if sessionCookie.Name != adminCookie || sessionCookie.Path != adminPath || !sessionCookie.HttpOnly ||
+		!sessionCookie.Secure || strings.Contains(session.Body.String(), cfg.Admin.Token) {
+		t.Fatal("administrator session leaked its token or had the wrong cookie scope")
+	}
+	call(http.MethodGet, adminSessionPath, "", http.StatusOK, sessionCookie)
+	call(http.MethodGet, adminSettingsPath, "", http.StatusOK, sessionCookie)
+	call(http.MethodPatch, adminSettingsPath, `{"overrides":{}}`, http.StatusBadRequest, sessionCookie)
+	patch := `{"expected_version":0,"overrides":{"creation.public_creation_enabled":false,"reviewer.secret_length":24}}`
+	call(http.MethodPatch, adminSettingsPath, patch, http.StatusOK, sessionCookie)
+	call(http.MethodPatch, adminSettingsPath, patch, http.StatusConflict, sessionCookie)
+	call(http.MethodPost, "/api/v1/rooms", "", http.StatusForbidden, nil)
+	response := call(http.MethodPost, adminRoomsPath, `{"alias":"admin-demo"}`, http.StatusCreated, sessionCookie)
+	var created struct {
+		Room           struct{ ID string }
+		ReviewerSecret string `json:"reviewer_secret"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || len(created.ReviewerSecret) != 24 {
+		t.Fatalf("new room did not use updated administrator defaults: %v", err)
+	}
+	creator := responseCookie(t, response)
+	roomPath := "/api/v1/rooms/admin-demo"
+	adminRoom := adminRoomsPath + "/" + created.Room.ID
+	list := call(http.MethodGet, adminRoomsPath+"?alias=ADMIN-", "", http.StatusOK, sessionCookie)
+	if !strings.Contains(list.Body.String(), created.Room.ID) || strings.Contains(list.Body.String(), created.ReviewerSecret) {
+		t.Fatal("room summary omitted the room or leaked the secret")
+	}
+	call(http.MethodGet, adminRoomsPath+"?limit=0", "", http.StatusBadRequest, sessionCookie)
+	call(http.MethodGet, adminRoomsPath+"?cursor=unknown", "", http.StatusBadRequest, sessionCookie)
+	review := call(http.MethodPost, adminRoom+"/review", "", http.StatusCreated, sessionCookie)
+	delegated := responseCookie(t, review)
+	if delegated.Name != reviewCookie || delegated.Path != roomPath ||
+		!strings.Contains(review.Body.String(), `"role":"delegated_reviewer"`) ||
+		strings.Contains(review.Body.String(), created.ReviewerSecret) {
+		t.Fatal("invalid review credential")
+	}
+	checkDelegatedReview(t, router, roomPath, creator, delegated)
+	unknown := `{"expected_version":1,"overrides":{"room_defaults.unknown":null}}`
+	call(http.MethodPatch, adminSettingsPath, unknown, http.StatusBadRequest, sessionCookie)
+	reset := `{"expected_version":1,"overrides":{"creation.public_creation_enabled":null,"reviewer.secret_length":null}}`
+	call(http.MethodPatch, adminSettingsPath, reset, http.StatusOK, sessionCookie)
+	call(http.MethodPost, "/api/v1/rooms", "", http.StatusCreated, nil)
+	call(http.MethodDelete, adminRoom, "", http.StatusNoContent, sessionCookie)
+	call(http.MethodDelete, adminRoom, "", http.StatusNoContent, sessionCookie)
+	call(http.MethodGet, roomPath+"/session", "", http.StatusUnauthorized, creator)
+	call(http.MethodPost, adminRoom+"/review", "", http.StatusNotFound, sessionCookie)
+	call(http.MethodDelete, adminSessionPath, "", http.StatusNoContent, sessionCookie)
+	call(http.MethodGet, adminSessionPath, "", http.StatusUnauthorized, sessionCookie)
+	active := responseCookie(t, call(http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, http.StatusOK, nil))
+	router = roomRouterForDatabase(t, cfg, db, true)
+	call(http.MethodGet, adminSessionPath, "", http.StatusUnauthorized, active)
+	active = responseCookie(t, call(http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, http.StatusOK, nil))
+	settings := call(http.MethodGet, adminSettingsPath, "", http.StatusOK, active)
+	if !strings.Contains(settings.Body.String(), `"version":2`) {
+		t.Fatal("settings version was lost on restart")
+	}
+}
+
+func checkDelegatedReview(t *testing.T, router http.Handler, path string, creator, delegated *http.Cookie) {
+	t.Helper()
+	for _, check := range []struct {
+		method, suffix, body string
+		want                 int
+	}{
+		{http.MethodGet, "/history/export", "", http.StatusOK},
+		{http.MethodPatch, "/document", `{"language":"go","expected_event_seq":1}`, http.StatusForbidden},
+		{http.MethodPatch, "/participant", `{"display_name":"Changed"}`, http.StatusForbidden},
+		{http.MethodPost, "/close", "", http.StatusForbidden},
+		{http.MethodPost, "/reviewer-links", "", http.StatusForbidden},
+		{http.MethodDelete, "/session", "", http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(check.method, path+check.suffix, strings.NewReader(check.body))
+		req.Header.Set("Origin", testOrigin)
+		req.Header.Set(csrfHeader, "1")
+		req.AddCookie(creator)
+		req.AddCookie(delegated)
+		got := httptest.NewRecorder()
+		router.ServeHTTP(got, req)
+		if got.Code != check.want {
+			t.Fatalf("delegated %s %s: got %d %s, want %d", check.method, check.suffix, got.Code, got.Body, check.want)
+		}
+		if check.method == http.MethodDelete && responseCookie(t, got).Name != reviewCookie {
+			t.Fatal("delegated logout cleared wrong cookie")
+		}
+	}
+	got := browserCall(router, http.MethodGet, path+"/session", "", creator)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"role":"reviewer"`) {
+		t.Fatal("delegated logout revoked the normal reviewer session")
+	}
+}

@@ -187,7 +187,7 @@ func (h *roomHTTP) logout(c *gin.Context) {
 		return
 	}
 	if !actor.bearer {
-		h.writeSessionCookie(c, c.Param("alias"), "", time.Unix(0, 0), true)
+		writeRoomCookie(c, actor.cookie, c.Param("alias"), "", time.Unix(0, 0), true)
 	}
 	c.Status(http.StatusNoContent)
 }

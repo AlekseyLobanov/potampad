@@ -1,0 +1,201 @@
+// Package admin manages independent administrator sessions and room operations.
+package admin
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/collaboration"
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/presence"
+	"example.com/potampad/backend/internal/settings"
+	"example.com/potampad/backend/internal/storage"
+)
+
+const (
+	sessionTTL   = 15 * time.Minute
+	maxAttempts  = 10
+	maxAddresses = 4096
+	maxSessions  = 1024
+	MaxPageSize  = 100
+)
+
+var (
+	ErrInvalidToken    = errors.New("invalid administrator token")
+	ErrSessionRequired = errors.New("administrator session required")
+	ErrRateLimited     = errors.New("administrator login rate limited")
+	ErrInvalidSettings = errors.New("invalid administrator settings")
+)
+
+type Config struct {
+	Token           string
+	ResolveSettings func(settings.Overrides) (config.EditableSettings, error)
+}
+
+type Session struct {
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type Service struct {
+	repo     *storage.Rooms
+	resolve  func(settings.Overrides) (config.EditableSettings, error)
+	token    access.Digest
+	enabled  bool
+	mu       sync.Mutex
+	sessions map[access.Digest]time.Time
+	attempts map[string]int
+	window   time.Time
+}
+
+func NewService(cfg Config, repo *storage.Rooms) *Service {
+	return &Service{
+		repo: repo, resolve: cfg.ResolveSettings, enabled: strings.TrimSpace(cfg.Token) != "",
+		token: access.Hash(cfg.Token), sessions: make(map[access.Digest]time.Time),
+		attempts: make(map[string]int),
+	}
+}
+
+func (s *Service) Login(token, address string, now time.Time) (Session, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.enabled {
+		return Session{}, "", ErrInvalidToken
+	}
+	if !now.Before(s.window) {
+		clear(s.attempts)
+		s.window = now.Add(time.Minute)
+	}
+	attempts := s.attempts[address]
+	if attempts >= maxAttempts || (attempts == 0 && len(s.attempts) >= maxAddresses) {
+		return Session{}, "", ErrRateLimited
+	}
+	s.attempts[address]++
+	digest := access.Hash(token)
+	if subtle.ConstantTimeCompare(digest[:], s.token[:]) != 1 {
+		return Session{}, "", ErrInvalidToken
+	}
+	for hash, expiry := range s.sessions {
+		if !now.Before(expiry) {
+			delete(s.sessions, hash)
+		}
+	}
+	if len(s.sessions) >= maxSessions {
+		return Session{}, "", ErrRateLimited
+	}
+	raw := access.SessionToken()
+	expiry := now.Add(sessionTTL)
+	s.sessions[access.Hash(raw)] = expiry
+	return Session{ExpiresAt: expiry}, raw, nil
+}
+
+func (s *Service) Session(token string, now time.Time) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	digest := access.Hash(token)
+	expiry, ok := s.sessions[digest]
+	if !ok || !now.Before(expiry) {
+		delete(s.sessions, digest)
+		return Session{}, ErrSessionRequired
+	}
+	return Session{ExpiresAt: expiry}, nil
+}
+
+func (s *Service) Logout(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, access.Hash(token))
+}
+
+type Settings struct {
+	Version int64             `json:"version"`
+	Values  map[string]any    `json:"values"`
+	Sources map[string]string `json:"sources"`
+}
+
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	defaults, err := s.repo.AdminDefaults(ctx)
+	if err != nil {
+		return Settings{}, fmt.Errorf("read administrator defaults: %w", err)
+	}
+	return s.project(defaults)
+}
+
+func (s *Service) PatchSettings(ctx context.Context, version int64, patch settings.Overrides) (Settings, error) {
+	if version < 0 || patch == nil {
+		return Settings{}, ErrInvalidSettings
+	}
+	defaults, err := s.repo.PatchAdminDefaults(ctx, version, patch, func(overrides settings.Overrides) error {
+		if _, err := s.resolve(overrides); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Settings{}, fmt.Errorf("patch administrator defaults: %w", err)
+	}
+	return s.project(defaults)
+}
+
+func (s *Service) project(defaults storage.AdminDefaults) (Settings, error) {
+	result, err := s.resolve(defaults.Overrides)
+	if err != nil {
+		return Settings{}, err
+	}
+	values := settings.PolicyValues(result.RoomDefaults)
+	values["creation.public_creation_enabled"] = result.Creation.PublicCreationEnabled
+	values["reviewer.secret_length"] = result.Reviewer.SecretLength
+	return Settings{Version: defaults.Version, Values: values, Sources: result.Sources}, nil
+}
+
+type RoomPage struct {
+	Rooms      []storage.RoomSummary `json:"rooms"`
+	NextCursor *string               `json:"next_cursor"`
+}
+
+func (s *Service) Rooms(ctx context.Context, query, cursor string, limit int, live *presence.Service, now time.Time) (RoomPage, error) {
+	if limit < 1 || limit > MaxPageSize || len(query) > 64 {
+		return RoomPage{}, collaboration.ErrInvalidRequest
+	}
+	rooms, err := s.repo.ListAdminRooms(ctx, strings.ToLower(query), cursor, limit+1)
+	if err != nil {
+		return RoomPage{}, fmt.Errorf("list administrator rooms: %w", err)
+	}
+	result := RoomPage{Rooms: rooms}
+	if len(rooms) > limit {
+		result.Rooms = rooms[:limit]
+		result.NextCursor = &rooms[limit-1].ID
+	}
+	for i := range result.Rooms {
+		room := &result.Rooms[i]
+		end := now
+		if !room.ClosedAt.IsZero() {
+			end = room.ClosedAt
+		}
+		room.DurationMS = max(0, end.Sub(room.CreatedAt).Milliseconds())
+		room.Online = live.Snapshot(room.Alias, now).ParticipantCount
+	}
+	return result, nil
+}
+
+func (s *Service) Review(ctx context.Context, id string, session Session) (storage.Joined, string, error) {
+	token := access.SessionToken()
+	joined, err := s.repo.DelegateReview(ctx, id, access.Hash(token), session.ExpiresAt)
+	if err != nil {
+		return storage.Joined{}, "", fmt.Errorf("delegate room review: %w", err)
+	}
+	return joined, token, nil
+}
+
+func (s *Service) DeleteRoom(ctx context.Context, id string) (string, error) {
+	alias, err := s.repo.DeleteRoom(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("delete administrator room: %w", err)
+	}
+	return alias, nil
+}

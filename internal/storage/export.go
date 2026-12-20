@@ -53,6 +53,7 @@ func makeExportCut(state historyCut, initial collaboration.Document) export.Cut 
 	metadata := settings.ProjectPolicy(policy, true)
 	metadata["ttl_ms"] = policy.TTL.Milliseconds()
 	metadata["analytics_version"] = policy.Analytics.Version
+	metadata["reviewer_secret_length"] = policy.ReviewerSecretLength
 	return export.Cut{
 		ExportedAt: time.Now().UTC(), Alias: state.state.Room.Alias,
 		Boundary: export.Boundary{EventSeq: state.event, Revision: state.revision, Status: state.state.Room.Status},

@@ -35,7 +35,7 @@ func testService(t *testing.T) *room.Service {
 		t.Fatal(err)
 	}
 	svc, err := room.NewService(room.Config{
-		Alias: cfg.Alias, ReviewerSecretLength: cfg.Reviewer.SecretLength, ResolveSettings: cfg.ResolveSettings,
+		Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings,
 	}, zap.NewNop(), storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db))
 	if err != nil {
 		t.Fatal(err)

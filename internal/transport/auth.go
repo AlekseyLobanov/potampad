@@ -11,6 +11,7 @@ import (
 
 const (
 	roomCookie     = "potampad_room"
+	reviewCookie   = "potampad_review"
 	cookieMode     = "cookie"
 	bearerMode     = "bearer"
 	csrfHeader     = "X-PotamPad-CSRF"
@@ -21,6 +22,7 @@ const (
 type credential struct {
 	raw    string
 	bearer bool
+	cookie string
 }
 
 func readCredential(c *gin.Context) credential {
@@ -31,11 +33,12 @@ func readCredential(c *gin.Context) credential {
 		}
 		return credential{}
 	}
-	token, err := c.Cookie(roomCookie)
-	if err != nil || len(token) > maxTokenLength {
-		return credential{}
+	for _, name := range []string{reviewCookie, roomCookie} {
+		if token, err := c.Cookie(name); err == nil && len(token) <= maxTokenLength {
+			return credential{raw: token, cookie: name}
+		}
 	}
-	return credential{raw: token}
+	return credential{cookie: roomCookie}
 }
 
 func requestCredential(c *gin.Context, want string) credential {
@@ -80,8 +83,16 @@ func originPort(u *url.URL) string {
 }
 
 func (h *roomHTTP) writeSessionCookie(c *gin.Context, alias, value string, expiry time.Time, remove bool) {
+	writeRoomCookie(c, roomCookie, alias, value, expiry, remove)
+}
+
+func writeRoomCookie(c *gin.Context, name, alias, value string, expiry time.Time, remove bool) {
+	writeCookie(c, name, "/api/v1/rooms/"+alias, value, expiry, remove)
+}
+
+func writeCookie(c *gin.Context, name, path, value string, expiry time.Time, remove bool) {
 	cookie := &http.Cookie{
-		Name: roomCookie, Value: value, Path: "/api/v1/rooms/" + alias,
+		Name: name, Value: value, Path: path,
 		HttpOnly: true, Secure: true,
 		SameSite: http.SameSiteStrictMode, Expires: expiry,
 	}

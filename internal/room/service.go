@@ -53,9 +53,8 @@ type repository interface {
 }
 
 type Config struct {
-	Alias                config.Alias
-	ReviewerSecretLength int
-	ResolveSettings      func(settings.Overrides) (config.EditableSettings, error)
+	Alias           config.Alias
+	ResolveSettings func(settings.Overrides) (config.EditableSettings, error)
 }
 
 type Service struct {
@@ -147,6 +146,20 @@ func (s *Service) PublicCreation(ctx context.Context) (bool, error) {
 }
 
 func (s *Service) Create(ctx context.Context, req CreateRequest, address string) (Created, string, error) {
+	return s.create(ctx, req, address, s.publicPolicy)
+}
+
+func (s *Service) CreateAsAdmin(ctx context.Context, req CreateRequest, address string) (Created, string, error) {
+	return s.create(ctx, req, address, func(overrides settings.Overrides) (settings.Policy, error) {
+		policy, err := s.cfg.ResolveSettings(overrides)
+		if err != nil {
+			return settings.Policy{}, fmt.Errorf("resolve administrator room defaults: %w", err)
+		}
+		return policy.RoomDefaults, nil
+	})
+}
+
+func (s *Service) create(ctx context.Context, req CreateRequest, address string, resolve func(settings.Overrides) (settings.Policy, error)) (Created, string, error) {
 	if !s.rate.allow("create:"+address, time.Now(), entryRate) {
 		return Created{}, "", ErrRateLimited
 	}
@@ -154,10 +167,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest, address string)
 	if err != nil {
 		return Created{}, "", err
 	}
-	secret, token := access.ReviewerSecret(s.cfg.ReviewerSecretLength), access.SessionToken()
+	token := access.SessionToken()
 	input := storage.CreateInput{
 		Language: req.Language, DisplayName: name, SessionTTL: access.SessionLifetime,
-		ReviewerDigest: access.Hash(secret), SessionDigest: access.Hash(token), ResolvePolicy: s.publicPolicy,
+		SessionDigest: access.Hash(token), ResolvePolicy: resolve,
 	}
 	stored, err := s.createAlias(ctx, input, req.Alias)
 	if err != nil {
@@ -170,7 +183,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest, address string)
 			ExpiresAt: stored.CreatedAt.Add(input.SessionTTL), Rights: access.Reviewer.Rights(true),
 		},
 		RoomURL:      roomURL(stored.Alias),
-		ReviewerLink: reviewerLink(stored.Alias, secret),
+		ReviewerLink: reviewerLink(stored.Alias, stored.ReviewerSecret),
 	}
 	if req.SessionMode == "bearer" {
 		result.Session.Token = token
@@ -296,7 +309,11 @@ func (s *Service) IssueReviewerLink(ctx context.Context, roomAlias, credential s
 	if !s.rate.allow("link:"+account.Session.ID, time.Now(), reviewerLinkRate) {
 		return ReviewerLink{}, ErrRateLimited
 	}
-	secret := access.ReviewerSecret(s.cfg.ReviewerSecretLength)
+	length := account.Policy.ReviewerSecretLength
+	if length == 0 {
+		length = access.MinReviewerLength
+	}
+	secret := access.ReviewerSecret(length)
 	if err := s.repo.IssueReviewerGrant(ctx, roomAlias, access.Hash(credential), access.Hash(secret)); err != nil {
 		return ReviewerLink{}, fmt.Errorf("issue room reviewer link: %w", err)
 	}

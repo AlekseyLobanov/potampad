@@ -8,6 +8,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"example.com/potampad/backend/internal/access"
 )
 
 const SchemaVersion = 1
@@ -17,6 +19,7 @@ var ErrInvalidPolicy = errors.New("invalid room policy")
 // Policy is the server-side snapshot for a single room. Durations use Go's
 // native time.Duration. Administrative override values use integer milliseconds.
 type Policy struct {
+	ReviewerSecretLength   int           `mapstructure:"-"                         json:"reviewer_secret_length"`
 	SchemaVersion          int           `mapstructure:"-"`
 	PolicyID               string        `mapstructure:"policy_id"`
 	DefaultLanguage        string        `mapstructure:"default_language"`
@@ -83,6 +86,7 @@ const (
 func DefaultPolicy() Policy {
 	return Policy{
 		SchemaVersion:          SchemaVersion,
+		ReviewerSecretLength:   access.MinReviewerLength,
 		PolicyID:               "default-v1",
 		DefaultLanguage:        "python",
 		AllowedLanguages:       supportedLanguages(),
@@ -163,7 +167,12 @@ func decodeOverride(raw json.RawMessage, field any) error {
 
 // DefaultValues provides typed defaults keyed by TOML path for the config loader.
 func DefaultValues() map[string]any {
-	policy := DefaultPolicy()
+	return policyValues(DefaultPolicy(), false)
+}
+
+func PolicyValues(policy Policy) map[string]any { return policyValues(policy, true) }
+
+func policyValues(policy Policy, milliseconds bool) map[string]any {
 	fields := policy.fields()
 	values := make(map[string]any, len(fields))
 	for key, field := range fields {
@@ -177,7 +186,11 @@ func DefaultValues() map[string]any {
 		case *float64:
 			values[key] = *field
 		case *time.Duration:
-			values[key] = *field
+			if milliseconds {
+				values[key] = field.Milliseconds()
+			} else {
+				values[key] = *field
+			}
 		}
 	}
 	return values

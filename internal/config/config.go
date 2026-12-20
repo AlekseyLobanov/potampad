@@ -75,7 +75,10 @@ type Metrics struct {
 	Enabled bool `mapstructure:"enabled"`
 }
 
-const creationKey = "creation.public_creation_enabled"
+const (
+	creationKey       = "creation.public_creation_enabled"
+	reviewerLengthKey = "reviewer.secret_length"
+)
 
 const (
 	sourceDefault = "default"
@@ -119,6 +122,7 @@ func Load(path string) (Config, error) {
 	cfg.Admin.Token = adminToken
 	cfg.sources = sources
 	cfg.RoomDefaults.SchemaVersion = settings.SchemaVersion
+	cfg.RoomDefaults.ReviewerSecretLength = cfg.Reviewer.SecretLength
 	if err := cfg.validateRuntime(); err != nil {
 		return Config{}, err
 	}
@@ -134,6 +138,7 @@ func Load(path string) (Config, error) {
 // are keyed by dotted TOML paths.
 type EditableSettings struct {
 	RoomDefaults settings.Policy   `json:"room_defaults"`
+	Reviewer     Reviewer          `json:"reviewer"`
 	Creation     Creation          `json:"creation"`
 	Sources      map[string]string `json:"sources"`
 }
@@ -141,22 +146,29 @@ type EditableSettings struct {
 // ResolveSettings applies the overrides already read by the caller. A reset
 // is represented by null or an absent key.
 func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSettings, error) {
-	result := EditableSettings{Creation: cfg.Creation, Sources: make(map[string]string, len(cfg.sources))}
+	result := EditableSettings{Creation: cfg.Creation, Reviewer: cfg.Reviewer, Sources: make(map[string]string, len(cfg.sources))}
 	for key, source := range cfg.sources {
-		if key == creationKey || strings.HasPrefix(key, "room_defaults.") {
+		if key == creationKey || key == reviewerLengthKey || strings.HasPrefix(key, "room_defaults.") {
 			result.Sources[key] = source
 		}
 	}
 	roomOverrides := make(settings.Overrides, len(overrides))
 	for key, value := range overrides {
-		if key != creationKey {
+		if key != creationKey && key != reviewerLengthKey {
 			roomOverrides[key] = value
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			continue
 		}
-		if key == creationKey {
-			if err := json.Unmarshal(value, &result.Creation.PublicCreationEnabled); err != nil {
+		var dst any
+		switch key {
+		case creationKey:
+			dst = &result.Creation.PublicCreationEnabled
+		case reviewerLengthKey:
+			dst = &result.Reviewer.SecretLength
+		}
+		if dst != nil {
+			if err := json.Unmarshal(value, dst); err != nil {
 				return EditableSettings{}, fmt.Errorf("decode %s: %w", key, err)
 			}
 		}
@@ -165,7 +177,12 @@ func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSetting
 	if !result.Creation.PublicCreationEnabled && strings.TrimSpace(cfg.Admin.Token) == "" {
 		return EditableSettings{}, fmt.Errorf("admin-only creation requires an admin token: %w", errInvalidConfig)
 	}
-	policy, err := settings.Resolve(cfg.RoomDefaults, roomOverrides)
+	if result.Reviewer.SecretLength < access.MinReviewerLength || result.Reviewer.SecretLength > access.MaxReviewerLength {
+		return EditableSettings{}, fmt.Errorf("reviewer secret length: %w", errInvalidConfig)
+	}
+	base := cfg.RoomDefaults
+	base.ReviewerSecretLength = result.Reviewer.SecretLength
+	policy, err := settings.Resolve(base, roomOverrides)
 	if err != nil {
 		return EditableSettings{}, fmt.Errorf("resolve room defaults: %w", err)
 	}
@@ -242,7 +259,7 @@ func defaults() map[string]any {
 	values["alias.min_length"] = defaultAliasMinLength
 	values["alias.max_length"] = defaultAliasMaxLength
 	values["alias.generation_attempts"] = defaultAliasGenerationAttempts
-	values["reviewer.secret_length"] = access.MinReviewerLength
+	values[reviewerLengthKey] = access.MinReviewerLength
 	values["metrics.enabled"] = true
 	values[creationKey] = true
 	return values

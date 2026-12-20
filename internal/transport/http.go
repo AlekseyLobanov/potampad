@@ -3,11 +3,14 @@ package transport
 import (
 	"context"
 	"crypto/rand"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
 
+	"example.com/potampad/backend/internal/admin"
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/presence"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/webui"
 	"github.com/gin-gonic/gin"
@@ -29,6 +32,14 @@ type Pinger interface{ PingContext(context.Context) error }
 
 // NewRouter registers available handlers and keeps unfinished operations fail-closed.
 func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Engine {
+	var service *room.Service
+	if len(services) > 0 {
+		service = services[0]
+	}
+	return NewAppRouter(cfg, db, service, nil, nil)
+}
+
+func NewAppRouter(cfg config.Config, db Pinger, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
@@ -51,13 +62,18 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 		}
 		c.JSON(http.StatusOK, gin.H{statusKey: "database_reachable", stageKey: scaffoldStage})
 	})
-	var service *room.Service
 	var handlers map[route]gin.HandlerFunc
 	var roomHandlers *roomHTTP
-	if len(services) > 0 && services[0] != nil {
-		service = services[0]
+	if service != nil {
 		roomHandlers = newRoomHTTP(service, cfg.Server)
+		if live != nil {
+			roomHandlers.presence = live
+		}
 		handlers = roomHandlers.handlers()
+		if administrator != nil {
+			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
+			maps.Copy(handlers, adminHandlers.handlers())
+		}
 	}
 	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
 	for _, route := range plannedRoutes() {

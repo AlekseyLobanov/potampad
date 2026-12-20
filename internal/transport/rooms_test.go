@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/potampad/backend/internal/admin"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
@@ -182,6 +183,12 @@ func TestAdminOnlyCreation(t *testing.T) {
 
 func roomTestRouter(t *testing.T) (http.Handler, *sql.DB) {
 	t.Helper()
+	cfg, db := roomTestDatabase(t)
+	return roomRouterForDatabase(t, cfg, db, false), db
+}
+
+func roomTestDatabase(t *testing.T) (config.Config, *sql.DB) {
+	t.Helper()
 	cfg, err := config.Load("../../config.example.toml")
 	if err != nil {
 		t.Fatal(err)
@@ -201,12 +208,21 @@ func roomTestRouter(t *testing.T) (http.Handler, *sql.DB) {
 	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
 		t.Fatal(err)
 	}
+	return cfg, db
+}
+
+func roomRouterForDatabase(t *testing.T, cfg config.Config, db *sql.DB, enableAdmin bool) http.Handler {
+	t.Helper()
 	repo := storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db)
-	service, err := room.NewService(room.Config{Alias: cfg.Alias, ReviewerSecretLength: cfg.Reviewer.SecretLength, ResolveSettings: cfg.ResolveSettings}, zap.NewNop(), repo)
+	service, err := room.NewService(room.Config{Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings}, zap.NewNop(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewRouter(cfg, db, service), db
+	if enableAdmin {
+		administrator := admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, repo)
+		return NewAppRouter(cfg, db, service, administrator, nil)
+	}
+	return NewRouter(cfg, db, service)
 }
 
 func browserCall(router http.Handler, method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {

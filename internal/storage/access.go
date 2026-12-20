@@ -103,7 +103,7 @@ func (s *Rooms) account(ctx context.Context, db queryer, alias string, token acc
 	var created, expiry timestampValue
 	var policy []byte
 	const query = `
-SELECT r.id,r.alias,r.status,r.created_at,s.id,p.id,p.display_name,p.role,s.expires_at,d.content,
+SELECT r.id,r.alias,r.status,r.created_at,s.id,p.id,p.display_name,CASE WHEN s.delegated THEN 'delegated_reviewer' ELSE p.role END,s.expires_at,d.content,
        d.language,d.revision,d.event_seq,policy.policy_json
 FROM rooms r JOIN sessions s ON s.room_id=r.id
 JOIN participants p ON p.room_id=r.id AND p.id=s.participant_id

@@ -3,7 +3,7 @@
   "info": {
     "title": "PotamPad API",
     "version": "1.0.0",
-    "description": "PotamPad v1 protocol contract. Planned routes return 501 until implemented. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure on HTTPS. An active delegated review session takes precedence for its room until logout."
+    "description": "PotamPad v1 protocol contract. Planned routes return 501 until implemented. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure. An active delegated review session takes precedence for its room until logout."
   },
   "paths": {
     "/api/v1/capabilities": {
@@ -4793,6 +4793,12 @@
             "type": "boolean",
             "nullable": true
           },
+          "reviewer.secret_length": {
+            "type": "integer",
+            "minimum": 20,
+            "maximum": 128,
+            "nullable": true
+          },
           "room_defaults.policy_id": {
             "type": "string",
             "nullable": true
@@ -4993,6 +4999,11 @@
             "properties": {
               "creation.public_creation_enabled": {
                 "type": "boolean"
+              },
+              "reviewer.secret_length": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 128
               },
               "room_defaults.policy_id": {
                 "type": "string"
@@ -5249,6 +5260,15 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC RFC 3339"
+          },
+          "online": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "revision": {
             "type": "integer",
