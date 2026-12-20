@@ -274,16 +274,6 @@ func roomOutcome(err error) (int, string, string) {
 		return http.StatusNotFound, "execution_run_not_found", "Run does not exist"
 	case errors.As(err, new(storage.ExecutionRateError)):
 		return http.StatusTooManyRequests, "execution_rate_limited", "Wait before starting another run"
-	case errors.Is(err, room.ErrPublicCreationDisabled):
-		return http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled"
-	case errors.Is(err, room.ErrRateLimited):
-		return http.StatusTooManyRequests, "rate_limited", "Too many room requests"
-	case errors.Is(err, alias.ErrInvalidAlias):
-		return http.StatusBadRequest, "invalid_alias", "Invalid room alias"
-	case errors.Is(err, storage.ErrInvalidRoom), errors.Is(err, room.ErrInvalidName):
-		return http.StatusBadRequest, invalidRequestCode, "Invalid room properties"
-	case errors.Is(err, storage.ErrAliasTaken):
-		return http.StatusConflict, "alias_taken", "Room alias is already taken"
 	case errors.Is(err, storage.ErrRevisionNotFound):
 		return http.StatusNotFound, "revision_not_found", "Revision not found"
 	case errors.Is(err, storage.ErrRoomNotFound):
@@ -298,6 +288,27 @@ func roomOutcome(err error) (int, string, string) {
 		return http.StatusGone, "room_closed", "Room is closed"
 	case errors.Is(err, access.ErrClientForbidden):
 		return http.StatusForbidden, "client_forbidden", "Editor client belongs to another participant"
+	default:
+		return roomEntryOutcome(err)
+	}
+}
+
+func roomEntryOutcome(err error) (int, string, string) {
+	switch {
+	case errors.Is(err, room.ErrPublicCreationDisabled):
+		return http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled"
+	case errors.Is(err, room.ErrRateLimited):
+		return http.StatusTooManyRequests, "rate_limited", "Too many room requests"
+	case errors.Is(err, alias.ErrInvalidAlias):
+		return http.StatusBadRequest, "invalid_alias", "Invalid room alias"
+	case errors.Is(err, access.ErrDisplayNameRequired):
+		return http.StatusBadRequest, "display_name_required", "Enter a display name"
+	case errors.Is(err, room.ErrInvalidName):
+		return http.StatusBadRequest, invalidRequestCode, "Invalid display name"
+	case errors.Is(err, storage.ErrInvalidRoom):
+		return http.StatusBadRequest, invalidRequestCode, "Invalid room properties"
+	case errors.Is(err, storage.ErrAliasTaken):
+		return http.StatusConflict, "alias_taken", "Room alias is already taken"
 	default:
 		return http.StatusServiceUnavailable, "storage_unavailable", "Room service is unavailable"
 	}

@@ -148,7 +148,7 @@ func writeInitialDocument(t *testing.T, url string) string {
 	t.Helper()
 	var created struct{ Session struct{ Token string } }
 	testRequest(t, url, http.MethodPost, "/api/v1/rooms",
-		`{"alias":"restore-demo","session_mode":"bearer"}`, "", http.StatusCreated, &created)
+		`{"alias":"restore-demo","display_name":"Alex","session_mode":"bearer"}`, "", http.StatusCreated, &created)
 	const roomPath = "/api/v1/rooms/restore-demo"
 	var client struct {
 		ID string `json:"client_id"`

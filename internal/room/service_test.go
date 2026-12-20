@@ -60,20 +60,20 @@ func TestRoomCreation(t *testing.T) {
 	if err != nil || !public {
 		t.Fatalf("public creation: %t %v", public, err)
 	}
-	created, token, err := svc.Create(ctx, room.CreateRequest{Alias: "  Blue-Room ", SessionMode: "bearer"}, "local")
+	created, token, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex", Alias: "  Blue-Room ", SessionMode: "bearer"}, "local")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.Room.Alias != "blue-room" || created.Session.Token != token || !access.ValidReviewerSecret(created.Secret) {
 		t.Fatalf("invalid create response: room=%+v", created.Room)
 	}
-	if _, _, err := svc.Create(ctx, room.CreateRequest{Alias: "blue-room"}, "local"); !errors.Is(err, storage.ErrAliasTaken) {
+	if _, _, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex", Alias: "blue-room"}, "local"); !errors.Is(err, storage.ErrAliasTaken) {
 		t.Fatalf("expected alias conflict: %v", err)
 	}
-	if _, _, err := svc.Create(ctx, room.CreateRequest{Alias: "blue room"}, "local"); !errors.Is(err, alias.ErrInvalidAlias) {
+	if _, _, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex", Alias: "blue room"}, "local"); !errors.Is(err, alias.ErrInvalidAlias) {
 		t.Fatalf("accepted invalid alias: %v", err)
 	}
-	generated, _, err := svc.Create(ctx, room.CreateRequest{}, "local")
+	generated, _, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex"}, "local")
 	if err != nil || len(strings.Split(generated.Room.Alias, "-")) != 3 {
 		t.Fatalf("generate: %q, %v", generated.Room.Alias, err)
 	}
@@ -89,7 +89,7 @@ allowed_languages = ["python", "plaintext"]
 		t.Fatal(err)
 	}
 	svc := testServiceFrom(t, path)
-	_, token, err := svc.Create(t.Context(), room.CreateRequest{Alias: "run-policy"}, "local")
+	_, token, err := svc.Create(t.Context(), room.CreateRequest{DisplayName: "Alex", Alias: "run-policy"}, "local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ allowed_languages = ["python", "plaintext"]
 func TestRoomSessions(t *testing.T) {
 	svc := testService(t)
 	ctx := t.Context()
-	created, owner, err := svc.Create(ctx, room.CreateRequest{Alias: "demo"}, "local")
+	created, owner, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex", Alias: "demo"}, "local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestUncredentialedRoomRequests(t *testing.T) {
 func TestSessionLifetime(t *testing.T) {
 	svc := testService(t)
 	before := time.Now().Add(access.SessionLifetime)
-	created, _, err := svc.Create(t.Context(), room.CreateRequest{}, "local")
+	created, _, err := svc.Create(t.Context(), room.CreateRequest{DisplayName: "Alex"}, "local")
 	if err != nil || created.Session.ExpiresAt.Before(before.Truncate(time.Millisecond)) {
 		t.Fatalf("missing expiry: %v %v", created.Session.ExpiresAt, err)
 	}
@@ -209,7 +209,7 @@ func TestReviewerAttemptsRate(t *testing.T) {
 func TestExecutionService(t *testing.T) {
 	svc := testService(t)
 	ctx := t.Context()
-	_, token, err := svc.Create(ctx, room.CreateRequest{Alias: "run-service"}, "local")
+	_, token, err := svc.Create(ctx, room.CreateRequest{DisplayName: "Alex", Alias: "run-service"}, "local")
 	if err != nil {
 		t.Fatal(err)
 	}

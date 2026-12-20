@@ -19,7 +19,7 @@ import (
 
 func TestStreamParity(t *testing.T) {
 	router, db := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	editor := editorClient(t, router, owner)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -47,7 +47,7 @@ func TestStreamParity(t *testing.T) {
 		readEventID(t, stream, "2")
 	})
 	t.Run("close terminates guest stream", func(t *testing.T) {
-		guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", "", nil))
+		guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
 		client := editorClient(t, router, guest)
 		stream := openEventStream(t, server.URL, client, "2", "", guest)
 		defer func() { _ = stream.Body.Close() }()
@@ -116,7 +116,7 @@ func readEventID(t *testing.T, response *http.Response, want string) {
 
 func TestPresenceOnSSE(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	editor := editorClient(t, router, owner)
 	server := httptest.NewServer(router)
 	defer server.Close()

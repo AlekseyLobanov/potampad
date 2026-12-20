@@ -14,7 +14,7 @@ const (
 
 func TestCommittedEditorHTTP(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	created := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil)
+	created := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil)
 	owner := responseCookie(t, created)
 	client := editorClient(t, router, owner)
 	push := `{"protocol_version":1,"base_revision":0,"batch_id":"` + retryBatchID + `","client_id":"` + client + `","updates":[{"changes":[[0,"abc"]],"input_kind":"typing"}]}`
@@ -83,8 +83,8 @@ func checkHTTPMetadata(t *testing.T, router http.Handler, owner *http.Cookie, cl
 
 func TestGuestExportAndCloseGuard(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
-	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", "", nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
 	for _, tc := range []struct {
 		method, path string
 		cookie       *http.Cookie
@@ -108,7 +108,7 @@ func TestGuestExportAndCloseGuard(t *testing.T) {
 
 func TestReviewHistoryHTTP(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	client := editorClient(t, router, owner)
 	push := `{"protocol_version":1,"base_revision":0,"batch_id":"` + retryBatchID + `","client_id":"` + client + `","updates":[{"changes":[[0,"abc"]],"input_kind":"typing"}]}`
 	if response := browserCall(router, http.MethodPost, editRoom+"/updates", push, owner); response.Code != 200 {

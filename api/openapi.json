@@ -82,7 +82,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -102,6 +102,7 @@
       "post": {
         "operationId": "joinRoom",
         "summary": "Join an open room or continue the current participant session",
+        "description": "Returns 400 display_name_required when a new participant has no non-blank display name.",
         "security": [],
         "responses": {
           "200": {
@@ -178,6 +179,7 @@
       "post": {
         "operationId": "exchangeReviewerSecret",
         "summary": "Exchange a reviewer secret, including after closure",
+        "description": "Returns 400 display_name_required when a new reviewer has no non-blank display name.",
         "security": [],
         "responses": {
           "200": {
@@ -2286,7 +2288,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -3645,7 +3647,9 @@
             "type": "string"
           },
           "display_name": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "description": "Required display name. Leading and trailing whitespace is trimmed."
           },
           "language": {
             "type": "string",
@@ -3670,13 +3674,17 @@
             ]
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "display_name"
+        ]
       },
       "JoinRoomRequest": {
         "type": "object",
         "properties": {
           "display_name": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for a new participant. Continuing a session keeps its existing name."
           },
           "session_mode": {
             "type": "string",
@@ -3695,7 +3703,8 @@
             "type": "string"
           },
           "display_name": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for a new reviewer identity. Promoting an existing participant keeps their name."
           },
           "session_mode": {
             "type": "string",

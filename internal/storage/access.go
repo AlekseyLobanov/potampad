@@ -196,6 +196,9 @@ func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinI
 			return access.Session{}, false, err
 		}
 	}
+	if in.DisplayName == "" {
+		return access.Session{}, false, access.ErrDisplayNameRequired
+	}
 	session, err := s.insertSession(ctx, tx, room, in, role)
 	return session, true, err
 }

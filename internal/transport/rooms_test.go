@@ -56,7 +56,7 @@ func TestAccessMatrix(t *testing.T) {
 		{"guest grant", "POST", base + "/reviewer-links", "", guest, 403, "reviewer_required"},
 		{"renew reviewer link", "POST", base + "/reviewer-links", "", reviewer, 201, "#reviewer="},
 		{"bad grant", "POST", base + "/reviewer", `{"secret":"notvalid"}`, guest, 401, "invalid_reviewer_secret"},
-		{"join bearer", "POST", base + "/join", `{"session_mode":"bearer"}`, nil, 200, `"token"`},
+		{"join bearer", "POST", base + "/join", `{"session_mode":"bearer","display_name":"Sam"}`, nil, 200, `"token"`},
 		{"promote with original secret", "POST", base + "/reviewer", `{"secret":"` + created.Secret + `"}`, guest, 200, `"role":"reviewer"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,7 +90,7 @@ func checkOriginAndClosure(t *testing.T, router http.Handler, db *sql.DB, base s
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("missing CSRF header returned %d", w.Code)
 	}
-	guestJoin := browserCall(router, "POST", base+"/join", "", nil)
+	guestJoin := browserCall(router, "POST", base+"/join", `{"display_name":"Sam"}`, nil)
 	guest := responseCookie(t, guestJoin)
 	if _, err := db.ExecContext(t.Context(), `
 UPDATE rooms SET status='closed', closed_at=created_at,
@@ -119,6 +119,52 @@ final_revision=0,final_event_seq=1 WHERE alias='demo'`); err != nil {
 	}
 }
 
+func TestNewRoomParticipantsRequireDisplayNames(t *testing.T) {
+	router, db := roomTestRouter(t)
+	const rooms = "/api/v1/rooms"
+	const base = rooms + "/names-demo"
+
+	missing := browserCall(router, http.MethodPost, rooms, `{"alias":"names-demo"}`, nil)
+	if missing.Code != http.StatusBadRequest || !strings.Contains(missing.Body.String(), "display_name_required") {
+		t.Fatalf("create without a display name: %d %s", missing.Code, missing.Body)
+	}
+	created := browserCall(router, http.MethodPost, rooms, `{"alias":"names-demo","display_name":"Alex"}`, nil)
+	owner := responseCookie(t, created)
+	var result struct {
+		Secret string `json:"reviewer_secret"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil || result.Secret == "" {
+		t.Fatalf("read reviewer secret: %v", err)
+	}
+
+	for _, check := range []struct {
+		path, body string
+	}{
+		{"/join", ""},
+		{"/join", `{"display_name":" \t "}`},
+		{"/reviewer", `{"secret":"` + result.Secret + `"}`},
+	} {
+		got := browserCall(router, http.MethodPost, base+check.path, check.body, nil)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "display_name_required") ||
+			got.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("unnamed entry via %s: %d %s", check.path, got.Code, got.Body)
+		}
+	}
+	var participants int
+	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM participants").Scan(&participants); err != nil || participants != 1 {
+		t.Fatalf("participant count after rejected entries: %d (%v)", participants, err)
+	}
+	resumed := browserCall(router, http.MethodPost, base+"/join", "", owner)
+	if resumed.Code != http.StatusOK || !strings.Contains(resumed.Body.String(), `"display_name":"Alex"`) {
+		t.Fatalf("resume named session: %d %s", resumed.Code, resumed.Body)
+	}
+	reviewer := browserCall(router, http.MethodPost, base+"/reviewer",
+		`{"secret":"`+result.Secret+`","display_name":"  Sam  "}`, nil)
+	if reviewer.Code != http.StatusOK || !strings.Contains(reviewer.Body.String(), `"display_name":"Sam"`) {
+		t.Fatalf("create named reviewer: %d %s", reviewer.Code, reviewer.Body)
+	}
+}
+
 func TestBearerOwnershipAndMutationBody(t *testing.T) {
 	router, _ := roomTestRouter(t)
 	for _, invalid := range []string{"null", `{"unexpected":"field"}`, "{} {}"} {
@@ -127,9 +173,9 @@ func TestBearerOwnershipAndMutationBody(t *testing.T) {
 			t.Fatalf("invalid request body accepted: %s (%d)", invalid, got.Code)
 		}
 	}
-	create := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"demo"}`, nil)
+	create := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"demo","display_name":"Alex"}`, nil)
 	owner := responseCookie(t, create)
-	guestJoin := browserCall(router, http.MethodPost, "/api/v1/rooms/demo/join", `{"session_mode":"bearer"}`, owner)
+	guestJoin := browserCall(router, http.MethodPost, "/api/v1/rooms/demo/join", `{"session_mode":"bearer","display_name":"Sam"}`, owner)
 	var guest struct {
 		Session struct{ Token string } `json:"session"`
 	}
@@ -175,7 +221,7 @@ func TestAdminOnlyCreation(t *testing.T) {
 	if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), `"public_creation_enabled":false`) {
 		t.Fatalf("capabilities ignored override: %d %s", public.Code, public.Body)
 	}
-	got := browserCall(router, "POST", "/api/v1/rooms", "", nil)
+	got := browserCall(router, "POST", "/api/v1/rooms", `{"display_name":"Alex"}`, nil)
 	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "public_creation_disabled") {
 		t.Fatalf("create ignored override: %d %s", got.Code, got.Body)
 	}

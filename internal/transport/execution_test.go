@@ -11,8 +11,8 @@ import (
 
 func TestExecutionAccess(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
-	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", "", nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
 	legacy := editorClient(t, router, owner)
 	client := executionClient(t, router, owner)
 	foreign := executionClient(t, router, guest)

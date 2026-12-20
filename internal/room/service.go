@@ -174,6 +174,9 @@ func (s *Service) create(ctx context.Context, req CreateRequest, address string,
 	if err != nil {
 		return Created{}, "", err
 	}
+	if name == "" {
+		return Created{}, "", access.ErrDisplayNameRequired
+	}
 	token := access.SessionToken()
 	input := storage.CreateInput{
 		Language: req.Language, DisplayName: name, SessionTTL: access.SessionLifetime,
@@ -412,9 +415,6 @@ func reviewerLink(roomAlias, secret string) ReviewerLink {
 
 func displayName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
-	if name == "" {
-		return "Guest", nil
-	}
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxNameLength || strings.ContainsFunc(name, unicode.IsControl) {
 		return "", ErrInvalidName
 	}

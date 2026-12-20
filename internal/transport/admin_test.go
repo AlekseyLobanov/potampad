@@ -33,8 +33,8 @@ func TestAdminScopes(t *testing.T) {
 	patch := `{"expected_version":0,"overrides":{"creation.public_creation_enabled":false,"reviewer.secret_length":24}}`
 	call(http.MethodPatch, adminSettingsPath, patch, http.StatusOK, sessionCookie)
 	call(http.MethodPatch, adminSettingsPath, patch, http.StatusConflict, sessionCookie)
-	call(http.MethodPost, "/api/v1/rooms", "", http.StatusForbidden, nil)
-	response := call(http.MethodPost, adminRoomsPath, `{"alias":"admin-demo"}`, http.StatusCreated, sessionCookie)
+	call(http.MethodPost, "/api/v1/rooms", `{"display_name":"Alex"}`, http.StatusForbidden, nil)
+	response := call(http.MethodPost, adminRoomsPath, `{"alias":"admin-demo","display_name":"Alex"}`, http.StatusCreated, sessionCookie)
 	var created struct {
 		Room           struct{ ID string }
 		ReviewerSecret string `json:"reviewer_secret"`
@@ -63,7 +63,7 @@ func TestAdminScopes(t *testing.T) {
 	call(http.MethodPatch, adminSettingsPath, unknown, http.StatusBadRequest, sessionCookie)
 	reset := `{"expected_version":1,"overrides":{"creation.public_creation_enabled":null,"reviewer.secret_length":null}}`
 	call(http.MethodPatch, adminSettingsPath, reset, http.StatusOK, sessionCookie)
-	call(http.MethodPost, "/api/v1/rooms", "", http.StatusCreated, nil)
+	call(http.MethodPost, "/api/v1/rooms", `{"display_name":"Alex"}`, http.StatusCreated, nil)
 	call(http.MethodDelete, adminRoom, "", http.StatusNoContent, sessionCookie)
 	call(http.MethodDelete, adminRoom, "", http.StatusNoContent, sessionCookie)
 	call(http.MethodGet, roomPath+"/session", "", http.StatusUnauthorized, creator)

@@ -14,7 +14,7 @@ import (
 
 func TestWebSocketFallback(t *testing.T) {
 	router, _ := roomTestRouter(t)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	editor := editorClient(t, router, owner)
 	server := httptest.NewServer(router)
 	defer server.Close()

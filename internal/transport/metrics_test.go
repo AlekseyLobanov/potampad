@@ -11,7 +11,7 @@ func TestProxyOrigins(t *testing.T) {
 	cfg, db := roomTestDatabase(t)
 	cfg.Metrics.Enabled = true
 	router := roomRouterForDatabase(t, cfg, db, true)
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	editor := editorClient(t, router, owner)
 	req := httptest.NewRequest(http.MethodGet, editRoom+"/ws?after_event_seq=1&client_id="+editor, nil)
 	req.Header.Set("Origin", "https://untrusted.example")
@@ -46,7 +46,7 @@ func TestMetricsCollection(t *testing.T) {
 	if fallback := browserCall(router, http.MethodGet, "/metrics", "", nil); fallback.Code != http.StatusNotFound {
 		t.Fatalf("default scrape path remained active: %d", fallback.Code)
 	}
-	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
 	bootstrap := browserCall(router, http.MethodPost, editRoom+"/clients", "", owner)
 	if bootstrap.Code != http.StatusCreated || !strings.Contains(bootstrap.Body.String(), `"sync_metrics_enabled":true`) {
 		t.Fatalf("bootstrap did not advertise reporting: %d %s", bootstrap.Code, bootstrap.Body)
