@@ -246,3 +246,61 @@ func TestArchiveCodecRejectsCorruptData(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveDowngradeWaitsForWriter(t *testing.T) {
+	db := openRoomContractDB(t, "postgres")
+	store := NewRooms("postgres", zap.NewNop(), db)
+	_, room, _ := archiveFixture(t, store, true)
+	tx, err := store.beginWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := store.lockRoom(t.Context(), tx, room); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- MigrateTo(t.Context(), db, "postgres", 7, false) }()
+	waitForArchiveMigrationLock(t, db, done)
+	cfg := config.Archive{SnapshotMinBytes: 64, MinSavingsPercent: 15}
+	if _, _, err := archiveSnapshot(t.Context(), tx, cfg, room, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("downgrade succeeded after the archive writer committed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("downgrade did not finish")
+	}
+	if countArchive(t, db, countCompressedSnapshots, room) != 1 {
+		t.Fatal("downgrade did not preserve the concurrent snapshot")
+	}
+}
+
+func waitForArchiveMigrationLock(t *testing.T, db *sql.DB, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			t.Fatalf("migration ended while archive transaction was open: %v", err)
+		default:
+		}
+		var waiting bool
+		if err := db.QueryRowContext(t.Context(), `
+SELECT EXISTS(SELECT 1 FROM pg_locks
+WHERE relation='rooms'::regclass AND mode='AccessExclusiveLock' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("migration did not lock rooms before checking archived rows")
+}

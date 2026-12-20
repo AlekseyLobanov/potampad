@@ -22,6 +22,8 @@ ALTER TABLE snapshots ADD COLUMN archived_size INTEGER;
 ALTER TABLE snapshots ADD COLUMN archived_content BYTEA;
 
 -- +goose Down
+-- Serialize the guard with archive writers holding a row lock on rooms.
+LOCK TABLE rooms IN ACCESS EXCLUSIVE MODE;
 -- A rollback must restore the original payloads first.
 CREATE TEMP TABLE archive_rollback_guard (empty INTEGER NOT NULL CONSTRAINT restore_closed_room_archive_first CHECK (empty = 1));
 INSERT INTO archive_rollback_guard
