@@ -63,7 +63,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 		presenceError(c, err)
 		return
 	}
-	h.metrics.stream("sse", len(first.Events) != 0, started)
+	observations := h.metrics.stream(transportSSE, len(first.Events) != 0, started)
 	through := first.HeadRevision
 	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through) }()
 	c.Header("Content-Type", "text/event-stream")
@@ -75,7 +75,8 @@ func (h *roomHTTP) events(c *gin.Context) {
 	}
 	watch := streamWatch{
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
-		heartbeat: state.Policy.Presence.HeartbeatInterval,
+		heartbeat:    state.Policy.Presence.HeartbeatInterval,
+		observations: observations, started: started,
 	}
 	through = h.runEvents(c.Request.Context(), stream, watch, first)
 }
@@ -111,6 +112,8 @@ func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, 
 }
 
 type streamWatch struct {
+	observations *streamMetrics
+	started      time.Time
 	actor        collaboration.Actor
 	clientID     string
 	subscription *realtime.Subscription
@@ -129,7 +132,13 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 	poll := time.NewTicker(streamPollInterval)
 	defer poll.Stop()
 	nextHeartbeat := time.Now().Add(watch.heartbeat)
+	replayThrough := page.HeadEventSeq
+	replaying := watch.observations != nil && len(page.Events) != 0
 	for {
+		if replaying && page.NextEventSeq >= replayThrough {
+			watch.observations.replay.observe(watch.started)
+			replaying = false
+		}
 		if watch.handle.Generation != 0 && !h.presence.Current(watch.handle) {
 			return page.HeadRevision
 		}

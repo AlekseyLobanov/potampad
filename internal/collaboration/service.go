@@ -70,6 +70,11 @@ type Receipt struct {
 	EventSeq             int64  `json:"event_seq"`
 }
 
+type BatchResult struct {
+	Receipt   Receipt
+	Duplicate bool
+}
+
 type CanonicalEdit struct {
 	BaseRevision  int64  `json:"base_revision"`
 	LastRevision  int64  `json:"last_revision"`
@@ -109,7 +114,7 @@ type RenameResult struct {
 }
 
 type Repository interface {
-	CommitBatch(context.Context, Actor, Batch) (Receipt, error)
+	CommitBatch(context.Context, Actor, Batch) (BatchResult, error)
 	ReadReceipt(context.Context, Actor, string, string) (Receipt, error)
 	ReadSync(context.Context, Actor, string, int64, int) (SyncPage, error)
 	ReadDocument(context.Context, Actor) (Document, error)
@@ -122,13 +127,18 @@ type Service struct{ repo Repository }
 func NewService(repo Repository) *Service { return &Service{repo: repo} }
 
 func (s *Service) PushBatch(ctx context.Context, actor Actor, req BatchRequest) (Receipt, error) {
+	result, err := s.PushBatchResult(ctx, actor, req)
+	return result.Receipt, err
+}
+
+func (s *Service) PushBatchResult(ctx context.Context, actor Actor, req BatchRequest) (BatchResult, error) {
 	batch, err := prepareBatch(req)
 	if err != nil {
-		return Receipt{}, err
+		return BatchResult{}, err
 	}
 	result, err := s.repo.CommitBatch(ctx, actor, batch)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("commit editor batch: %w", err)
+		return BatchResult{}, fmt.Errorf("commit editor batch: %w", err)
 	}
 	return result, nil
 }

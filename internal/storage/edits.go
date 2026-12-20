@@ -18,48 +18,48 @@ import (
 	"example.com/potampad/backend/internal/history"
 )
 
-func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (collaboration.Receipt, error) {
+func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (collaboration.BatchResult, error) {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	state, err := s.writeAccount(ctx, tx, actor)
 	if err != nil {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	floor, err := readClientFloor(ctx, tx, state, batch.ClientID)
 	if err != nil {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	if !validID(batch.BatchID) {
-		return collaboration.Receipt{}, collaboration.ErrInvalidRequest
+		return collaboration.BatchResult{}, collaboration.ErrInvalidRequest
 	}
 	existing, fingerprint, err := findReceipt(ctx, tx, state.Room.ID, batch.ClientID, batch.BatchID)
 	if err == nil {
 		if subtle.ConstantTimeCompare(fingerprint, batch.Fingerprint[:]) != 1 {
-			return collaboration.Receipt{}, collaboration.ErrIdempotencyConflict
+			return collaboration.BatchResult{}, collaboration.ErrIdempotencyConflict
 		}
-		return existing, nil
+		return collaboration.BatchResult{Receipt: existing, Duplicate: true}, nil
 	}
 	if !errors.Is(err, collaboration.ErrMissingBatch) {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	if batch.BaseRevision < floor.revision {
-		return collaboration.Receipt{}, collaboration.ErrBeforeJoin
+		return collaboration.BatchResult{}, collaboration.ErrBeforeJoin
 	}
 	canonical, err := canonicalizeBatch(ctx, tx, state, batch)
 	if err != nil {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	receipt, err := s.commitCanonical(ctx, tx, state, batch, canonical)
 	if err != nil {
-		return collaboration.Receipt{}, err
+		return collaboration.BatchResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return collaboration.Receipt{}, fmt.Errorf("commit accepted edit: %w", err)
+		return collaboration.BatchResult{}, fmt.Errorf("commit accepted edit: %w", err)
 	}
-	return receipt, nil
+	return collaboration.BatchResult{Receipt: receipt}, nil
 }
 
 func (s *Rooms) writeAccount(ctx context.Context, tx *sql.Tx, actor collaboration.Actor) (RoomAccess, error) {

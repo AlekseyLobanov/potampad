@@ -36,8 +36,8 @@ type acceptingStore struct {
 	err error
 }
 
-func (s acceptingStore) CommitBatch(_ context.Context, _ Actor, b Batch) (Receipt, error) {
-	return Receipt{BatchID: b.BatchID}, s.err
+func (s acceptingStore) CommitBatch(_ context.Context, _ Actor, b Batch) (BatchResult, error) {
+	return BatchResult{Receipt: Receipt{BatchID: b.BatchID}}, s.err
 }
 
 func (s acceptingStore) ReadReceipt(_ context.Context, _ Actor, _, _ string) (Receipt, error) {

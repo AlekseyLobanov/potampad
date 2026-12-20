@@ -99,7 +99,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
 		return
 	}
-	h.metrics.stream("ws", false, started)
+	observations := h.metrics.stream(transportWS, false, started)
 	through := first.HeadRevision
 	defer func() { h.detachStream(ctx, actor, handle, clientID, through) }()
 	commands, readerDone := readSocket(ctx, cancel, conn)
@@ -113,6 +113,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	watch := streamWatch{
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
 		heartbeat: account.Policy.Presence.HeartbeatInterval, commands: commands,
+		observations: observations, started: started,
 		respond: func(command socketCommand) bool {
 			return h.respondSocket(ctx, stream, actor, clientID, handle, account.Policy.Sync.MaxBatchBytes, command)
 		},
@@ -159,7 +160,7 @@ func decodeCommand(raw []byte, target any) bool {
 
 func (h *roomHTTP) respondSocket(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, handle presence.Handle, limit int, cmd socketCommand) bool {
 	if cmd.RequestID == "" {
-		return sendSocketError(ctx, stream, "", http.StatusBadRequest, "invalid_request", "Expected a WebSocket command and request_id")
+		return sendSocketError(ctx, stream, "", http.StatusBadRequest, invalidRequestCode, "Expected a WebSocket command and request_id")
 	}
 	switch cmd.Type {
 	case "edit.push":
@@ -167,35 +168,38 @@ func (h *roomHTTP) respondSocket(ctx context.Context, stream socketStream, actor
 	case "presence.update":
 		return h.socketPresence(ctx, stream, actor, clientID, handle, cmd)
 	default:
-		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, "invalid_request", "Unknown WebSocket command")
+		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, invalidRequestCode, "Unknown WebSocket command")
 	}
 }
 
 func (h *roomHTTP) socketPush(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, limit int, cmd socketCommand) bool {
 	if len(cmd.Payload) > limit {
+		h.metrics.rejectBatch(transportWS, "batch_too_large")
 		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusRequestEntityTooLarge, "batch_too_large", "Batch exceeds room policy")
 	}
 	var req collaboration.BatchRequest
 	if !decodeCommand(cmd.Payload, &req) {
-		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, "invalid_request", "Invalid edit batch")
+		h.metrics.rejectBatch(transportWS, invalidRequestCode)
+		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, invalidRequestCode, "Invalid edit batch")
 	}
 	if req.ClientID != clientID {
+		h.metrics.rejectBatch(transportWS, "client_forbidden")
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, access.ErrClientForbidden)
 	}
 	started := time.Now()
-	receipt, err := h.service.Edits().PushBatch(ctx, actor, req)
-	h.metrics.batch("ws", started, err)
+	result, err := h.service.Edits().PushBatchResult(ctx, actor, req)
+	h.metrics.batch(transportWS, started, result, err)
 	if err != nil {
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, err)
 	}
 	h.hub.Notify(actor.Alias)
-	return stream.send(ctx, "", "", gin.H{"type": "edit.receipt", "request_id": cmd.RequestID, "payload": receipt})
+	return stream.send(ctx, "", "", gin.H{"type": "edit.receipt", "request_id": cmd.RequestID, "payload": result.Receipt})
 }
 
 func (h *roomHTTP) socketPresence(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, handle presence.Handle, cmd socketCommand) bool {
 	var update presence.Update
 	if !decodeCommand(cmd.Payload, &update) {
-		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, "invalid_request", "Invalid presence update")
+		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusBadRequest, invalidRequestCode, "Invalid presence update")
 	}
 	if update.ClientID != clientID {
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, access.ErrClientForbidden)

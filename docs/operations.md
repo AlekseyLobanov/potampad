@@ -73,11 +73,27 @@ location / {
 
 Observe `/healthz` for process liveness and `/readyz` for database and migration
 readiness. Set the proxy rules so only operators and monitoring clients can
-reach `/metrics`, or set `metrics.enabled = false`. Metrics expose aggregate
-connection counts, batch outcomes and latency, SQLite contention, stream
-bootstrap and export time. The SSE replay counter tracks connections that
-replay persisted events on arrival.
-Measure elapsed time from typing to canonical application in the client.
+reach the configured scrape path. The default is `/metrics`. To configure
+another static path, set `metrics.path` in TOML or use
+`POTAMPAD_METRICS_PATH` when the TOML value is absent. API, health and UI
+paths are reserved. Configure the scraper and proxy with the same path.
+Set `metrics.enabled = false` to disable both scraping and browser reporting.
+
+`potampad_batches_total` distinguishes `committed`, `duplicate` and
+`rejected` outcomes. Rejections carry a bounded `reason` label. The batch
+histogram measures the server's service call by transport, including
+preparation, storage and receipt lookup. The replay histogram measures
+nonempty HTTP sync pages and WS/SSE catch-up through the initial journal
+head. Export duration includes writing the response. SQLite busy counts
+errors surfaced by the batch service. Pool metrics expose in-use
+connections, the configured limit, wait count and cumulative wait time.
+
+Browser reports aggregate best-effort samples of local edit to canonical
+application and the oldest pending edit while pending work exists. They
+also count the first successful SSE fallback in an editor session and stale
+retries actually sent after catch-up. Reports are batched about every five
+seconds and may be dropped during disconnects, tab closure or heavy input.
+Metrics labels contain no room, client or document identifiers.
 
 ## Backup and restore
 

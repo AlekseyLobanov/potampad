@@ -24,6 +24,7 @@ const (
 	statusKey        = "status"
 	readinessTimeout = 2 * time.Second
 	requestIDHeader  = "X-Request-ID"
+	apiErrorCodeKey  = "apiErrorCode"
 	adminSessionPath = "/api/v1/admin/session"
 	roomPresencePath = "/api/v1/rooms/:alias/presence"
 	roomDocumentPath = "/api/v1/rooms/:alias/document"
@@ -38,16 +39,23 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	if len(services) > 0 {
 		service = services[0]
 	}
-	return newRouter(cfg, db.PingContext, service, nil, nil)
+	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil)
 }
 
 func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
 	return newRouter(cfg, func(ctx context.Context) error {
 		return storage.CheckReady(ctx, db, cfg.Database.Driver)
-	}, service, administrator, live)
+	}, db.Stats, service, administrator, live)
 }
 
-func newRouter(cfg config.Config, ready func(context.Context) error, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
+func poolStats(db Pinger) func() sql.DBStats {
+	if pool, ok := db.(interface{ Stats() sql.DBStats }); ok {
+		return pool.Stats
+	}
+	return nil
+}
+
+func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
@@ -81,8 +89,8 @@ func newRouter(cfg config.Config, ready func(context.Context) error, service *ro
 		}
 		handlers = roomHandlers.handlers()
 		if cfg.Metrics.Enabled {
-			roomHandlers.metrics = &serviceMetrics{hub: roomHandlers.hub}
-			r.GET("/metrics", roomHandlers.metrics.serve)
+			roomHandlers.metrics = newServiceMetrics(roomHandlers.hub, stats, cfg.Database.Driver)
+			r.GET(cfg.Metrics.Endpoint(), roomHandlers.metrics.serve)
 		}
 		if administrator != nil {
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
@@ -147,6 +155,7 @@ type errorEnvelope struct {
 }
 
 func writeAPIError(c *gin.Context, status int, code, message string) {
+	c.Set(apiErrorCodeKey, code)
 	requestID := rand.Text()
 	c.Header(requestIDHeader, requestID)
 	c.AbortWithStatusJSON(status, errorEnvelope{
@@ -172,6 +181,7 @@ func plannedRoutes() []route {
 		{http.MethodGet, roomDocumentPath},
 		{http.MethodPatch, roomDocumentPath},
 		{http.MethodPost, "/api/v1/rooms/:alias/updates"},
+		{http.MethodPost, "/api/v1/rooms/:alias/sync-metrics"},
 		{http.MethodGet, "/api/v1/rooms/:alias/clients/:client_id/batches/:batch_id"},
 		{http.MethodGet, "/api/v1/rooms/:alias/sync"},
 		{http.MethodGet, "/api/v1/rooms/:alias/ws"},

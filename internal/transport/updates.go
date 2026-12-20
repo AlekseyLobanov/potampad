@@ -26,27 +26,39 @@ func (h *roomHTTP) editActor(c *gin.Context, mutation bool) (collaboration.Actor
 }
 
 func (h *roomHTTP) push(c *gin.Context) {
+	if h.metrics != nil {
+		if !h.pushBatch(c) {
+			h.metrics.rejectBatch(transportHTTP, c.GetString(apiErrorCodeKey))
+		}
+		return
+	}
+	h.pushBatch(c)
+}
+
+// pushBatch reports whether the request reached the collaboration service.
+func (h *roomHTTP) pushBatch(c *gin.Context) bool {
 	actor, ok := h.editActor(c, true)
 	if !ok {
-		return
+		return false
 	}
 	state, ok := h.readAccount(c)
 	if !ok {
-		return
+		return false
 	}
 	var req collaboration.BatchRequest
 	if !decodeRoomJSONLimit(c, &req, false, int64(state.Policy.Sync.MaxBatchBytes)) {
-		return
+		return false
 	}
 	started := time.Now()
-	receipt, err := h.service.Edits().PushBatch(c.Request.Context(), actor, req)
-	h.metrics.batch("http", started, err)
+	result, err := h.service.Edits().PushBatchResult(c.Request.Context(), actor, req)
+	h.metrics.batch(transportHTTP, started, result, err)
 	if err != nil {
 		roomError(c, err)
-		return
+		return true
 	}
 	h.hub.Notify(actor.Alias)
-	writeRoomJSON(c, http.StatusOK, receipt)
+	writeRoomJSON(c, http.StatusOK, result.Receipt)
+	return true
 }
 
 func (h *roomHTTP) receipt(c *gin.Context) {
@@ -80,12 +92,16 @@ func (h *roomHTTP) sync(c *gin.Context) {
 			return
 		}
 	}
+	started := time.Now()
 	page, err := h.service.Edits().Sync(c.Request.Context(), actor, c.Query("client_id"), after, limit)
 	if err != nil {
 		roomError(c, err)
 		return
 	}
 	writeRoomJSON(c, http.StatusOK, page)
+	if h.metrics != nil && len(page.Events) != 0 {
+		h.metrics.httpReplay.observe(started)
+	}
 }
 
 func (h *roomHTTP) document(c *gin.Context) {
@@ -151,7 +167,7 @@ func editError(err error) (string, int) {
 	case errors.Is(err, collaboration.ErrInvalidChanges):
 		return "invalid_changeset", http.StatusBadRequest
 	case errors.Is(err, collaboration.ErrInvalidRequest), errors.Is(err, collaboration.ErrInvalidMetadata):
-		return "invalid_request", http.StatusBadRequest
+		return invalidRequestCode, http.StatusBadRequest
 	case errors.Is(err, collaboration.ErrStaleRevision):
 		return "stale_revision", http.StatusConflict
 	case errors.Is(err, collaboration.ErrIdempotencyConflict):

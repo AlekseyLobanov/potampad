@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 
 	"example.com/potampad/backend/internal/access"
@@ -77,7 +78,17 @@ type Creation struct {
 }
 
 type Metrics struct {
-	Enabled bool `mapstructure:"enabled"`
+	Enabled bool   `mapstructure:"enabled"`
+	Path    string `mapstructure:"path"`
+}
+
+const DefaultMetricsPath = "/metrics"
+
+func (m Metrics) Endpoint() string {
+	if m.Path == "" {
+		return DefaultMetricsPath
+	}
+	return m.Path
 }
 
 const (
@@ -210,6 +221,9 @@ func (cfg Config) validateRuntime() error {
 			return fmt.Errorf("invalid trusted proxy address or CIDR: %w", errInvalidConfig)
 		}
 	}
+	if !validMetricsPath(cfg.Metrics.Path) {
+		return fmt.Errorf("metrics.path must be a static path outside API, health and UI routes: %w", errInvalidConfig)
+	}
 	switch cfg.Database.Driver {
 	case "sqlite":
 		if cfg.Database.SQLitePath == "" {
@@ -235,6 +249,26 @@ func (cfg Config) validateRuntime() error {
 		return fmt.Errorf("alias configuration: %w", err)
 	}
 	return nil
+}
+
+func validMetricsPath(value string) bool {
+	if !strings.HasPrefix(value, "/") || value == "/" || path.Clean(value) != value {
+		return false
+	}
+	for _, ch := range value {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', strings.ContainsRune("/-._~", ch):
+		default:
+			return false
+		}
+	}
+	first, _, _ := strings.Cut(strings.TrimPrefix(value, "/"), "/")
+	switch first {
+	case "api", "healthz", "readyz", "admin", "r", "room", "assets", "index.html":
+		return false
+	default:
+		return true
+	}
 }
 
 func validatePublicURL(raw string) error {
@@ -279,6 +313,7 @@ func defaults() map[string]any {
 	values["alias.generation_attempts"] = defaultAliasGenerationAttempts
 	values[reviewerLengthKey] = access.MinReviewerLength
 	values["metrics.enabled"] = true
+	values["metrics.path"] = DefaultMetricsPath
 	values[creationKey] = true
 	return values
 }

@@ -39,6 +39,7 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPost, "/api/v1/rooms/:alias/sync-metrics"}:                        h.reportSyncMetrics,
 		{http.MethodPost, "/api/v1/rooms"}:                                            h.create,
 		{http.MethodPost, "/api/v1/rooms/:alias/join"}:                                h.join,
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"}:                            h.exchangeReviewer,
@@ -93,13 +94,13 @@ func decodeRoomJSONLimit(c *gin.Context, dst any, optional bool, limit int64) bo
 			roomError(c, collaboration.ErrBatchTooLarge)
 			return false
 		}
-		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Expected one valid JSON object")
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Expected one valid JSON object")
 		return false
 	}
 	fields := json.NewDecoder(bytes.NewReader(raw))
 	fields.DisallowUnknownFields()
 	if err := fields.Decode(dst); err != nil {
-		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid request fields")
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Invalid request fields")
 		return false
 	}
 	return true
@@ -124,7 +125,7 @@ func (h *roomHTTP) create(c *gin.Context) {
 
 func checkMode(c *gin.Context, mode string) bool {
 	if !sessionMode(mode) {
-		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Unknown session mode")
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Unknown session mode")
 		return false
 	}
 	return true
@@ -228,7 +229,10 @@ func (h *roomHTTP) bootstrap(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
-	writeRoomJSON(c, http.StatusCreated, bootstrap)
+	writeRoomJSON(c, http.StatusCreated, struct {
+		room.Bootstrap
+		SyncMetricsEnabled bool `json:"sync_metrics_enabled,omitempty"`
+	}{bootstrap, h.metrics != nil})
 }
 
 func writeRoomJSON(c *gin.Context, code int, data any) {
@@ -254,7 +258,7 @@ func roomOutcome(err error) (int, string, string) {
 	case errors.Is(err, alias.ErrInvalidAlias):
 		return http.StatusBadRequest, "invalid_alias", "Invalid room alias"
 	case errors.Is(err, storage.ErrInvalidRoom), errors.Is(err, room.ErrInvalidName):
-		return http.StatusBadRequest, "invalid_request", "Invalid room properties"
+		return http.StatusBadRequest, invalidRequestCode, "Invalid room properties"
 	case errors.Is(err, storage.ErrAliasTaken):
 		return http.StatusConflict, "alias_taken", "Room alias is already taken"
 	case errors.Is(err, storage.ErrRevisionNotFound):

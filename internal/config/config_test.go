@@ -178,3 +178,28 @@ func isolateEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsPath(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	cfg, err := Load("")
+	if err != nil || cfg.Metrics.Endpoint() != DefaultMetricsPath || !cfg.Metrics.Enabled {
+		t.Fatalf("default metrics configuration: %+v, %v", cfg.Metrics, err)
+	}
+
+	t.Setenv("POTAMPAD_METRICS_PATH", "/internal/scrape")
+	cfg, err = Load("")
+	if err != nil || cfg.Metrics.Endpoint() != "/internal/scrape" {
+		t.Fatalf("environment metrics configuration: %+v, %v", cfg.Metrics, err)
+	}
+	cfg, err = Load(writeConfig(t, "[metrics]\npath='/metrics/dadasd'"))
+	if err != nil || cfg.Metrics.Endpoint() != "/metrics/dadasd" {
+		t.Fatalf("TOML metrics configuration: %+v, %v", cfg.Metrics, err)
+	}
+
+	for _, invalid := range []string{"", "/", "//example.test/path", "metrics", "/metrics/", "/metrics/../other", "/metrics/:tenant", "/metrics/*all", "/metrics?x=1", "/metrics/%2F", "/healthz", "/readyz", "/api/v1/capabilities", "/r/example", "/index.html"} {
+		if _, err := Load(writeConfig(t, "[metrics]\npath='"+invalid+"'")); err == nil {
+			t.Errorf("accepted invalid metrics path %q", invalid)
+		}
+	}
+}

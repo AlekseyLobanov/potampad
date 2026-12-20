@@ -72,3 +72,4 @@ inactivity = "120s"
 
 [metrics]
 enabled = true
+path = "/metrics"

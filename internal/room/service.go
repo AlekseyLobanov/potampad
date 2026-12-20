@@ -33,6 +33,7 @@ const (
 	reviewerAttempts = 30
 	reviewerLinkRate = 10
 	rateCapacity     = 4096
+	syncMetricsRate  = 30
 )
 
 type repository interface {
@@ -58,14 +59,15 @@ type Config struct {
 }
 
 type Service struct {
-	repo       repository
-	edits      *collaboration.Service
-	cfg        Config
-	generator  *alias.Generator
-	logger     *zap.Logger
-	streamDone chan struct{}
-	streamStop sync.Once
-	rate       rateWindow
+	metricsRate rateWindow
+	repo        repository
+	edits       *collaboration.Service
+	cfg         Config
+	generator   *alias.Generator
+	logger      *zap.Logger
+	streamDone  chan struct{}
+	streamStop  sync.Once
+	rate        rateWindow
 }
 
 func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, error) {
@@ -343,6 +345,11 @@ func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credenti
 		return fmt.Errorf("check editor client: %w", err)
 	}
 	return nil
+}
+
+// AllowSyncMetrics limits reports from a previously verified editor client.
+func (s *Service) AllowSyncMetrics(clientID string) bool {
+	return s.metricsRate.allow(clientID, time.Now(), syncMetricsRate)
 }
 
 func (s *Service) ReadExport(ctx context.Context, actor collaboration.Actor) (export.Cut, error) {
