@@ -49,3 +49,16 @@ func TestPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewPolicyProjection(t *testing.T) {
+	policy := settings.DefaultPolicy()
+	guest := settings.ProjectPolicy(policy, false)
+	if guest["analytics"] != nil || guest["history"] != nil || guest["sync"].(map[string]any)["batch_interval_ms"] != int64(250) {
+		t.Fatalf("wrong guest projection: %+v", guest)
+	}
+	reviewer := settings.ProjectPolicy(policy, true)
+	if reviewer["analytics"].(map[string]any)["rapid_input_chars"] != 80 ||
+		reviewer["history"].(map[string]int64)["group_max_age_ms"] != 60000 {
+		t.Fatalf("wrong reviewer projection: %+v", reviewer)
+	}
+}

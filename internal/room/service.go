@@ -14,6 +14,7 @@ import (
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/export"
 	"example.com/potampad/backend/internal/history"
 	"example.com/potampad/backend/internal/settings"
 	"example.com/potampad/backend/internal/storage"
@@ -44,6 +45,7 @@ type repository interface {
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
 	Bootstrap(context.Context, string, access.Digest) (storage.RoomAccess, string, error)
 	CheckClient(context.Context, string, string, access.Digest) error
+	ReadExport(context.Context, collaboration.Actor) (export.Cut, error)
 	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
 	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, error)
 	MarkHistoryBoundary(context.Context, collaboration.Actor, storage.HistoryBoundary) error
@@ -312,7 +314,7 @@ func (s *Service) Bootstrap(ctx context.Context, roomAlias, credential string) (
 	return Bootstrap{
 		ClientID: id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
 		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights,
-		Settings: ProjectPolicy(account.Policy, account.Session.Rights.CanReview),
+		Settings: settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview),
 	}, nil
 }
 
@@ -324,6 +326,14 @@ func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credenti
 		return fmt.Errorf("check editor client: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) ReadExport(ctx context.Context, actor collaboration.Actor) (export.Cut, error) {
+	cut, err := s.repo.ReadExport(ctx, actor)
+	if err != nil {
+		return export.Cut{}, fmt.Errorf("read portable history: %w", err)
+	}
+	return cut, nil
 }
 
 func (s *Service) ReviewHistory(ctx context.Context, actor collaboration.Actor, q history.Query) (any, error) {

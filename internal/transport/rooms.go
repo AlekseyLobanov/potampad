@@ -17,6 +17,7 @@ import (
 	"example.com/potampad/backend/internal/presence"
 	"example.com/potampad/backend/internal/realtime"
 	"example.com/potampad/backend/internal/room"
+	"example.com/potampad/backend/internal/settings"
 	"example.com/potampad/backend/internal/storage"
 	"github.com/gin-gonic/gin"
 )
@@ -64,6 +65,7 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"}:          h.historyView(history.RevisionView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/diff"}:                         h.historyView(history.DiffView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/analytics"}:                    h.historyView(history.AnalyticsView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/export"}:                       h.exportHistory,
 	}
 }
 
@@ -211,7 +213,7 @@ func (h *roomHTTP) metadata(c *gin.Context) {
 
 func (h *roomHTTP) settings(c *gin.Context) {
 	if account, ok := h.readAccount(c); ok {
-		writeRoomJSON(c, http.StatusOK, room.ProjectPolicy(account.Policy, account.Session.Rights.CanReview))
+		writeRoomJSON(c, http.StatusOK, settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview))
 	}
 }
 

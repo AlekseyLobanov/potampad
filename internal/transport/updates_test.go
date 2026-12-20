@@ -92,7 +92,7 @@ func TestGuestExportAndCloseGuard(t *testing.T) {
 		contains     string
 	}{
 		{http.MethodGet, "/history/export", guest, 403, "reviewer_required"},
-		{http.MethodGet, "/history/export", owner, 501, "not_implemented"},
+		{http.MethodGet, "/history/export", owner, 200, "potampad-history"},
 		{http.MethodPost, "/close", guest, 403, "reviewer_required"},
 		{http.MethodPost, "/close", owner, 200, `"final_event_seq":2`},
 		{http.MethodPost, "/close", owner, 200, `"final_event_seq":2`},

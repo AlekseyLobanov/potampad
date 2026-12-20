@@ -1,8 +1,6 @@
-package room
+package settings
 
-import "example.com/potampad/backend/internal/settings"
-
-func ProjectPolicy(p settings.Policy, canReview bool) map[string]any {
+func ProjectPolicy(p Policy, canReview bool) map[string]any {
 	result := map[string]any{
 		"settings_schema_version": p.SchemaVersion,
 		"settings_revision":       1,

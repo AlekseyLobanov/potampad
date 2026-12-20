@@ -1,0 +1,252 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"example.com/potampad/backend/internal/changeset"
+	"example.com/potampad/backend/internal/collaboration"
+	"example.com/potampad/backend/internal/export"
+	"example.com/potampad/backend/internal/history"
+	"example.com/potampad/backend/internal/settings"
+)
+
+const exportPageSize = 100
+
+func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (export.Cut, error) {
+	tx, err := s.beginRead(ctx)
+	if err != nil {
+		return export.Cut{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	state, err := s.reviewCut(ctx, tx, actor, nil)
+	if err != nil {
+		return export.Cut{}, err
+	}
+	initial, err := reviewRevision(ctx, tx, state, 0, nil)
+	if err != nil {
+		return export.Cut{}, err
+	}
+	cut := makeExportCut(state, initial)
+	cut.Participants, err = exportRoster(ctx, tx, state)
+	if err != nil {
+		return export.Cut{}, err
+	}
+	if err := exportEvents(ctx, tx, state, &cut); err != nil {
+		return export.Cut{}, err
+	}
+	if err := exportGroups(ctx, tx, state, &cut); err != nil {
+		return export.Cut{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return export.Cut{}, fmt.Errorf("release history export snapshot: %w", err)
+	}
+	return cut, nil
+}
+
+func makeExportCut(state historyCut, initial collaboration.Document) export.Cut {
+	head := state.state.Document
+	policy := state.state.Policy
+	metadata := settings.ProjectPolicy(policy, true)
+	metadata["ttl_ms"] = policy.TTL.Milliseconds()
+	metadata["analytics_version"] = policy.Analytics.Version
+	return export.Cut{
+		ExportedAt: time.Now().UTC(), Alias: state.state.Room.Alias,
+		Boundary: export.Boundary{EventSeq: state.event, Revision: state.revision, Status: state.state.Room.Status},
+		Metadata: metadata,
+		Initial:  export.Document{Revision: 0, Text: initial.Text, Language: initial.Language},
+		Final:    export.Document{Revision: head.Revision, Text: head.Text, Language: head.Language},
+		Events:   make([]export.Event, 0), Groups: make([]history.SealedGroup, 0),
+	}
+}
+
+func exportRoster(ctx context.Context, tx *sql.Tx, cut historyCut) ([]export.Participant, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT p.id,p.initial_display_name FROM participants p WHERE p.room_id=$1 AND EXISTS(
+ SELECT 1 FROM room_events e WHERE e.room_id=p.room_id AND e.participant_id=p.id AND e.seq<=$2)
+ORDER BY p.id`, cut.state.Room.ID, cut.event)
+	if err != nil {
+		return nil, fmt.Errorf("select historical roster: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := make([]export.Participant, 0)
+	for rows.Next() {
+		var participant export.Participant
+		if err := rows.Scan(&participant.ID, &participant.InitialDisplayName); err != nil {
+			return nil, fmt.Errorf("read historical participant: %w", err)
+		}
+		participant.DisplayNameAtCut = participant.InitialDisplayName
+		result = append(result, participant)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate historical roster: %w", err)
+	}
+	return result, nil
+}
+
+type exportProgress struct {
+	event, revision int64
+	text, language  string
+	roster          map[string]*export.Participant
+}
+
+func exportEvents(ctx context.Context, tx *sql.Tx, state historyCut, cut *export.Cut) error {
+	progress := exportProgress{text: cut.Initial.Text, language: cut.Initial.Language, roster: make(map[string]*export.Participant, len(cut.Participants))}
+	for i := range cut.Participants {
+		participant := &cut.Participants[i]
+		progress.roster[participant.ID] = participant
+	}
+	for progress.event < state.event {
+		before := progress.event
+		if err := exportEventPage(ctx, tx, state, cut, &progress); err != nil {
+			return err
+		}
+		if progress.event == before {
+			return fmt.Errorf("incomplete export journal: %w", errDatabase)
+		}
+	}
+	if progress.revision != cut.Final.Revision || progress.text != cut.Final.Text || progress.language != cut.Final.Language {
+		return fmt.Errorf("portable replay disagrees with final document: %w", errDatabase)
+	}
+	return nil
+}
+
+func exportEventPage(ctx context.Context, tx *sql.Tx, state historyCut, cut *export.Cut, p *exportProgress) error {
+	rows, err := tx.QueryContext(ctx, `
+SELECT seq,event_type,recorded_at,participant_id,actor_role_at_event,payload
+FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
+		state.state.Room.ID, p.event, state.event, exportPageSize)
+	if err != nil {
+		return fmt.Errorf("select export event page: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		event, raw, err := scanExportEvent(rows)
+		if err != nil {
+			return err
+		}
+		if event.Seq != p.event+1 {
+			return fmt.Errorf("missing event in export: %w", errDatabase)
+		}
+		if err := p.apply(&event, raw); err != nil {
+			return err
+		}
+		cut.Events = append(cut.Events, event)
+		p.event = event.Seq
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate export event page: %w", err)
+	}
+	return nil
+}
+
+func scanExportEvent(rows *sql.Rows) (export.Event, []byte, error) {
+	var event export.Event
+	var stamp timestampValue
+	var participant, role sql.NullString
+	var raw []byte
+	err := rows.Scan(&event.Seq, &event.Type, &stamp, &participant, &role, &raw)
+	if err != nil {
+		return export.Event{}, nil, fmt.Errorf("scan export event: %w", err)
+	}
+	event.RecordedAt, event.ParticipantID, event.ActorRole = stamp.Time, participant.String, role.String
+	return event, raw, nil
+}
+
+func (p *exportProgress) apply(event *export.Event, raw []byte) error {
+	if event.Type == acceptedEditEvent {
+		return p.applyEdit(event, raw)
+	}
+	switch event.Type {
+	case "room.created", "document.language_changed", "participant.renamed", "room.closed":
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return fmt.Errorf("decode export metadata: %w", err)
+		}
+		projected, err := p.exportMetadata(event.Type, payload)
+		if err != nil {
+			return err
+		}
+		event.Payload = projected
+	default:
+		event.Type = "event.redacted"
+		event.ParticipantID, event.ActorRole = "", ""
+	}
+	return nil
+}
+
+func (p *exportProgress) exportMetadata(kind string, source map[string]json.RawMessage) (any, error) {
+	projected := make(map[string]json.RawMessage)
+	switch kind {
+	case "room.created":
+		projected["initial_language"] = source["initial_language"]
+	case "document.language_changed":
+		if err := json.Unmarshal(source["language"], &p.language); err != nil {
+			return nil, fmt.Errorf("decode exported language: %w", err)
+		}
+		projected["language"] = source["language"]
+	case "participant.renamed":
+		var id, name string
+		if err := json.Unmarshal(source["participant_id"], &id); err != nil {
+			return nil, fmt.Errorf("decode renamed participant: %w", err)
+		}
+		if err := json.Unmarshal(source["display_name"], &name); err != nil {
+			return nil, fmt.Errorf("decode historical display name: %w", err)
+		}
+		if participant := p.roster[id]; participant != nil {
+			participant.DisplayNameAtCut = name
+		}
+		projected["participant_id"], projected["display_name"] = source["participant_id"], source["display_name"]
+	case "room.closed":
+		for _, key := range []string{"room_id", "status", "closed_at", "closed_by", "final_revision", "final_event_seq"} {
+			if value := source[key]; value != nil {
+				projected[key] = value
+			}
+		}
+	}
+	return projected, nil
+}
+
+func (p *exportProgress) applyEdit(event *export.Event, raw []byte) error {
+	var batch collaboration.CanonicalEdit
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		return fmt.Errorf("decode exported editor batch: %w", err)
+	}
+	if batch.BaseRevision != p.revision || batch.LastRevision != p.revision+int64(len(batch.Updates)) {
+		return fmt.Errorf("invalid export revision range: %w", errDatabase)
+	}
+	event.Updates = make([]export.Edit, 0, len(batch.Updates))
+	for _, edit := range batch.Updates {
+		result, err := changeset.Apply(p.text, edit.Changes)
+		if err != nil {
+			return fmt.Errorf("replay portable edit: %w", err)
+		}
+		p.revision++
+		p.text = result.Text
+		kind, source := edit.InputKind, "client"
+		if kind == "" {
+			kind, source = "unknown", "unspecified"
+		}
+		event.Updates = append(event.Updates, export.Edit{Revision: p.revision, Changes: result.Portable, InputKind: kind, InputKindSource: source})
+	}
+	return nil
+}
+
+func exportGroups(ctx context.Context, tx *sql.Tx, state historyCut, cut *export.Cut) error {
+	var after int64
+	for {
+		page, err := reviewGroups(ctx, tx, state, history.Query{After: after, Limit: exportPageSize})
+		if err != nil {
+			return err
+		}
+		cut.Groups = append(cut.Groups, page.Groups...)
+		cut.Pending = page.Pending
+		if !page.HasMore {
+			return nil
+		}
+		after = page.NextAfterRevision
+	}
+}
