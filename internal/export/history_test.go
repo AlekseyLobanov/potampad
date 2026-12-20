@@ -69,6 +69,18 @@ func TestPortableReplay(t *testing.T) {
 	}
 }
 
+func TestWriteRejectsInvalidMetadataBeforeWriting(t *testing.T) {
+	var out bytes.Buffer
+	cut := Cut{Metadata: map[string]any{"invalid": make(chan int)}}
+	var marshalErr *json.UnsupportedTypeError
+	if err := Write(t.Context(), &out, cut); !errors.As(err, &marshalErr) {
+		t.Fatalf("write error = %v, want unsupported JSON type", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("wrote %d bytes after failing to encode the header", out.Len())
+	}
+}
+
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, bytes.ErrTooLarge }

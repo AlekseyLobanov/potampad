@@ -15,7 +15,7 @@ is built separately and can be embedded in the same executable.
 
 ## Quick start
 
-For a fresh local build, install Git, GNU Make, Go 1.27.1 and Node.js 22.12+
+For a fresh local build, install Git, GNU Make, Go 1.27.5 and Node.js 22.12+
 with npm. Run these commands from an empty directory.
 
 ```sh
