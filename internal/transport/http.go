@@ -53,15 +53,20 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	})
 	var service *room.Service
 	var handlers map[route]gin.HandlerFunc
+	var roomHandlers *roomHTTP
 	if len(services) > 0 && services[0] != nil {
 		service = services[0]
-		handlers = newRoomHTTP(service, cfg.Server).handlers()
+		roomHandlers = newRoomHTTP(service, cfg.Server)
+		handlers = roomHandlers.handlers()
 	}
 	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
 	for _, route := range plannedRoutes() {
 		handler := handlers[route]
 		if handler == nil {
 			handler = notImplemented
+			if roomHandlers != nil && strings.HasPrefix(route.path, "/api/v1/rooms/:alias/history/") {
+				handler = roomHandlers.reviewRequired
+			}
 		}
 		r.Handle(route.method, route.path, handler)
 	}

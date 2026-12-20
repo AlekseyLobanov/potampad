@@ -62,7 +62,8 @@ func (h *roomHTTP) events(c *gin.Context) {
 		presenceError(c, err)
 		return
 	}
-	defer h.detachStream(actor.Alias, handle)
+	through := first.HeadRevision
+	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through) }()
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", noStore)
 	c.Header("X-Accel-Buffering", "no")
@@ -74,7 +75,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
 		heartbeat: state.Policy.Presence.HeartbeatInterval,
 	}
-	h.runEvents(c.Request.Context(), stream, watch, first)
+	through = h.runEvents(c.Request.Context(), stream, watch, first)
 }
 
 func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, httpMode bool) (presence.Handle, error) {
@@ -95,9 +96,15 @@ func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, ht
 	return handle, nil
 }
 
-func (h *roomHTTP) detachStream(alias string, handle presence.Handle) {
+func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, handle presence.Handle, clientID string, through int64) {
 	if notice, ok := h.presence.Disconnect(handle); ok {
-		h.hub.Publish(alias, notice)
+		h.hub.Publish(actor.Alias, notice)
+	}
+	// A replacement connection supersedes a disconnect from the old stream.
+	if handle.Generation != 0 && !h.presence.Replaced(handle) {
+		boundaryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamPollInterval)
+		defer cancel()
+		h.service.DisconnectHistory(boundaryCtx, actor, clientID, through)
 	}
 }
 
@@ -116,20 +123,20 @@ type streamWriter interface {
 	heartbeat(context.Context) bool
 }
 
-func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch streamWatch, page collaboration.SyncPage) {
+func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch streamWatch, page collaboration.SyncPage) int64 {
 	poll := time.NewTicker(streamPollInterval)
 	defer poll.Stop()
 	nextHeartbeat := time.Now().Add(watch.heartbeat)
 	for {
 		if watch.handle.Generation != 0 && !h.presence.Current(watch.handle) {
-			return
+			return page.HeadRevision
 		}
 		var notice presence.Notice
 		if !page.HasMore {
 			var ok bool
 			notice, ok = h.waitForStream(ctx, stream, watch, poll.C, &nextHeartbeat)
 			if !ok {
-				return
+				return page.HeadRevision
 			}
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
@@ -137,10 +144,10 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 			if errors.Is(err, access.ErrRoomClosed) {
 				stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
 			}
-			return
+			return page.HeadRevision
 		}
 		if !sendPage(ctx, stream, next) || (notice.Type != "" && !stream.send(ctx, notice.Type, "", notice)) {
-			return
+			return page.HeadRevision
 		}
 		page = next
 	}

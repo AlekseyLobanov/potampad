@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	readHeaderTimeout = 5 * time.Second
-	idleTimeout       = time.Minute
+	readHeaderTimeout    = 5 * time.Second
+	idleTimeout          = time.Minute
+	historySweepInterval = 100 * time.Millisecond
+	historySweepTimeout  = time.Second
 )
 
 func New(cfg config.Config, logger *zap.Logger, db *sql.DB) *fx.App {
@@ -40,6 +42,8 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 	if err != nil {
 		return fmt.Errorf("initialize room service: %w", err)
 	}
+	historyStop := make(chan struct{})
+	historyDone := make(chan struct{})
 	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewRouter(cfg, db, service), ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if cfg.Database.AutoMigrate {
@@ -52,6 +56,7 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
+		go sweepHistory(context.WithoutCancel(ctx), roomStore, logger, historyStop, historyDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
 			if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -64,10 +69,40 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 		return nil
 	}, OnStop: func(ctx context.Context) error {
 		service.StopStreams()
+		close(historyStop)
+		select {
+		case <-historyDone:
+		case <-ctx.Done():
+		}
 		if err := server.Shutdown(ctx); err != nil {
 			return fmt.Errorf("shutdown HTTP listener: %w", err)
 		}
 		return nil
 	}})
+	return nil
+}
+
+func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(historySweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-ticker.C:
+			if err := expireHistory(ctx, store, now); err != nil {
+				logger.Warn("history group expiry failed", zap.Error(err))
+			}
+		}
+	}
+}
+
+func expireHistory(ctx context.Context, store *storage.Rooms, now time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, historySweepTimeout)
+	defer cancel()
+	if err := store.ExpireHistory(ctx, now); err != nil {
+		return fmt.Errorf("expire due history groups: %w", err)
+	}
 	return nil
 }

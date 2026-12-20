@@ -54,6 +54,8 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:                                   h.webSocket,
 		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.events,
 		{http.MethodGet, roomPresencePath}:                                            h.readPresence,
+		{http.MethodPost, "/api/v1/rooms/:alias/close"}:                               h.closeRoom,
+		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"}:                    h.historyBoundary,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
 	}
 }

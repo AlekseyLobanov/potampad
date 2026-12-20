@@ -43,6 +43,9 @@ type repository interface {
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
 	Bootstrap(context.Context, string, access.Digest) (storage.RoomAccess, string, error)
 	CheckClient(context.Context, string, string, access.Digest) error
+	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, error)
+	MarkHistoryBoundary(context.Context, collaboration.Actor, storage.HistoryBoundary) error
+	DisconnectHistory(context.Context, collaboration.Actor, string, int64) error
 }
 
 type Config struct {
@@ -319,6 +322,27 @@ func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credenti
 		return fmt.Errorf("check editor client: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) Close(ctx context.Context, actor collaboration.Actor) (storage.CloseResult, error) {
+	result, err := s.repo.CloseRoom(ctx, actor)
+	if err != nil {
+		return storage.CloseResult{}, fmt.Errorf("close editor room: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) HistoryBoundary(ctx context.Context, actor collaboration.Actor, boundary storage.HistoryBoundary) error {
+	if err := s.repo.MarkHistoryBoundary(ctx, actor, boundary); err != nil {
+		return fmt.Errorf("mark editor history boundary: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) DisconnectHistory(ctx context.Context, actor collaboration.Actor, client string, through int64) {
+	if err := s.repo.DisconnectHistory(ctx, actor, client, through); err != nil {
+		s.logger.Warn("failed to seal disconnected history group", zap.Error(err))
+	}
 }
 
 func Info(stored storage.Room) Metadata {

@@ -80,3 +80,28 @@ func checkHTTPMetadata(t *testing.T, router http.Handler, owner *http.Cookie, cl
 		}
 	}
 }
+
+func TestGuestExportAndCloseGuard(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
+	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", "", nil))
+	for _, tc := range []struct {
+		method, path string
+		cookie       *http.Cookie
+		status       int
+		contains     string
+	}{
+		{http.MethodGet, "/history/export", guest, 403, "reviewer_required"},
+		{http.MethodGet, "/history/export", owner, 501, "not_implemented"},
+		{http.MethodPost, "/close", guest, 403, "reviewer_required"},
+		{http.MethodPost, "/close", owner, 200, `"final_event_seq":2`},
+		{http.MethodPost, "/close", owner, 200, `"final_event_seq":2`},
+		{http.MethodGet, "/document", guest, 410, "room_closed"},
+		{http.MethodGet, "/document", owner, 200, `"event_seq":2`},
+	} {
+		response := browserCall(router, tc.method, editRoom+tc.path, "", tc.cookie)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.contains) {
+			t.Errorf("%s %s: %d %s", tc.method, tc.path, response.Code, response.Body)
+		}
+	}
+}

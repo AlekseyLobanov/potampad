@@ -15,6 +15,7 @@ import (
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/changeset"
 	"example.com/potampad/backend/internal/collaboration"
+	"example.com/potampad/backend/internal/history"
 )
 
 func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (collaboration.Receipt, error) {
@@ -249,7 +250,7 @@ func (s *Rooms) commitCanonical(ctx context.Context, tx *sql.Tx, state RoomAcces
 		BatchID: batch.BatchID, ClientID: batch.ClientID, OriginalBaseRevision: batch.BaseRevision,
 		BaseRevision: base, LastRevision: base + int64(len(canonical)), EventSeq: eventSeq,
 	}
-	text, totals, err := s.applyCanonical(ctx, tx, state, canonical, now)
+	text, totals, err := s.applyCanonical(ctx, tx, state, canonical, batch.ClientID, now)
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
@@ -269,10 +270,11 @@ func (s *Rooms) commitCanonical(ctx context.Context, tx *sql.Tx, state RoomAcces
 	return receipt, nil
 }
 
-func (s *Rooms) applyCanonical(ctx context.Context, tx *sql.Tx, state RoomAccess, edits []collaboration.Edit, now time.Time) (string, editTotals, error) {
+func (s *Rooms) applyCanonical(ctx context.Context, tx *sql.Tx, state RoomAccess, edits []collaboration.Edit, clientID string, now time.Time) (string, editTotals, error) {
 	var totals editTotals
 	text := state.Document.Text
 	interval := int64(state.Policy.History.SnapshotEveryRevisions)
+	historyEdits := make([]history.Edit, 0, len(edits))
 	for i, edit := range edits {
 		result, err := applyEdit(text, edit, state.Policy.MaxDocumentBytes)
 		if err != nil {
@@ -282,6 +284,7 @@ func (s *Rooms) applyCanonical(ctx context.Context, tx *sql.Tx, state RoomAccess
 		totals.added += result.Added
 		totals.deleted += result.Deleted
 		revision := state.Document.Revision + int64(i) + 1
+		historyEdits = append(historyEdits, editForHistory(result, edit, revision, state.Session.ParticipantID, clientID, now))
 		if revision%interval == 0 {
 			if _, err := tx.ExecContext(ctx, `
 INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`,
@@ -290,6 +293,9 @@ INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`,
 			}
 		}
 	}
+	if err := s.persistHistory(ctx, tx, state.Room.ID, state.Policy, historyEdits); err != nil {
+		return "", editTotals{}, err
+	}
 	for _, r := range text {
 		totals.units += utf16.RuneLen(r)
 	}
@@ -297,6 +303,22 @@ INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`,
 	totals.bytes = len(text)
 	totals.lines = strings.Count(text, "\n") + 1
 	return text, totals, nil
+}
+
+func editForHistory(result changeset.Result, edit collaboration.Edit, revision int64, participant, client string, now time.Time) history.Edit {
+	historyEdit := history.Edit{
+		Revision: revision, Participant: participant, Client: client, At: now, InputKind: edit.InputKind,
+		Added: result.Added, Deleted: result.Deleted,
+	}
+	if len(result.Portable) == 1 {
+		change := result.Portable[0]
+		historyEdit.Single = true
+		historyEdit.From, historyEdit.To = change.From, change.To
+		for _, r := range change.Insert {
+			historyEdit.InsertedUnits += utf16.RuneLen(r)
+		}
+	}
+	return historyEdit
 }
 
 func applyEdit(text string, edit collaboration.Edit, limit int) (changeset.Result, error) {

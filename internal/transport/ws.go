@@ -98,7 +98,8 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
 		return
 	}
-	defer h.detachStream(roomName, handle)
+	through := first.HeadRevision
+	defer func() { h.detachStream(ctx, actor, handle, clientID, through) }()
 	commands, readerDone := readSocket(ctx, cancel, conn)
 	defer func() {
 		cancel()
@@ -114,7 +115,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 			return h.respondSocket(ctx, stream, actor, clientID, handle, account.Policy.Sync.MaxBatchBytes, command)
 		},
 	}
-	h.runEvents(ctx, stream, watch, first)
+	through = h.runEvents(ctx, stream, watch, first)
 }
 
 func readSocket(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) (<-chan socketCommand, <-chan struct{}) {

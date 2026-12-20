@@ -1,0 +1,51 @@
+package transport
+
+import (
+	"net/http"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/storage"
+	"github.com/gin-gonic/gin"
+)
+
+func (h *roomHTTP) closeRoom(c *gin.Context) {
+	actor, ok := h.editActor(c, true)
+	if !ok {
+		return
+	}
+	result, err := h.service.Close(c.Request.Context(), actor)
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	h.hub.Notify(actor.Alias)
+	writeRoomJSON(c, http.StatusOK, result)
+}
+
+func (h *roomHTTP) historyBoundary(c *gin.Context) {
+	actor, ok := h.editActor(c, true)
+	if !ok {
+		return
+	}
+	var boundary storage.HistoryBoundary
+	if !decodeRoomJSON(c, &boundary, false) {
+		return
+	}
+	if err := h.service.HistoryBoundary(c.Request.Context(), actor, boundary); err != nil {
+		roomError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *roomHTTP) reviewRequired(c *gin.Context) {
+	account, ok := h.readAccount(c)
+	if !ok {
+		return
+	}
+	if !account.Session.Rights.CanReview {
+		roomError(c, access.ErrReviewerRequired)
+		return
+	}
+	notImplemented(c)
+}

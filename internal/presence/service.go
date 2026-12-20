@@ -126,6 +126,13 @@ func (s *Service) Current(handle Handle) bool {
 	return entry != nil && entry.generation == handle.Generation
 }
 
+func (s *Service) Replaced(handle Handle) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.rooms[handle.room][handle.client]
+	return entry != nil && entry.generation != handle.Generation
+}
+
 func (s *Service) Disconnect(handle Handle) (Notice, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
