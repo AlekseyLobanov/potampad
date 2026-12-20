@@ -42,6 +42,7 @@ func (h *roomHTTP) push(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	h.hub.Notify(actor.Alias)
 	writeRoomJSON(c, http.StatusOK, receipt)
 }
 
@@ -118,6 +119,7 @@ func (h *roomHTTP) language(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	h.hub.Notify(actor.Alias)
 	writeRoomJSON(c, http.StatusOK, doc)
 }
 
@@ -137,6 +139,7 @@ func (h *roomHTTP) rename(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	h.hub.Notify(actor.Alias)
 	writeRoomJSON(c, http.StatusOK, result)
 }
 

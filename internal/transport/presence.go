@@ -1,0 +1,81 @@
+package transport
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/presence"
+	"example.com/potampad/backend/internal/storage"
+	"github.com/gin-gonic/gin"
+)
+
+func presenceRules(state storage.RoomAccess) presence.Policy {
+	return presence.Policy{
+		MaxParticipants: state.Policy.MaxParticipants, MaxSelections: state.Policy.MaxSelectionsPerClient,
+		MaxDocumentBytes: state.Policy.MaxDocumentBytes, TTL: state.Policy.Presence.TTL,
+		UpdateInterval: state.Policy.Presence.UpdateInterval,
+	}
+}
+
+func (h *roomHTTP) readPresence(c *gin.Context) {
+	state, ok := h.readAccount(c)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	h.sweepPresence(state.Room.Alias, now)
+	writeRoomJSON(c, http.StatusOK, h.presence.Snapshot(state.Room.Alias, now))
+}
+
+func (h *roomHTTP) postPresence(c *gin.Context) {
+	credential := readCredential(c)
+	if !h.allowMutation(c, credential.bearer) {
+		return
+	}
+	state, ok := h.readAccount(c)
+	if !ok {
+		return
+	}
+	if !state.Session.Rights.CanEdit {
+		roomError(c, access.ErrRoomClosed)
+		return
+	}
+	var update presence.Update
+	if !decodeRoomJSON(c, &update, false) {
+		return
+	}
+	if err := h.service.CheckClient(c.Request.Context(), state.Room.Alias, update.ClientID, credential.raw); err != nil {
+		roomError(c, err)
+		return
+	}
+	now := time.Now()
+	h.sweepPresence(state.Room.Alias, now)
+	notice, err := h.presence.UpdateHTTP(state.Room.Alias, update, state.Document.Revision, state.Document.Text, now)
+	if err != nil {
+		presenceError(c, err)
+		return
+	}
+	if notice.Type != "" {
+		h.hub.Publish(state.Room.Alias, notice)
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *roomHTTP) sweepPresence(alias string, now time.Time) {
+	for _, notice := range h.presence.Sweep(alias, now) {
+		h.hub.Publish(alias, notice)
+	}
+}
+
+func presenceError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, presence.ErrFull):
+		writeAPIError(c, http.StatusTooManyRequests, "room_full", "Room participant limit reached")
+	case errors.Is(err, presence.ErrInvalid):
+		writeAPIError(c, http.StatusBadRequest, "invalid_cursor", "Invalid presence coordinates")
+	default:
+		writeAPIError(c, http.StatusConflict, "stale_connection", "Presence requires the current connection")
+	}
+}

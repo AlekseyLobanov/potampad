@@ -62,6 +62,12 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 			}
 		}()
 		return nil
-	}, OnStop: server.Shutdown})
+	}, OnStop: func(ctx context.Context) error {
+		service.StopStreams()
+		if err := server.Shutdown(ctx); err != nil {
+			return fmt.Errorf("shutdown HTTP listener: %w", err)
+		}
+		return nil
+	}})
 	return nil
 }

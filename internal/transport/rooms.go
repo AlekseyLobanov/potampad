@@ -13,6 +13,8 @@ import (
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/presence"
+	"example.com/potampad/backend/internal/realtime"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
 	"github.com/gin-gonic/gin"
@@ -21,13 +23,15 @@ import (
 const maxRoomBody = 16 << 10
 
 type roomHTTP struct {
-	service *room.Service
-	origin  *url.URL
+	service  *room.Service
+	origin   *url.URL
+	presence *presence.Service
+	hub      *realtime.Hub
 }
 
 func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 	origin, _ := url.Parse(cfg.PublicURL)
-	return &roomHTTP{service: service, origin: origin}
+	return &roomHTTP{service: service, origin: origin, presence: presence.NewService(), hub: realtime.NewHub()}
 }
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
@@ -48,7 +52,9 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPatch, roomDocumentPath}:                                          h.language,
 		{http.MethodPatch, "/api/v1/rooms/:alias/participant"}:                        h.rename,
 		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:                                   h.checkClient,
-		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.checkClient,
+		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.events,
+		{http.MethodGet, roomPresencePath}:                                            h.readPresence,
+		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
 	}
 }
 

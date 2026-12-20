@@ -1,0 +1,42 @@
+package realtime
+
+import (
+	"testing"
+
+	"example.com/potampad/backend/internal/presence"
+)
+
+func TestNotificationsCoalesce(t *testing.T) {
+	hub := NewHub()
+	first := hub.Subscribe("room")
+	second := hub.Subscribe("other")
+	defer second.Close()
+	for range 10 {
+		hub.Notify("room")
+	}
+	select {
+	case <-first.Wake:
+	default:
+		t.Fatal("no durable wake-up")
+	}
+	select {
+	case <-first.Wake:
+		t.Fatal("multiple durable wake-ups queued")
+	case <-second.Wake:
+		t.Fatal("notification leaked between rooms")
+	default:
+	}
+	for range noticeCapacity + 1 {
+		hub.Publish("room", presence.Notice{Type: "presence.updated"})
+	}
+	if len(first.Notices) != noticeCapacity {
+		t.Fatalf("ephemeral queue exceeded its bound: %d", len(first.Notices))
+	}
+	first.Close()
+	first.Close()
+	hub.Notify("room")
+	hub.Publish("room", presence.Notice{})
+	if len(first.Wake) != 0 {
+		t.Fatal("unsubscribed client received notification")
+	}
+}

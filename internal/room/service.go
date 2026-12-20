@@ -52,12 +52,14 @@ type Config struct {
 }
 
 type Service struct {
-	repo      repository
-	edits     *collaboration.Service
-	cfg       Config
-	generator *alias.Generator
-	logger    *zap.Logger
-	rate      rateWindow
+	repo       repository
+	edits      *collaboration.Service
+	cfg        Config
+	generator  *alias.Generator
+	logger     *zap.Logger
+	streamDone chan struct{}
+	streamStop sync.Once
+	rate       rateWindow
 }
 
 func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, error) {
@@ -68,10 +70,16 @@ func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, erro
 	if err != nil {
 		return nil, fmt.Errorf("initialize room aliases: %w", err)
 	}
-	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, edits: collaboration.NewService(repo), generator: generator}, nil
+	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, edits: collaboration.NewService(repo), generator: generator, streamDone: make(chan struct{})}, nil
 }
 
 func (s *Service) Edits() *collaboration.Service { return s.edits }
+
+func (s *Service) StreamsDone() <-chan struct{} { return s.streamDone }
+
+func (s *Service) StopStreams() {
+	s.streamStop.Do(func() { close(s.streamDone) })
+}
 
 type Metadata struct {
 	ID        string    `json:"id"`
