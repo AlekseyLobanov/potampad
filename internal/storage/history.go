@@ -213,7 +213,7 @@ func reviewFacts(ctx context.Context, tx *sql.Tx, cut historyCut, after, through
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT b.base_revision,b.client_id,b.batch_id,b.updates,e.seq,e.participant_id,e.recorded_at,e.payload
+SELECT b.base_revision,b.client_id,b.batch_id,e.seq,e.participant_id,e.recorded_at,e.payload
 FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
 WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3 ORDER BY b.base_revision`, cut.state.Room.ID, after, through)
 	if err != nil {
@@ -250,21 +250,16 @@ type revisionBatch struct {
 func readRevisionBatch(rows *sql.Rows) (revisionBatch, error) {
 	var b revisionBatch
 	var at timestampValue
-	var raw, payload []byte
-	err := rows.Scan(&b.base, &b.client, &b.id, &raw, &b.event, &b.author, &at, &payload)
+	var payload []byte
+	err := rows.Scan(&b.base, &b.client, &b.id, &b.event, &b.author, &at, &payload)
 	if err != nil {
 		return b, fmt.Errorf("scan revision batch: %w", err)
 	}
-	if err := json.Unmarshal(raw, &b.edits); err != nil {
+	var event collaboration.CanonicalEdit
+	if err := json.Unmarshal(payload, &event); err != nil {
 		return b, fmt.Errorf("decode revision batch: %w", err)
 	}
-	var event struct {
-		Delivery string `json:"delivery_hint"`
-	}
-	if err := json.Unmarshal(payload, &event); err != nil {
-		return b, fmt.Errorf("decode revision metadata: %w", err)
-	}
-	b.at, b.delivery = at.Time, event.Delivery
+	b.at, b.delivery, b.edits = at.Time, event.DeliveryHint, event.Updates
 	return b, nil
 }
 

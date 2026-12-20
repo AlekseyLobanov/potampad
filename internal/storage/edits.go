@@ -194,8 +194,10 @@ SELECT revision,content FROM snapshots WHERE room_id=$1 AND revision<=$2 ORDER B
 		return "", nil, fmt.Errorf("read base snapshot: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT base_revision,client_id,updates FROM edit_batches WHERE room_id=$1 AND last_revision>$2 AND base_revision<$3
-ORDER BY base_revision`, roomID, snap, revision)
+SELECT b.base_revision,b.client_id,e.payload->'updates'
+FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
+WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3
+ORDER BY b.base_revision`, roomID, snap, revision)
 	if err != nil {
 		return "", nil, fmt.Errorf("read canonical suffix: %w", err)
 	}
@@ -273,7 +275,7 @@ func (s *Rooms) commitCanonical(ctx context.Context, tx *sql.Tx, state RoomAcces
 	if err := s.appendEvent(ctx, tx, state, eventSeq, acceptedEditEvent, event, now); err != nil {
 		return collaboration.Receipt{}, err
 	}
-	if err := insertEditBatch(ctx, tx, state.Room.ID, batch, receipt, canonical, totals); err != nil {
+	if err := insertEditBatch(ctx, tx, state.Room.ID, batch, receipt, totals); err != nil {
 		return collaboration.Receipt{}, err
 	}
 	if err := s.updateHead(ctx, tx, state.Room.ID, text, receipt, totals, now); err != nil {
@@ -352,16 +354,12 @@ func applyEdit(text string, edit collaboration.Edit, limit int) (changeset.Resul
 	return result, nil
 }
 
-func insertEditBatch(ctx context.Context, tx *sql.Tx, roomID string, batch collaboration.Batch, receipt collaboration.Receipt, canonical []collaboration.Edit, totals editTotals) error {
-	encoded, err := json.Marshal(canonical)
-	if err != nil {
-		return fmt.Errorf("encode authoritative updates: %w", err)
-	}
+func insertEditBatch(ctx context.Context, tx *sql.Tx, roomID string, batch collaboration.Batch, receipt collaboration.Receipt, totals editTotals) error {
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO edit_batches(room_id,event_seq,client_id,batch_id,original_base_revision,base_revision,last_revision,
-updates,request_fingerprint,added_chars,deleted_chars,resulting_char_count,resulting_size_bytes)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, roomID, receipt.EventSeq, batch.ClientID, batch.BatchID,
-		receipt.OriginalBaseRevision, receipt.BaseRevision, receipt.LastRevision, string(encoded),
+request_fingerprint,added_chars,deleted_chars,resulting_char_count,resulting_size_bytes)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, roomID, receipt.EventSeq, batch.ClientID, batch.BatchID,
+		receipt.OriginalBaseRevision, receipt.BaseRevision, receipt.LastRevision,
 		batch.Fingerprint[:], totals.added, totals.deleted, totals.chars, totals.bytes); err != nil {
 		return fmt.Errorf("insert accepted editor batch: %w", err)
 	}
