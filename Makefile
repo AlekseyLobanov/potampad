@@ -38,7 +38,8 @@ hooks:
 
 build:
 	mkdir -p bin
-	$(GO) build -mod=readonly $(if $(BUILD_TAGS),-tags=$(BUILD_TAGS)) -trimpath -o bin/potampad ./cmd/potampad
+	BACKEND_BUILD_HASH="$(BACKEND_BUILD_HASH)" sh scripts/build.sh $(GO) build \
+		-mod=readonly $(if $(BUILD_TAGS),-tags=$(BUILD_TAGS)) -trimpath -o bin/potampad
 
 run:
 	@$(GO) run -mod=readonly ./cmd/potampad serve $(if $(CONFIG),--config "$(CONFIG)")

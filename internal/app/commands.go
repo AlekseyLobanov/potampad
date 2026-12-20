@@ -59,7 +59,7 @@ func fxLogger(logger *zap.Logger) fxevent.Logger {
 }
 
 func Serve(ctx context.Context, path string) error {
-	return run(ctx, path, true, serverComponents(), fx.Provide(openDatabase, newLogger), fx.WithLogger(fxLogger))
+	return run(ctx, path, true, serverComponents(), fx.Provide(openDatabase))
 }
 
 type commandAction func(context.Context) error
@@ -145,25 +145,30 @@ func runMigration(ctx context.Context, path string, action func(context.Context,
 }
 
 func run(ctx context.Context, path string, wait bool, options ...fx.Option) (err error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return fmt.Errorf("load configuration: %w", err)
+	}
+	resources := &commandResources{}
+	defer func() { err = errors.Join(err, resources.release()) }()
+	var action commandAction
+	if wait {
+		logger, err := newLogger(resources, cfg)
+		if err != nil {
+			return err
+		}
+		options = append(options, fx.Supply(logger), fx.WithLogger(fxLogger))
+	} else {
+		options = append(options, fx.Populate(&action))
+	}
+
 	start, cancel := context.WithCancel(ctx)
 	if wait {
 		cancel()
 		start, cancel = context.WithTimeout(ctx, fx.DefaultTimeout)
 	}
 	defer cancel()
-	resources := &commandResources{}
-	defer func() { err = errors.Join(err, resources.release()) }()
-	var action commandAction
-	if !wait {
-		options = append(options, fx.Populate(&action))
-	}
-	graph := fx.New(fx.Supply(resources), fx.Provide(func() context.Context { return start }, func() (config.Config, error) {
-		cfg, err := config.Load(path)
-		if err != nil {
-			return config.Config{}, fmt.Errorf("load configuration: %w", err)
-		}
-		return cfg, nil
-	}), fx.Options(options...))
+	graph := fx.New(fx.Supply(resources, cfg), fx.Provide(func() context.Context { return start }), fx.Options(options...))
 	if err := graph.Start(start); err != nil {
 		return fmt.Errorf("start command: %w", err)
 	}

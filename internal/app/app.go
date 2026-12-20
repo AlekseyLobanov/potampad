@@ -55,8 +55,15 @@ func newAdminService(cfg config.Config, store *storage.Rooms) *admin.Service {
 	return admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
 }
 
-func newHTTPServer(cfg config.Config, router *gin.Engine) *http.Server {
-	return &http.Server{Addr: cfg.Server.Listen, Handler: router, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+func newHTTPServer(cfg config.Config, router *gin.Engine, logger *zap.Logger) (*http.Server, error) {
+	errorLog, err := zap.NewStdLogAt(logger.Named("http"), zap.ErrorLevel)
+	if err != nil {
+		return nil, fmt.Errorf("initialize HTTP error logger: %w", err)
+	}
+	return &http.Server{
+		Addr: cfg.Server.Listen, Handler: router, ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout: idleTimeout, ErrorLog: errorLog,
+	}, nil
 }
 
 type serverLifecycle struct {

@@ -3,6 +3,7 @@ package logging
 import (
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestIndependentOutputs(t *testing.T) {
 		}
 	})
 	logger.Debug("debug record")
-	logger.Error("error record")
+	logger.Named("http").Error("error record")
 	if err := cleanup(); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +43,31 @@ func TestIndependentOutputs(t *testing.T) {
 		strings.Contains(string(second), "debug record") || !strings.Contains(string(second), "error record") ||
 		strings.Contains(string(second), `"msg":"error record"`) {
 		t.Fatalf("unexpected logs: %s / %s", first, second)
+	}
+	hash := buildHashField().String
+	if strings.Count(string(first), `"build_hash":"`+hash+`"`) != 2 ||
+		strings.Count(string(second), `"build_hash": "`+hash+`"`) != 1 {
+		t.Fatalf("unexpected build hash fields: %s / %s", first, second)
+	}
+}
+
+func TestRevisionFromBuildInfo(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		info *debug.BuildInfo
+		want string
+	}{
+		{name: "missing", want: "unknown"},
+		{name: "clean", info: &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "a4ea071d033b"}}}, want: "a4ea071d"},
+		{name: "dirty", info: &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.modified", Value: "true"}, {Key: "vcs.revision", Value: "c82e44ff2733"},
+		}}, want: "c82e44ff-dirty"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := revisionFromBuildInfo(tt.info); got != tt.want {
+				t.Fatalf("revision = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

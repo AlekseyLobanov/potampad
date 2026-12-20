@@ -41,7 +41,7 @@ func New(cfg config.Logging) (*zap.Logger, func() error, error) {
 	}
 
 	cleanup := sync.OnceValue(func() error { return closeSinks(sinks) })
-	return zap.New(zapcore.NewTee(cores...)).Named("app"), cleanup, nil
+	return zap.New(zapcore.NewTee(cores...)).Named("app").With(buildHashField()), cleanup, nil
 }
 
 func newCore(output config.Output) (zapcore.Core, outputSink, error) {

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/AlekseyLobanov/potampad/internal/app"
+	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +19,7 @@ func main() {
 	err := newCommand().ExecuteContext(ctx)
 	cancel()
 	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
+		logging.ReportCommandError(err)
 		os.Exit(1)
 	}
 }
