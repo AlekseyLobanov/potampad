@@ -148,7 +148,7 @@ func TestBearerOwnershipAndMutationBody(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.ClientID == "" {
 		t.Fatal("missing client ID")
 	}
-	got := browserCall(router, http.MethodGet, "/api/v1/rooms/demo/sync?client_id="+reply.ClientID, "", owner)
+	got := browserCall(router, http.MethodGet, "/api/v1/rooms/demo/sync?after_event_seq=1&client_id="+reply.ClientID, "", owner)
 	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "client_forbidden") {
 		t.Fatalf("foreign editor client was accepted: %d %s", got.Code, got.Body)
 	}

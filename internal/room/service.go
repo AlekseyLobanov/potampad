@@ -12,6 +12,7 @@ import (
 
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/alias"
+	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/settings"
 	"example.com/potampad/backend/internal/storage"
@@ -33,6 +34,7 @@ const (
 )
 
 type repository interface {
+	collaboration.Repository
 	Create(context.Context, storage.CreateInput) (storage.Room, error)
 	Overrides(context.Context) (settings.Overrides, error)
 	Account(context.Context, string, access.Digest) (storage.RoomAccess, error)
@@ -51,6 +53,7 @@ type Config struct {
 
 type Service struct {
 	repo      repository
+	edits     *collaboration.Service
 	cfg       Config
 	generator *alias.Generator
 	logger    *zap.Logger
@@ -65,8 +68,10 @@ func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, erro
 	if err != nil {
 		return nil, fmt.Errorf("initialize room aliases: %w", err)
 	}
-	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, generator: generator}, nil
+	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, edits: collaboration.NewService(repo), generator: generator}, nil
 }
+
+func (s *Service) Edits() *collaboration.Service { return s.edits }
 
 type Metadata struct {
 	ID        string    `json:"id"`

@@ -20,6 +20,7 @@ const (
 	readinessTimeout = 2 * time.Second
 	requestIDHeader  = "X-Request-ID"
 	adminSessionPath = "/api/v1/admin/session"
+	roomDocumentPath = "/api/v1/rooms/:alias/document"
 	roomSessionPath  = "/api/v1/rooms/:alias/session"
 )
 
@@ -132,8 +133,8 @@ func plannedRoutes() []route {
 		{http.MethodGet, "/api/v1/rooms/:alias/settings"},
 		{http.MethodPatch, "/api/v1/rooms/:alias/participant"},
 		{http.MethodPost, "/api/v1/rooms/:alias/clients"},
-		{http.MethodGet, "/api/v1/rooms/:alias/document"},
-		{http.MethodPatch, "/api/v1/rooms/:alias/document"},
+		{http.MethodGet, roomDocumentPath},
+		{http.MethodPatch, roomDocumentPath},
 		{http.MethodPost, "/api/v1/rooms/:alias/updates"},
 		{http.MethodGet, "/api/v1/rooms/:alias/clients/:client_id/batches/:batch_id"},
 		{http.MethodGet, "/api/v1/rooms/:alias/sync"},

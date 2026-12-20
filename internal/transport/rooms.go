@@ -11,6 +11,7 @@ import (
 
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/alias"
+	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
@@ -31,32 +32,49 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
-		{http.MethodPost, "/api/v1/rooms"}:                       h.create,
-		{http.MethodPost, "/api/v1/rooms/:alias/join"}:           h.join,
-		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"}:       h.exchangeReviewer,
-		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"}: h.reviewerLink,
-		{http.MethodGet, roomSessionPath}:                        h.session,
-		{http.MethodDelete, roomSessionPath}:                     h.logout,
-		{http.MethodGet, "/api/v1/rooms/:alias"}:                 h.metadata,
-		{http.MethodGet, "/api/v1/rooms/:alias/settings"}:        h.settings,
-		{http.MethodPost, "/api/v1/rooms/:alias/clients"}:        h.bootstrap,
-		{http.MethodGet, "/api/v1/rooms/:alias/sync"}:            h.checkClient,
-		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:              h.checkClient,
-		{http.MethodGet, "/api/v1/rooms/:alias/events"}:          h.checkClient,
+		{http.MethodPost, "/api/v1/rooms"}:                                            h.create,
+		{http.MethodPost, "/api/v1/rooms/:alias/join"}:                                h.join,
+		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"}:                            h.exchangeReviewer,
+		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"}:                      h.reviewerLink,
+		{http.MethodGet, roomSessionPath}:                                             h.session,
+		{http.MethodDelete, roomSessionPath}:                                          h.logout,
+		{http.MethodGet, "/api/v1/rooms/:alias"}:                                      h.metadata,
+		{http.MethodGet, "/api/v1/rooms/:alias/settings"}:                             h.settings,
+		{http.MethodPost, "/api/v1/rooms/:alias/clients"}:                             h.bootstrap,
+		{http.MethodGet, "/api/v1/rooms/:alias/sync"}:                                 h.sync,
+		{http.MethodPost, "/api/v1/rooms/:alias/updates"}:                             h.push,
+		{http.MethodGet, "/api/v1/rooms/:alias/clients/:client_id/batches/:batch_id"}: h.receipt,
+		{http.MethodGet, roomDocumentPath}:                                            h.document,
+		{http.MethodPatch, roomDocumentPath}:                                          h.language,
+		{http.MethodPatch, "/api/v1/rooms/:alias/participant"}:                        h.rename,
+		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:                                   h.checkClient,
+		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.checkClient,
 	}
 }
 
 func sessionMode(value string) bool { return value == "" || value == cookieMode || value == bearerMode }
 
 func decodeRoomJSON(c *gin.Context, dst any, optional bool) bool {
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxRoomBody)
+	return decodeRoomJSONLimit(c, dst, optional, maxRoomBody)
+}
+
+func decodeRoomJSONLimit(c *gin.Context, dst any, optional bool, limit int64) bool {
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	reader := json.NewDecoder(body)
 	var raw, extra json.RawMessage
 	err := reader.Decode(&raw)
 	if errors.Is(err, io.EOF) && optional {
 		return true
 	}
-	if err != nil || len(raw) == 0 || raw[0] != '{' || !errors.Is(reader.Decode(&extra), io.EOF) {
+	trailer := err
+	if err == nil {
+		trailer = reader.Decode(&extra)
+	}
+	if err != nil || len(raw) == 0 || raw[0] != '{' || !errors.Is(trailer, io.EOF) {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](trailer); tooLarge {
+			roomError(c, collaboration.ErrBatchTooLarge)
+			return false
+		}
 		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Expected one valid JSON object")
 		return false
 	}
@@ -210,6 +228,10 @@ func writeRoomJSON(c *gin.Context, code int, data any) {
 
 func roomError(c *gin.Context, err error) {
 	c.Header("Cache-Control", noStore)
+	if code, status := editError(err); status != 0 {
+		writeAPIError(c, status, code, http.StatusText(status))
+		return
+	}
 	switch {
 	case errors.Is(err, room.ErrPublicCreationDisabled):
 		writeAPIError(c, http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/settings"
 )
 
@@ -34,12 +35,7 @@ func (t *timestampValue) Scan(value any) error {
 	return nil
 }
 
-type Document struct {
-	Text     string `json:"text"`
-	Language string `json:"language"`
-	Revision int64  `json:"revision"`
-	EventSeq int64  `json:"event_seq"`
-}
+type Document = collaboration.Document
 
 type RoomAccess struct {
 	Room     Room

@@ -1,0 +1,82 @@
+package transport
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const (
+	editRoom     = "/api/v1/rooms/updates-demo"
+	retryBatchID = "019b3f00-0000-7000-8000-000000000022"
+)
+
+func TestCommittedEditorHTTP(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	created := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil)
+	owner := responseCookie(t, created)
+	client := editorClient(t, router, owner)
+	push := `{"protocol_version":1,"base_revision":0,"batch_id":"` + retryBatchID + `","client_id":"` + client + `","updates":[{"changes":[[0,"abc"]],"input_kind":"typing"}]}`
+	first := browserCall(router, http.MethodPost, editRoom+"/updates", push, owner)
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"last_revision":1`) {
+		t.Fatalf("push: %d %s", first.Code, first.Body)
+	}
+	checkHTTPReceipt(t, router, owner, client, push, first.Body.String())
+	checkHTTPMetadata(t, router, owner, client)
+}
+
+func editorClient(t *testing.T, router http.Handler, cookie *http.Cookie) string {
+	t.Helper()
+	reply := browserCall(router, http.MethodPost, editRoom+"/clients", "", cookie)
+	var client struct {
+		ID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(reply.Body.Bytes(), &client); err != nil || reply.Code != http.StatusCreated || client.ID == "" {
+		t.Fatalf("bootstrap: %d %s", reply.Code, reply.Body)
+	}
+	return client.ID
+}
+
+func checkHTTPReceipt(t *testing.T, router http.Handler, owner *http.Cookie, client, push, receipt string) {
+	t.Helper()
+	cases := []struct {
+		method, path, body string
+		want               int
+		contains           string
+	}{
+		{http.MethodPost, "/updates", push, 200, receipt},
+		{http.MethodGet, "/clients/" + client + "/batches/" + retryBatchID, "", 200, receipt},
+		{http.MethodPost, "/updates", strings.Replace(push, "abc", "def", 1), 409, "idempotency_conflict"},
+		{http.MethodPost, "/updates", strings.Replace(push, `"base_revision":0`, `"base_revision":2`, 1), 409, "idempotency_conflict"},
+		{http.MethodPost, "/updates", strings.Replace(push, `[[0,"abc"]]`, `[[0,null]]`, 1), 400, "invalid_changeset"},
+	}
+	for _, req := range cases {
+		got := browserCall(router, req.method, editRoom+req.path, req.body, owner)
+		if got.Code != req.want || !strings.Contains(got.Body.String(), req.contains) {
+			t.Errorf("%s %s: %d %s", req.method, req.path, got.Code, got.Body)
+		}
+	}
+}
+
+func checkHTTPMetadata(t *testing.T, router http.Handler, owner *http.Cookie, client string) {
+	t.Helper()
+	for _, req := range []struct {
+		method, path, body string
+		want               int
+		contains           string
+	}{
+		{http.MethodGet, "/document", "", 200, `"text":"abc"`},
+		{http.MethodPatch, "/document", `{"language":"go","expected_event_seq":2}`, 200, `"event_seq":3`},
+		{http.MethodPatch, "/document", `{"language":"python","expected_event_seq":2}`, 409, "state_conflict"},
+		{http.MethodPatch, "/participant", `{"display_name":"Taylor"}`, 200, `"event_seq":4`},
+		{http.MethodGet, "/sync?client_id=" + client + "&after_event_seq=1", "", 200, `"head_revision":1`},
+		{http.MethodGet, "/sync?client_id=" + client + "&after_event_seq=0", "", 403, "sync_before_join"},
+		{http.MethodGet, "/sync?client_id=" + client + "&after_event_seq=99", "", 400, "invalid_cursor"},
+	} {
+		got := browserCall(router, req.method, editRoom+req.path, req.body, owner)
+		if got.Code != req.want || !strings.Contains(got.Body.String(), req.contains) {
+			t.Errorf("%s %s: %d %s", req.method, req.path, got.Code, got.Body)
+		}
+	}
+}
