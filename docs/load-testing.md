@@ -10,7 +10,7 @@ remaining reviewers.
 | --- | --- | --- |
 | `interview` | Starts from a short Python search example, types batched edits roughly every 900 ms during bursts, pauses to think | Follow the document, send presence and inspect history |
 | `refactor` | Simplifies a counting function, edits roughly every 300 ms during bursts and occasionally pastes about 1.5 KiB | Inspect history and occasionally make competing edits |
-| `review` | Adds cases for a name normalization function roughly every two seconds during bursts | Read history, export it during editing, and reconnect one reviewer to catch up |
+| `review` | Adds cases for a name normalization function roughly every two seconds during bursts | Read history, export it during editing, and reconnect one reviewer after they miss a candidate edit |
 
 `mix` assigns profiles round-robin. The seed controls jitter and generated
 edits. Actual completion times and edit interleaving depend on the target.
@@ -22,15 +22,15 @@ within the default document limit.
 
 ```sh
 go run -mod=readonly ./scripts/simulate-users.go \
-  -base-url http://127.0.0.1:8080 \
+  -base-url http://localhost:8080 \
   -rooms 3 -reviewers 2 -scenario mix -seed 42 \
   -transport ws -duration 60s \
-  -metrics-url http://127.0.0.1:8080/metrics \
+  -metrics-url http://localhost:8080/metrics \
   -output ws-sqlite-3.json
 ```
 
-Use `-transport sse` for POST+SSE. Use the deployment's public HTTPS origin
-if running through a reverse proxy. The generator can run on a separate host
+Use `-transport sse` for POST+SSE. Set `-base-url` to the exact origin in
+`server.public_url`. The generator can run on a separate host
 from the backend and database, including when both services run on a remote
 Docker daemon.
 
@@ -38,13 +38,16 @@ The duration starts once rooms and streams are set up. For larger runs, room
 admission pauses between groups to respect the server's per-address reviewer
 exchange limits. Plan for about seven additional minutes to prepare 100 rooms
 with three reviewers. Run consecutive profiles against fresh disposable
-deployments or allow the previous admission window to expire. Final verification and close are staggered by 100 ms per room. Closed rooms
-remain in the database until normal cleanup.
+deployments or allow the previous admission window to expire. Reviewers start
+at different points in their action intervals. Final verification and close
+start after the active workload has drained and are staggered by 100 ms per
+room. Closed rooms remain in the database until normal cleanup.
 
 ## Compare runs
 
-Keep the simulator build, seed, room count, reviewer count, profile, duration, transport,
-database settings, proxy path and resource limits fixed between builds.
+Keep the simulator build, seed, room count, reviewer count, profile, duration,
+transport, database settings, proxy path and resource limits fixed between
+builds.
 Record the build revisions and host configuration alongside each JSON report.
 For a first pass, run 3 rooms for smoke coverage and 30 and 100 rooms as
 separate load steps. Repeat each step on SQLite and PostgreSQL, separately for
@@ -61,19 +64,21 @@ controlled LAN test. Also compare confirmed updates, missed actions, errors
 and completed rooms. A faster p95 with fewer confirmed updates can indicate
 a worse run.
 
-The simulator verifies continuous durable event sequences, canonical revision
-accounting, and final text and revision against the server head for every
-participant. It closes each verified room. Transport, API and convergence
-failures produce a nonzero exit and a report. A successful export request
-measures API latency and response transfer. The simulator does not replay the
-export or execute the synthetic code.
+The simulator checks edit receipts against canonical events and verifies each
+participant's final text and revision against the server head. It validates
+revision pages at the reviewer's journal cut, and checks export framing and
+event sequence as it reads the response. Export latency includes transfer and
+streaming validation. Transport, API and convergence failures produce a
+nonzero exit and a report. The simulator closes each verified room. Export
+replay and running the synthetic code are outside this check.
 
 ## CPU, RAM and database
 
 Collect resource samples from the target during the same interval as
-`ActiveStarted` through `ActiveFinished` in the report. Setup and final
-verification have separate impact. Capture an idle baseline and retain raw
-time series alongside the run.
+`ActiveStarted` through `ActiveFinished` in the report. `SchedulingEnds` marks
+the end of planned action starts. `ActiveFinished` marks completion of those
+actions, before final verification and close. Capture an idle baseline and
+retain raw time series alongside the run.
 
 - **CPU and RAM.** With the Docker CLI pointed at the test daemon, collect
   time-stamped container stats for the backend and the PostgreSQL container,
@@ -82,8 +87,8 @@ time series alongside the run.
   memory working set from the existing scraper.
 - **PotamPad and DB pool.** Pass `-metrics-url` to capture timestamped samples
   of PotamPad's connection counts, batch outcomes, server latency histograms,
-  SQLite busy errors, pool usage and wait counters. Use counter deltas for the
-  test interval.
+  SQLite busy errors, pool usage and wait counters. Use counter deltas between
+  samples tagged `before_workload` and `after_workload` for the active interval.
 - **PostgreSQL.** Record database size before and after the run with
   `pg_database_size(current_database())`. Sample `pg_stat_database` and
   `pg_stat_activity` for transactions, block reads, temp bytes, deadlocks,

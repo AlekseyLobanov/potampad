@@ -27,6 +27,8 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/changeset"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	historyexport "github.com/AlekseyLobanov/potampad/internal/export"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -61,9 +63,13 @@ type measurements struct {
 }
 
 func (m *measurements) observe(name string, start time.Time) {
+	m.record(name, time.Since(start))
+}
+
+func (m *measurements) record(name string, elapsed time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.samples[name] = append(m.samples[name], time.Since(start).Seconds()*1000)
+	m.samples[name] = append(m.samples[name], elapsed.Seconds()*1000)
 }
 
 func (m *measurements) count(name string, n int) {
@@ -90,20 +96,21 @@ func summarize(samples []float64) latency {
 
 type metricSample struct {
 	At     time.Time          `json:"at"`
+	Phase  string             `json:"phase,omitempty"`
 	Values map[string]float64 `json:"values,omitempty"`
 	Error  string             `json:"error,omitempty"`
 }
 
 type report struct {
-	Started, ActiveStarted, ActiveFinished, Finished time.Time
-	Transport, Scenario                              string
-	Rooms, Reviewers                                 int
-	DurationSeconds                                  float64
-	Seed                                             uint64
-	Counts                                           map[string]int
-	Latency                                          map[string]latency
-	BackendMetrics                                   []metricSample `json:",omitempty"`
-	Errors                                           []string
+	Started, ActiveStarted, SchedulingEnds, ActiveFinished, Finished time.Time
+	Transport, Scenario                                              string
+	Rooms, Reviewers                                                 int
+	DurationSeconds                                                  float64
+	Seed                                                             uint64
+	Counts                                                           map[string]int
+	Latency                                                          map[string]latency
+	BackendMetrics                                                   []metricSample `json:",omitempty"`
+	Errors                                                           []string
 }
 
 type runner struct {
@@ -153,6 +160,13 @@ func badResponse(res *http.Response) error {
 	return &reply.Error
 }
 
+func endJSON(decoder *json.Decoder) error {
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("unexpected data after JSON response")
+	}
+	return nil
+}
+
 func (r *runner) call(ctx context.Context, operation, method, address, token string, body, result any, expected int) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -168,8 +182,17 @@ func (r *runner) call(ctx context.Context, operation, method, address, token str
 	defer res.Body.Close()
 	if res.StatusCode != expected {
 		err = badResponse(res)
-	} else if result != nil {
-		err = json.NewDecoder(res.Body).Decode(result)
+	} else {
+		switch decode := result.(type) {
+		case nil:
+		case func(*json.Decoder) error:
+			err = decode(json.NewDecoder(res.Body))
+		default:
+			decoder := json.NewDecoder(res.Body)
+			if err = decoder.Decode(result); err == nil {
+				err = endJSON(decoder)
+			}
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
@@ -187,12 +210,18 @@ type entry struct {
 	Secret  string                       `json:"reviewer_secret"`
 }
 
+type confirmation struct {
+	canonical collaboration.Receipt
+	receipt   collaboration.Receipt
+	appliedAt time.Time
+}
+
 type actor struct {
 	id, token, role string
 
 	mu      sync.Mutex
 	doc     collaboration.Document
-	batchID string
+	edit    confirmation
 	changed chan struct{}
 
 	ws       *websocket.Conn
@@ -202,16 +231,17 @@ type actor struct {
 	accepted int64
 }
 
-func (a *actor) state() (collaboration.Document, string, <-chan struct{}) {
+func (a *actor) state() (collaboration.Document, confirmation, <-chan struct{}) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.doc, a.batchID, a.changed
+	return a.doc, a.edit, a.changed
 }
 
 func (a *actor) accept(raw []byte) error {
 	var frame struct {
 		collaboration.Event
-		Error *apiError `json:"error"`
+		Error     *apiError `json:"error"`
+		RequestID string    `json:"request_id"`
 	}
 	if err := json.Unmarshal(raw, &frame); err != nil {
 		return err
@@ -222,6 +252,20 @@ func (a *actor) accept(raw []byte) error {
 	}
 	if frame.Type == "access.closed" || frame.Type == "client.upgrade_required" {
 		return fmt.Errorf("stream event %s", frame.Type)
+	}
+	if frame.Type == "edit.receipt" {
+		var receipt collaboration.Receipt
+		if err := json.Unmarshal(frame.Payload, &receipt); err != nil {
+			return fmt.Errorf("decode edit receipt: %w", err)
+		}
+		if frame.RequestID == "" || frame.RequestID != receipt.BatchID || receipt.ClientID != a.id {
+			return errors.New("invalid WebSocket edit receipt")
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.edit.receipt = receipt
+		a.notifyLocked()
+		return nil
 	}
 	if frame.EventSeq == 0 {
 		return nil
@@ -248,13 +292,21 @@ func (a *actor) accept(raw []byte) error {
 		}
 		a.doc.Revision = edit.LastRevision
 		if edit.ClientID == a.id {
-			a.batchID = edit.BatchID
+			a.edit.canonical = collaboration.Receipt{
+				BatchID: edit.BatchID, ClientID: edit.ClientID, BaseRevision: edit.BaseRevision,
+				LastRevision: edit.LastRevision, EventSeq: frame.EventSeq,
+			}
+			a.edit.appliedAt = time.Now()
 		}
 	}
 	a.doc.EventSeq = frame.EventSeq
+	a.notifyLocked()
+	return nil
+}
+
+func (a *actor) notifyLocked() {
 	close(a.changed)
 	a.changed = make(chan struct{})
-	return nil
 }
 
 type session struct {
@@ -407,7 +459,7 @@ func wait(ctx context.Context, until time.Time) error {
 	}
 }
 
-func await(ctx context.Context, a *actor, ready func(collaboration.Document, string) bool) error {
+func await(ctx context.Context, a *actor, ready func(collaboration.Document, confirmation) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	for {
@@ -423,10 +475,7 @@ func await(ctx context.Context, a *actor, ready func(collaboration.Document, str
 	}
 }
 
-func (r *runner) send(ctx context.Context, path string, a *actor, command, id, operation, route string, body any, status int) error {
-	if r.transport == "sse" {
-		return r.call(ctx, operation, "POST", path+route, a.token, body, nil, status)
-	}
+func sendWS(ctx context.Context, a *actor, command, id string, body any) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	return wsjson.Write(ctx, a.ws, map[string]any{"type": command, "request_id": id, "payload": body})
@@ -515,14 +564,36 @@ func (r *runner) push(ctx context.Context, path string, a *actor, p profile, ste
 	updates := edits(doc.Text, p, a.role, step, rng)
 	body := collaboration.BatchRequest{ProtocolVersion: 1, BatchID: id, ClientID: a.id, BaseRevision: doc.Revision, Updates: updates}
 	start := time.Now()
-	if err := r.send(ctx, path, a, "edit.push", id, "http_push", "/updates", body, 200); err != nil {
+	var receipt collaboration.Receipt
+	var err error
+	if r.transport == "sse" {
+		err = r.call(ctx, "http_push", "POST", path+"/updates", a.token, body, &receipt, 200)
+	} else {
+		err = sendWS(ctx, a, "edit.push", id, body)
+	}
+	if err != nil {
 		return fmt.Errorf("push: %w", err)
 	}
-	if err := await(ctx, a, func(_ collaboration.Document, batch string) bool { return batch == id }); err != nil {
-		return fmt.Errorf("wait for canonical echo: %w", err)
+	var committed confirmation
+	if err := await(ctx, a, func(_ collaboration.Document, event confirmation) bool {
+		if event.canonical.BatchID != id || (r.transport == "ws" && event.receipt.BatchID != id) {
+			return false
+		}
+		committed = event
+		return true
+	}); err != nil {
+		return fmt.Errorf("wait for edit receipt and canonical echo: %w", err)
+	}
+	if r.transport == "ws" {
+		receipt = committed.receipt
+	}
+	canonical := committed.canonical
+	canonical.OriginalBaseRevision = body.BaseRevision
+	if receipt != canonical {
+		return errors.New("edit receipt disagrees with the canonical event")
 	}
 	a.accepted += int64(len(updates))
-	r.stats.observe(p.name+"/"+a.role+"/echo", start)
+	r.stats.record(p.name+"/"+a.role+"/echo", committed.appliedAt.Sub(start))
 	r.stats.count(p.name+"/"+a.role+"/updates", len(updates))
 	return nil
 }
@@ -531,7 +602,145 @@ func (r *runner) cursor(ctx context.Context, path string, a *actor) error {
 	doc, _, _ := a.state()
 	a.sequence++
 	body := presence.Update{ClientID: a.id, Revision: doc.Revision, Sequence: a.sequence, Selections: []presence.Selection{{}}, Primary: 0}
-	return r.send(ctx, path, a, "presence.update", uuid.NewString(), "http_presence", "/presence", body, 204)
+	if r.transport == "sse" {
+		return r.call(ctx, "http_presence", "POST", path+"/presence", a.token, body, nil, 204)
+	}
+	return sendWS(ctx, a, "presence.update", uuid.NewString(), body)
+}
+
+func (r *runner) readHistory(ctx context.Context, path string, a *actor, rng *rand.Rand) error {
+	doc, _, _ := a.state()
+	const pageSize = 20
+	after := max(0, doc.Revision-pageSize)
+	if after > 0 && rng.IntN(2) == 0 {
+		after = rng.Int64N(after)
+	}
+	query := fmt.Sprintf("/history/revisions?limit=%d&through_event_seq=%d&after_revision=%d", pageSize, doc.EventSeq, after)
+	var page history.RevisionsPage
+	if err := r.call(ctx, "history", "GET", path+query, a.token, nil, &page, 200); err != nil {
+		return err
+	}
+	last := min(doc.Revision, after+pageSize)
+	if page.ThroughEventSeq != doc.EventSeq || page.NextAfterRevision != last ||
+		page.HasMore != (last < doc.Revision) || int64(len(page.Revisions)) != last-after {
+		return errors.New("history page disagrees with the requested cut")
+	}
+	for i, revision := range page.Revisions {
+		if revision.Number != after+int64(i)+1 || revision.EventSeq < 1 || revision.EventSeq > doc.EventSeq {
+			return errors.New("history page contains an invalid revision")
+		}
+	}
+	return nil
+}
+
+func expectJSON(decoder *json.Decoder, delimiter json.Delim) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token != delimiter {
+		return fmt.Errorf("expected JSON delimiter %q", delimiter)
+	}
+	return nil
+}
+
+func checkExport(decoder *json.Decoder) error {
+	if err := expectJSON(decoder, '{'); err != nil {
+		return err
+	}
+	var (
+		format              string
+		version             int
+		cut                 historyexport.Boundary
+		document            historyexport.Document
+		seq                 int64
+		hasFinal, hasEvents bool
+	)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "format":
+			err = decoder.Decode(&format)
+		case "format_version":
+			err = decoder.Decode(&version)
+		case "cut":
+			err = decoder.Decode(&cut)
+		case "final_document":
+			err = decoder.Decode(&document)
+			hasFinal = true
+		case "participants", "events", "groups":
+			err = readExportItems(decoder, key == "events", &seq)
+			hasEvents = hasEvents || key == "events"
+		default:
+			var skip json.RawMessage
+			err = decoder.Decode(&skip)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := expectJSON(decoder, '}'); err != nil {
+		return err
+	}
+	if format != "potampad-history" || version != 1 || !hasFinal || !hasEvents ||
+		cut.EventSeq < 1 || cut.EventSeq != seq || cut.Revision != document.Revision {
+		return errors.New("invalid history export cut")
+	}
+	return endJSON(decoder)
+}
+
+func readExportItems(decoder *json.Decoder, checkEvents bool, seq *int64) error {
+	if err := expectJSON(decoder, '['); err != nil {
+		return err
+	}
+	for decoder.More() {
+		if checkEvents {
+			var event struct{ Seq int64 }
+			if err := decoder.Decode(&event); err != nil {
+				return err
+			}
+			if event.Seq != *seq+1 {
+				return errors.New("non-contiguous export event sequence")
+			}
+			*seq = event.Seq
+		} else {
+			var skip json.RawMessage
+			if err := decoder.Decode(&skip); err != nil {
+				return err
+			}
+		}
+	}
+	return expectJSON(decoder, ']')
+}
+
+func (r *runner) reconnect(ctx context.Context, fail context.CancelCauseFunc, path string, a, candidate *actor) error {
+	a.disconnect()
+	cursor, _, _ := a.state()
+	if err := wait(ctx, time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	if err := await(ctx, candidate, func(doc collaboration.Document, _ confirmation) bool {
+		return doc.Revision > cursor.Revision
+	}); err != nil {
+		return fmt.Errorf("wait for a candidate edit during the reviewer disconnect: %w", err)
+	}
+	start := time.Now()
+	if err := r.connect(ctx, fail, path, a); err != nil {
+		return err
+	}
+	var head collaboration.Document
+	if err := r.call(ctx, "reconnect_head", "GET", path+"/document", a.token, nil, &head, 200); err != nil {
+		return err
+	}
+	if err := await(ctx, a, func(doc collaboration.Document, _ confirmation) bool { return doc.EventSeq >= head.EventSeq }); err != nil {
+		return fmt.Errorf("reconnect catch-up: %w", err)
+	}
+	r.stats.observe("reconnect_catchup", start)
+	r.stats.count("planned_reconnects", 1)
+	return nil
 }
 
 func (r *runner) play(ctx context.Context, fail context.CancelCauseFunc, s session, a *actor, p profile, start time.Time, seed uint64, number int) error {
@@ -541,11 +750,29 @@ func (r *runner) play(ctx context.Context, fail context.CancelCauseFunc, s sessi
 	period := p.edit
 	if a.role == "reviewer" {
 		period = p.review
-		at = start.Add(min(period, r.duration/2)).Add(time.Duration(rng.IntN(200)) * time.Millisecond)
+		at = start.Add(time.Duration(rng.Int64N(int64(min(period, r.duration/2)))))
 	}
 	cursorDue := start
-	reconnectDue := start.Add(r.duration / 3)
-	for step := 0; at.Before(end); step++ {
+	var reconnectAt time.Time
+	if p.name == "review" && number == 0 {
+		jitter := time.Duration(rng.Int64N(int64(min(2*time.Second, r.duration/6))))
+		reconnectAt = start.Add(r.duration/3 + jitter)
+	}
+	step := 0
+	for at.Before(end) || !reconnectAt.IsZero() {
+		if !reconnectAt.IsZero() && !at.Before(reconnectAt) {
+			if err := wait(ctx, reconnectAt); err != nil {
+				return err
+			}
+			if !time.Now().Before(end) {
+				return errors.New("scheduled reconnect missed the workload window")
+			}
+			if err := r.reconnect(ctx, fail, s.path, a, s.actors[1]); err != nil {
+				return err
+			}
+			reconnectAt = time.Time{}
+			continue
+		}
 		if err := wait(ctx, at); err != nil {
 			return err
 		}
@@ -569,27 +796,7 @@ func (r *runner) play(ctx context.Context, fail context.CancelCauseFunc, s sessi
 				at = at.Add(3 * period)
 			}
 		} else {
-			if p.name == "review" && number == 0 && !reconnectDue.IsZero() && !time.Now().Before(reconnectDue) {
-				a.disconnect()
-				if err := wait(ctx, time.Now().Add(time.Second)); err != nil {
-					return err
-				}
-				reconnectStart := time.Now()
-				if err := r.connect(ctx, fail, s.path, a); err != nil {
-					return err
-				}
-				var head collaboration.Document
-				if err := r.call(ctx, "reconnect_head", "GET", s.path+"/document", a.token, nil, &head, 200); err != nil {
-					return err
-				}
-				if err := await(ctx, a, func(doc collaboration.Document, _ string) bool { return doc.EventSeq >= head.EventSeq }); err != nil {
-					return fmt.Errorf("reconnect catch-up: %w", err)
-				}
-				r.stats.observe("reconnect_catchup", reconnectStart)
-				r.stats.count("planned_reconnects", 1)
-				reconnectDue = time.Time{}
-			}
-			if err := r.call(ctx, "history", "GET", s.path+"/history/revisions?limit=20", a.token, nil, nil, 200); err != nil {
+			if err := r.readHistory(ctx, s.path, a, rng); err != nil {
 				return err
 			}
 			if p.name == "refactor" && step%3 == 0 {
@@ -598,18 +805,19 @@ func (r *runner) play(ctx context.Context, fail context.CancelCauseFunc, s sessi
 				}
 			}
 			if p.name == "review" && step%3 == 0 {
-				if err := r.call(ctx, "export", "GET", s.path+"/history/export", a.token, nil, nil, 200); err != nil {
+				if err := r.call(ctx, "export", "GET", s.path+"/history/export", a.token, nil, checkExport, 200); err != nil {
 					return err
 				}
 			}
 		}
+		step++
 		jitter := time.Duration(rng.Int64N(int64(period)/2)) - period/4
 		at = at.Add(period + jitter)
 	}
 	return nil
 }
 
-func (r *runner) runRoom(parent context.Context, s session, p profile, seed uint64, closeDelay time.Duration, ready func() time.Time) error {
+func (r *runner) runRoom(parent context.Context, s session, p profile, seed uint64, closeDelay time.Duration, ready, drained func() time.Time) error {
 	ctx, fail := context.WithCancelCause(parent)
 	defer fail(nil)
 	var setupErr error
@@ -628,6 +836,7 @@ func (r *runner) runRoom(parent context.Context, s session, p profile, seed uint
 	}()
 	start := ready()
 	if setupErr != nil {
+		drained()
 		return setupErr
 	}
 	var group sync.WaitGroup
@@ -639,7 +848,12 @@ func (r *runner) runRoom(parent context.Context, s session, p profile, seed uint
 		})
 	}
 	group.Wait()
-	if err := wait(ctx, start.Add(r.duration+closeDelay)); err != nil {
+	err := wait(ctx, start.Add(r.duration))
+	closeAt := drained().Add(closeDelay)
+	if err != nil {
+		return err
+	}
+	if err := wait(ctx, closeAt); err != nil {
 		return err
 	}
 	if s.actors[1].accepted == 0 {
@@ -653,7 +867,7 @@ func (r *runner) runRoom(parent context.Context, s session, p profile, seed uint
 	var total int64
 	for _, a := range s.actors {
 		total += a.accepted
-		if err := await(ctx, a, func(doc collaboration.Document, _ string) bool { return doc.EventSeq >= head.EventSeq }); err != nil {
+		if err := await(ctx, a, func(doc collaboration.Document, _ confirmation) bool { return doc.EventSeq >= head.EventSeq }); err != nil {
 			return fmt.Errorf("%s convergence: %w", a.role, err)
 		}
 		doc, _, _ := a.state()
@@ -729,6 +943,14 @@ func (r *runner) run(ctx context.Context) report {
 	}
 	var metricDone chan []metricSample
 	var stopMetrics context.CancelFunc
+	var boundaries []metricSample
+	scrapeBoundary := func(phase string) {
+		if r.metrics != "" && ctx.Err() == nil {
+			sample := r.scrape(ctx)
+			sample.Phase = phase
+			boundaries = append(boundaries, sample)
+		}
+	}
 	if r.metrics != "" {
 		metricsCtx, stop := context.WithCancel(ctx)
 		stopMetrics = stop
@@ -776,13 +998,21 @@ func (r *runner) run(ctx context.Context) report {
 	if len(rooms) == r.rooms {
 		fmt.Fprintf(os.Stderr, "Prepared %d rooms. Connecting %d participants.\n", r.rooms, r.rooms*(r.reviewers+1))
 		errs := make([]error, len(rooms))
-		var group, connected sync.WaitGroup
+		var group, connected, active sync.WaitGroup
 		connected.Add(len(rooms))
+		active.Add(len(rooms))
 		release := make(chan struct{})
+		verify := make(chan struct{})
+		var verificationStarted time.Time
 		ready := func() time.Time {
 			connected.Done()
 			<-release
 			return result.ActiveStarted
+		}
+		drained := func() time.Time {
+			active.Done()
+			<-verify
+			return verificationStarted
 		}
 		for i, s := range rooms {
 			p := profiles[i%len(profiles)]
@@ -792,13 +1022,19 @@ func (r *runner) run(ctx context.Context) report {
 				}
 			}
 			group.Go(func() {
-				errs[i] = r.runRoom(ctx, s, p, r.seed+uint64(i), time.Duration(i)*100*time.Millisecond, ready)
+				errs[i] = r.runRoom(ctx, s, p, r.seed+uint64(i), time.Duration(i)*100*time.Millisecond, ready, drained)
 			})
 		}
 		connected.Wait()
+		scrapeBoundary("before_workload")
 		result.ActiveStarted = time.Now().UTC()
-		result.ActiveFinished = result.ActiveStarted.Add(r.duration)
+		result.SchedulingEnds = result.ActiveStarted.Add(r.duration)
 		close(release)
+		active.Wait()
+		result.ActiveFinished = time.Now().UTC()
+		scrapeBoundary("after_workload")
+		verificationStarted = time.Now()
+		close(verify)
 		group.Wait()
 		for i, err := range errs {
 			if err != nil {
@@ -813,6 +1049,8 @@ func (r *runner) run(ctx context.Context) report {
 		if ctx.Err() == nil {
 			result.BackendMetrics = append(result.BackendMetrics, r.scrape(ctx))
 		}
+		result.BackendMetrics = append(result.BackendMetrics, boundaries...)
+		slices.SortFunc(result.BackendMetrics, func(a, b metricSample) int { return a.At.Compare(b.At) })
 		for _, sample := range result.BackendMetrics {
 			if sample.Error != "" {
 				r.stats.count("metric_scrape_errors", 1)
