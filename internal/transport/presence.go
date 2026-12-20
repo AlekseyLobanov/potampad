@@ -46,7 +46,7 @@ func (h *roomHTTP) postPresence(c *gin.Context) {
 	if !decodeRoomJSON(c, &update, false) {
 		return
 	}
-	if err := h.service.CheckClient(c.Request.Context(), state.Room.Alias, update.ClientID, credential.raw); err != nil {
+	if _, err := h.service.CheckClient(c.Request.Context(), state.Room.Alias, update.ClientID, credential.raw); err != nil {
 		roomError(c, err)
 		return
 	}

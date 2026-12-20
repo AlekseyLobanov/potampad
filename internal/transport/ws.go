@@ -97,7 +97,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		acceptedOrigin, _ := url.Parse(origin)
 		options.OriginPatterns = []string{acceptedOrigin.Host}
 	}
-	logger := requestLog(c).Named("ws")
+	logger := requestLog(c).Named("ws").With(zap.String("room_id", account.Room.ID), zap.String("client_id", clientID))
 	conn, err := websocket.Accept(c.Writer, c.Request, options)
 	if err != nil {
 		fields := append(logging.FailureFields(err), zap.String("stage", "upgrade"), zap.Int("status", c.Writer.Status()))

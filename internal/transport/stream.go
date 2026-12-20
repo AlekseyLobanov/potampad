@@ -76,7 +76,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 	}
 	observations := h.metrics.stream(transportSSE, len(first.Events) != 0, started)
 	through := first.HeadRevision
-	logger := requestLog(c).Named("sse")
+	logger := requestLog(c).Named("sse").With(zap.String("room_id", state.Room.ID), zap.String("client_id", clientID))
 	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through, logger) }()
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", noStore)

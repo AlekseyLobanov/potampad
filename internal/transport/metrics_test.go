@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestProxyOrigins(t *testing.T) {
@@ -42,7 +45,8 @@ func TestMetricsCollection(t *testing.T) {
 	cfg, db := roomTestDatabase(t)
 	cfg.Metrics.Enabled = true
 	cfg.Metrics.Path = "/metrics/dadasd"
-	router := roomRouterForDatabase(t, cfg, db, true)
+	core, logs := observer.New(zap.InfoLevel)
+	router := roomRouterForDatabase(t, cfg, db, true, zap.New(core))
 	if fallback := browserCall(router, http.MethodGet, "/metrics", "", nil); fallback.Code != http.StatusNotFound {
 		t.Fatalf("default scrape path remained active: %d", fallback.Code)
 	}
@@ -62,7 +66,16 @@ func TestMetricsCollection(t *testing.T) {
 		t.Fatalf("invalid batch status: %d", invalid.Code)
 	}
 
-	checkClientMetricsReports(t, router, owner, client)
+	accepted := checkClientMetricsReports(t, router, owner, client)
+	const fallbackMessage = "client reported SSE fallback"
+	fallback := assertRequestLog(t, logs, accepted, fallbackMessage, "192.0.2.1")
+	var roomID string
+	if err := db.QueryRowContext(t.Context(), "SELECT id FROM rooms WHERE alias=$1", "updates-demo").Scan(&roomID); err != nil {
+		t.Fatal(err)
+	}
+	if logs.FilterMessage(fallbackMessage).Len() != 1 || fallback["room_id"] != roomID || fallback["client_id"] != client {
+		t.Fatalf("unexpected SSE fallback logs: %v", logs.FilterMessage(fallbackMessage).All())
+	}
 
 	scrape := browserCall(router, http.MethodGet, cfg.Metrics.Path, "", nil)
 	if scrape.Code != http.StatusOK || scrape.Header().Get("Cache-Control") != noStore {
@@ -104,7 +117,7 @@ func TestMetricsCollection(t *testing.T) {
 	}
 }
 
-func checkClientMetricsReports(t *testing.T, router http.Handler, owner *http.Cookie, client string) {
+func checkClientMetricsReports(t *testing.T, router http.Handler, owner *http.Cookie, client string) *httptest.ResponseRecorder {
 	t.Helper()
 	reportPath := editRoom + "/sync-metrics"
 	report := `{"client_id":"` + client + `","echo_ms":[200,800],"pending_age_ms":2300,"sse_fallback":1,"stale_retries":2}`
@@ -117,10 +130,15 @@ func checkClientMetricsReports(t *testing.T, router http.Handler, owner *http.Co
 		{strings.Replace(report, client, retryBatchID, 1), owner, http.StatusForbidden},
 		{strings.Replace(report, "[200,800]", "[-1]", 1), owner, http.StatusBadRequest},
 		{strings.Replace(report, "2300", "86400001", 1), owner, http.StatusBadRequest},
-		{report, owner, http.StatusNoContent},
+		{`{"client_id":"` + client + `","sse_fallback":0}`, owner, http.StatusNoContent},
 	} {
 		if response := browserCall(router, http.MethodPost, reportPath, scenario.body, scenario.cookie); response.Code != scenario.status {
 			t.Errorf("report status = %d, want %d", response.Code, scenario.status)
 		}
 	}
+	accepted := browserCall(router, http.MethodPost, reportPath, report, owner)
+	if accepted.Code != http.StatusNoContent {
+		t.Fatalf("fallback report status = %d, want %d", accepted.Code, http.StatusNoContent)
+	}
+	return accepted
 }

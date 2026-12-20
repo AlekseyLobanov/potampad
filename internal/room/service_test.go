@@ -127,10 +127,10 @@ func TestRoomSessions(t *testing.T) {
 		bootstrap.Settings["analytics"] != nil {
 		t.Fatalf("guest bootstrap: %+v %v", bootstrap, err)
 	}
-	if err := svc.CheckClient(ctx, "demo", bootstrap.ClientID, owner); !errors.Is(err, access.ErrClientForbidden) {
+	if _, err := svc.CheckClient(ctx, "demo", bootstrap.ClientID, owner); !errors.Is(err, access.ErrClientForbidden) {
 		t.Fatalf("foreign editor client accepted: %v", err)
 	}
-	if err := svc.CheckClient(ctx, "demo", bootstrap.ClientID, token); err != nil {
+	if _, err := svc.CheckClient(ctx, "demo", bootstrap.ClientID, token); err != nil {
 		t.Fatal(err)
 	}
 	checkPromotion(t, svc, created, guest, token)
@@ -173,7 +173,7 @@ func TestUncredentialedRoomRequests(t *testing.T) {
 	if _, err := svc.Bootstrap(ctx, "demo", ""); !errors.Is(err, access.ErrSessionRequired) {
 		t.Fatal(err)
 	}
-	if err := svc.CheckClient(ctx, "demo", "client", ""); !errors.Is(err, access.ErrSessionRequired) {
+	if _, err := svc.CheckClient(ctx, "demo", "client", ""); !errors.Is(err, access.ErrSessionRequired) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Enter(ctx, "demo", "", "local", room.JoinRequest{DisplayName: "bad\x00name"}, false); !errors.Is(err, room.ErrInvalidName) {

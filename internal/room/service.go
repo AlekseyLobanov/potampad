@@ -49,7 +49,7 @@ type repository interface {
 	Logout(context.Context, string, access.Digest) error
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
 	BootstrapVersion(context.Context, string, access.Digest, int) (storage.RoomAccess, string, error)
-	CheckClient(context.Context, string, string, access.Digest) error
+	CheckClient(context.Context, string, string, access.Digest) (string, error)
 	ReadExport(context.Context, collaboration.Actor) (export.Cut, error)
 	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
 	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, bool, error)
@@ -348,14 +348,16 @@ func (s *Service) BootstrapVersion(ctx context.Context, roomAlias, credential st
 	}, nil
 }
 
-func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credential string) error {
+// CheckClient returns the verified client's room ID.
+func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credential string) (string, error) {
 	if credential == "" {
-		return access.ErrSessionRequired
+		return "", access.ErrSessionRequired
 	}
-	if err := s.repo.CheckClient(ctx, roomAlias, clientID, access.Hash(credential)); err != nil {
-		return fmt.Errorf("check editor client: %w", err)
+	roomID, err := s.repo.CheckClient(ctx, roomAlias, clientID, access.Hash(credential))
+	if err != nil {
+		return "", fmt.Errorf("check editor client: %w", err)
 	}
-	return nil
+	return roomID, nil
 }
 
 // AllowSyncMetrics limits reports from a previously verified editor client.

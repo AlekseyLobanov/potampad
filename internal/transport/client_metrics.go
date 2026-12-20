@@ -6,6 +6,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -55,7 +56,8 @@ func (h *roomHTTP) reportSyncMetrics(c *gin.Context) {
 		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Invalid sync metrics report")
 		return
 	}
-	if err := h.service.CheckClient(c.Request.Context(), c.Param("alias"), report.ClientID, credential.raw); err != nil {
+	roomID, err := h.service.CheckClient(c.Request.Context(), c.Param("alias"), report.ClientID, credential.raw)
+	if err != nil {
 		roomError(c, err)
 		return
 	}
@@ -69,7 +71,11 @@ func (h *roomHTTP) reportSyncMetrics(c *gin.Context) {
 	if report.PendingAgeMS != nil {
 		h.metrics.clientPending.add(time.Duration(*report.PendingAgeMS) * time.Millisecond)
 	}
-	h.metrics.clientFallback.Add(report.SSEFallback)
+	if report.SSEFallback != 0 {
+		h.metrics.clientFallback.Add(report.SSEFallback)
+		requestLog(c).Named("sync").Info("client reported SSE fallback",
+			zap.String("room_id", roomID), zap.String("client_id", report.ClientID))
+	}
 	h.metrics.clientStaleRetry.Add(report.StaleRetries)
 	c.Status(http.StatusNoContent)
 }

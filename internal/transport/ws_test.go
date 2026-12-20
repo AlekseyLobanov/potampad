@@ -25,7 +25,14 @@ func TestWebSocketFallback(t *testing.T) {
 	if failed.Code != http.StatusUpgradeRequired {
 		t.Fatalf("expected failed WebSocket upgrade, got %d", failed.Code)
 	}
-	assertRequestLog(t, logs, failed, "WebSocket upgrade failed", "192.0.2.1")
+	failure := assertRequestLog(t, logs, failed, "WebSocket upgrade failed", "192.0.2.1")
+	var roomID string
+	if err := db.QueryRowContext(t.Context(), "SELECT id FROM rooms WHERE alias=$1", "updates-demo").Scan(&roomID); err != nil {
+		t.Fatal(err)
+	}
+	if failure["room_id"] != roomID || failure["client_id"] != editor {
+		t.Fatalf("upgrade failure lost room or editor client: %v", failure)
+	}
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

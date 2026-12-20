@@ -151,7 +151,12 @@ func TestSSELogsFlushError(t *testing.T) {
 	router.ServeHTTP(failingFlushWriter{rec}, req)
 
 	fields := assertRequestLog(t, logs, rec, "stream interrupted", "192.0.2.1")
-	if fields["stage"] != "bootstrap" || fields["reason"] != "deadline_exceeded" {
+	var roomID string
+	if err := db.QueryRowContext(t.Context(), "SELECT id FROM rooms WHERE alias=$1", "updates-demo").Scan(&roomID); err != nil {
+		t.Fatal(err)
+	}
+	if fields["stage"] != "bootstrap" || fields["reason"] != "deadline_exceeded" ||
+		fields["room_id"] != roomID || fields["client_id"] != client {
 		t.Fatalf("unexpected SSE flush error fields: %v", fields)
 	}
 }
