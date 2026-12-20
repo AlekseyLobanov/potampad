@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +57,9 @@ func (h *roomHTTP) events(c *gin.Context) {
 	if !ok {
 		return
 	}
-	handle, ok := h.attachStream(c, state, clientID)
-	if !ok {
+	handle, err := h.connectPresence(state, clientID, true)
+	if err != nil {
+		presenceError(c, err)
 		return
 	}
 	defer h.detachStream(actor.Alias, handle)
@@ -65,33 +67,32 @@ func (h *roomHTTP) events(c *gin.Context) {
 	c.Header("Cache-Control", noStore)
 	c.Header("X-Accel-Buffering", "no")
 	stream := eventStream{response: c.Writer, control: http.NewResponseController(c.Writer)}
-	if !stream.write(": connected\n\n") || !stream.sendPage(first) {
+	if !stream.write(": connected\n\n") || !sendPage(c.Request.Context(), stream, first) {
 		return
 	}
 	watch := streamWatch{
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
 		heartbeat: state.Policy.Presence.HeartbeatInterval,
 	}
-	h.runEvents(c, stream, watch, first)
+	h.runEvents(c.Request.Context(), stream, watch, first)
 }
 
-func (h *roomHTTP) attachStream(c *gin.Context, state storage.RoomAccess, clientID string) (presence.Handle, bool) {
+func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, httpMode bool) (presence.Handle, error) {
 	if state.Room.Status != access.OpenStatus {
-		return presence.Handle{}, true
+		return presence.Handle{}, nil
 	}
 	handle, notices, err := h.presence.Connect(presence.Identity{
 		Room: state.Room.Alias, ClientID: clientID, ParticipantID: state.Session.ParticipantID,
-		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision, HTTP: true,
+		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision, HTTP: httpMode,
 	}, presenceRules(state), time.Now())
 	for _, notice := range notices {
 		h.hub.Publish(state.Room.Alias, notice)
 	}
 	if err != nil {
-		presenceError(c, err)
-		return presence.Handle{}, false
+		return presence.Handle{}, fmt.Errorf("attach stream presence: %w", err)
 	}
 	h.hub.Notify(state.Room.Alias)
-	return handle, true
+	return handle, nil
 }
 
 func (h *roomHTTP) detachStream(alias string, handle presence.Handle) {
@@ -106,60 +107,88 @@ type streamWatch struct {
 	subscription *realtime.Subscription
 	handle       presence.Handle
 	heartbeat    time.Duration
+	commands     <-chan socketCommand
+	respond      func(socketCommand) bool
 }
 
-func (h *roomHTTP) runEvents(c *gin.Context, stream eventStream, watch streamWatch, page collaboration.SyncPage) {
+type streamWriter interface {
+	send(context.Context, string, string, any) bool
+	heartbeat(context.Context) bool
+}
+
+func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch streamWatch, page collaboration.SyncPage) {
 	poll := time.NewTicker(streamPollInterval)
 	defer poll.Stop()
 	nextHeartbeat := time.Now().Add(watch.heartbeat)
-	ctx := c.Request.Context()
 	for {
 		if watch.handle.Generation != 0 && !h.presence.Current(watch.handle) {
 			return
 		}
 		var notice presence.Notice
 		if !page.HasMore {
-			select {
-			case <-ctx.Done():
+			var ok bool
+			notice, ok = h.waitForStream(ctx, stream, watch, poll.C, &nextHeartbeat)
+			if !ok {
 				return
-			case <-h.service.StreamsDone():
-				return
-			case notice = <-watch.subscription.Notices:
-			case <-watch.subscription.Wake:
-			case now := <-poll.C:
-				h.sweepPresence(watch.actor.Alias, now)
-				if !now.Before(nextHeartbeat) {
-					if !stream.write(": heartbeat\n\n") {
-						return
-					}
-					nextHeartbeat = now.Add(watch.heartbeat)
-				}
 			}
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
 		if err != nil {
 			if errors.Is(err, access.ErrRoomClosed) {
-				stream.send("access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
+				stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
 			}
 			return
 		}
-		if !stream.sendPage(next) || (notice.Type != "" && !stream.send(notice.Type, "", notice)) {
+		if !sendPage(ctx, stream, next) || (notice.Type != "" && !stream.send(ctx, notice.Type, "", notice)) {
 			return
 		}
 		page = next
 	}
 }
 
-func (s eventStream) sendPage(page collaboration.SyncPage) bool {
+func (h *roomHTTP) waitForStream(ctx context.Context, stream streamWriter, watch streamWatch, poll <-chan time.Time, nextHeartbeat *time.Time) (presence.Notice, bool) {
+	switch {
+	case ctx.Err() != nil:
+		return presence.Notice{}, false
+	case watch.handle.Generation != 0 && !h.presence.Current(watch.handle):
+		return presence.Notice{}, false
+	}
+	select {
+	case <-ctx.Done():
+		return presence.Notice{}, false
+	case <-h.service.StreamsDone():
+		return presence.Notice{}, false
+	case command := <-watch.commands:
+		if watch.handle.Generation != 0 && !h.presence.Current(watch.handle) {
+			return presence.Notice{}, false
+		}
+		return presence.Notice{}, watch.respond(command)
+	case notice := <-watch.subscription.Notices:
+		return notice, true
+	case <-watch.subscription.Wake:
+		return presence.Notice{}, true
+	case now := <-poll:
+		h.sweepPresence(watch.actor.Alias, now)
+		if now.Before(*nextHeartbeat) {
+			return presence.Notice{}, true
+		}
+		*nextHeartbeat = now.Add(watch.heartbeat)
+		return presence.Notice{}, stream.heartbeat(ctx)
+	}
+}
+
+func sendPage(ctx context.Context, stream streamWriter, page collaboration.SyncPage) bool {
 	for _, event := range page.Events {
-		if !s.send(event.Type, strconv.FormatInt(event.EventSeq, 10), event) {
+		if !stream.send(ctx, event.Type, strconv.FormatInt(event.EventSeq, 10), event) {
 			return false
 		}
 	}
 	return true
 }
 
-func (s eventStream) send(kind, id string, value any) bool {
+func (s eventStream) heartbeat(_ context.Context) bool { return s.write(": heartbeat\n\n") }
+
+func (s eventStream) send(_ context.Context, kind, id string, value any) bool {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return false

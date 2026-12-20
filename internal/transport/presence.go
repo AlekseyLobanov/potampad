@@ -70,12 +70,17 @@ func (h *roomHTTP) sweepPresence(alias string, now time.Time) {
 }
 
 func presenceError(c *gin.Context, err error) {
+	status, code, message := presenceOutcome(err)
+	writeAPIError(c, status, code, message)
+}
+
+func presenceOutcome(err error) (int, string, string) {
 	switch {
 	case errors.Is(err, presence.ErrFull):
-		writeAPIError(c, http.StatusTooManyRequests, "room_full", "Room participant limit reached")
+		return http.StatusTooManyRequests, "room_full", "Room participant limit reached"
 	case errors.Is(err, presence.ErrInvalid):
-		writeAPIError(c, http.StatusBadRequest, "invalid_cursor", "Invalid presence coordinates")
+		return http.StatusBadRequest, "invalid_cursor", "Invalid presence coordinates"
 	default:
-		writeAPIError(c, http.StatusConflict, "stale_connection", "Presence requires the current connection")
+		return http.StatusConflict, "stale_connection", "Presence requires the current connection"
 	}
 }

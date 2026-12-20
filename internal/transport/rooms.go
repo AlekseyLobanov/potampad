@@ -51,7 +51,7 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, roomDocumentPath}:                                            h.document,
 		{http.MethodPatch, roomDocumentPath}:                                          h.language,
 		{http.MethodPatch, "/api/v1/rooms/:alias/participant"}:                        h.rename,
-		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:                                   h.checkClient,
+		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:                                   h.webSocket,
 		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.events,
 		{http.MethodGet, roomPresencePath}:                                            h.readPresence,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
@@ -219,14 +219,6 @@ func (h *roomHTTP) bootstrap(c *gin.Context) {
 	writeRoomJSON(c, http.StatusCreated, bootstrap)
 }
 
-func (h *roomHTTP) checkClient(c *gin.Context) {
-	if err := h.service.CheckClient(c.Request.Context(), c.Param("alias"), c.Query("client_id"), readCredential(c).raw); err != nil {
-		roomError(c, err)
-		return
-	}
-	notImplemented(c)
-}
-
 func writeRoomJSON(c *gin.Context, code int, data any) {
 	c.Header("Cache-Control", noStore)
 	c.JSON(code, data)
@@ -234,34 +226,38 @@ func writeRoomJSON(c *gin.Context, code int, data any) {
 
 func roomError(c *gin.Context, err error) {
 	c.Header("Cache-Control", noStore)
+	status, code, message := roomOutcome(err)
+	writeAPIError(c, status, code, message)
+}
+
+func roomOutcome(err error) (int, string, string) {
 	if code, status := editError(err); status != 0 {
-		writeAPIError(c, status, code, http.StatusText(status))
-		return
+		return status, code, http.StatusText(status)
 	}
 	switch {
 	case errors.Is(err, room.ErrPublicCreationDisabled):
-		writeAPIError(c, http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled")
+		return http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled"
 	case errors.Is(err, room.ErrRateLimited):
-		writeAPIError(c, http.StatusTooManyRequests, "rate_limited", "Too many room requests")
+		return http.StatusTooManyRequests, "rate_limited", "Too many room requests"
 	case errors.Is(err, alias.ErrInvalidAlias):
-		writeAPIError(c, http.StatusBadRequest, "invalid_alias", "Invalid room alias")
+		return http.StatusBadRequest, "invalid_alias", "Invalid room alias"
 	case errors.Is(err, storage.ErrInvalidRoom), errors.Is(err, room.ErrInvalidName):
-		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid room properties")
+		return http.StatusBadRequest, "invalid_request", "Invalid room properties"
 	case errors.Is(err, storage.ErrAliasTaken):
-		writeAPIError(c, http.StatusConflict, "alias_taken", "Room alias is already taken")
+		return http.StatusConflict, "alias_taken", "Room alias is already taken"
 	case errors.Is(err, storage.ErrRoomNotFound):
-		writeAPIError(c, http.StatusNotFound, "room_not_found", "Room was not found")
+		return http.StatusNotFound, "room_not_found", "Room was not found"
 	case errors.Is(err, access.ErrSessionRequired):
-		writeAPIError(c, http.StatusUnauthorized, "session_required", "A valid room session is required")
+		return http.StatusUnauthorized, "session_required", "A valid room session is required"
 	case errors.Is(err, access.ErrInvalidReviewer):
-		writeAPIError(c, http.StatusUnauthorized, "invalid_reviewer_secret", "Reviewer secret is invalid")
+		return http.StatusUnauthorized, "invalid_reviewer_secret", "Reviewer secret is invalid"
 	case errors.Is(err, access.ErrReviewerRequired):
-		writeAPIError(c, http.StatusForbidden, "reviewer_required", "A reviewer session is required")
+		return http.StatusForbidden, "reviewer_required", "A reviewer session is required"
 	case errors.Is(err, access.ErrRoomClosed):
-		writeAPIError(c, http.StatusGone, "room_closed", "Room is closed")
+		return http.StatusGone, "room_closed", "Room is closed"
 	case errors.Is(err, access.ErrClientForbidden):
-		writeAPIError(c, http.StatusForbidden, "client_forbidden", "Editor client belongs to another participant")
+		return http.StatusForbidden, "client_forbidden", "Editor client belongs to another participant"
 	default:
-		writeAPIError(c, http.StatusServiceUnavailable, "storage_unavailable", "Room service is unavailable")
+		return http.StatusServiceUnavailable, "storage_unavailable", "Room service is unavailable"
 	}
 }
