@@ -1,0 +1,99 @@
+# Operating PotamPad
+
+Use the single executable with embedded web assets for deployment. Start one
+PotamPad process per database. Use PostgreSQL for a managed deployment or a
+local persistent filesystem for SQLite. The PostgreSQL pool defaults to 24
+connections. Set `database.postgres_max_connections` to fit the server budget
+while leaving capacity for backups and monitoring. Keep the SQLite database and its WAL
+and SHM files on the same local filesystem.
+
+## Configure and start
+
+Create a deployment TOML file using [config.example.toml](../config.example.toml)
+as a reference. Use secret files or environment variables for the PostgreSQL
+DSN and administrator token. Give the running service access to these files
+and restrict access to the backups.
+
+Run migrations as a separate step before starting the server:
+
+```sh
+potampad config validate --config /etc/potampad/config.toml
+potampad migrate status --config /etc/potampad/config.toml
+potampad migrate up --config /etc/potampad/config.toml
+potampad serve --config /etc/potampad/config.toml
+```
+
+With a container, mount a persistent local volume at `/data` for SQLite and give
+UID 10001 write permission. Run `migrate up` against the same data volume and
+configuration used by `serve`. Terminate gracefully with SIGTERM and allow at
+least 10 seconds for shutdown.
+
+## Browser access and reverse proxy
+
+Use HTTP on localhost or a loopback address for local development. For clients
+on a LAN or the public internet, terminate HTTPS using a certificate trusted
+by those clients. Set `server.public_url` to the canonical HTTPS origin,
+including the port when it differs from 443. Browser session cookies are Secure.
+Set an explicit `server.trusted_proxies` list of proxy addresses or CIDRs when
+forwarded client addresses are needed for rate limiting. Restrict direct access
+to the backend listener. Origin checks use `server.public_url`.
+
+Example NGINX configuration inside the TLS virtual host. Set the certificate
+and server name for the deployment. Place the map in the `http` block.
+
+```nginx
+map $http_upgrade $potampad_connection {
+    default upgrade;
+    '' close;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $potampad_connection;
+    proxy_buffering off;
+    proxy_read_timeout 75s;
+}
+```
+
+Observe `/healthz` for process liveness and `/readyz` for database and migration
+readiness. Set the proxy rules so only operators and monitoring clients can
+reach `/metrics`, or set `metrics.enabled = false`. Metrics expose aggregate
+connection counts, batch outcomes and latency, SQLite contention, stream
+bootstrap and export time. The SSE replay counter tracks connections that
+replay persisted events on arrival.
+Measure elapsed time from typing to canonical application in the client.
+
+## Backup and restore
+
+Schedule backups according to your recovery objective. Store backups away
+from the live volume. Test restoration into an isolated instance and verify
+the document head, history export, settings version and readiness.
+
+- **SQLite**. Use an online backup with the SQLite backup interface, for
+  example `sqlite3 /data/potampad.db ".backup '/backup/potampad.db'"`.
+  `VACUUM INTO` to a new file also takes a consistent snapshot. Restore the
+  backup to a fresh data directory with correct ownership. Stop the target
+  process before switching to the restored directory.
+- **PostgreSQL**. Use `pg_dump -Fc -f potampad.dump` and
+  `pg_restore --exit-on-error --no-owner --no-acl -d potampad_restore potampad.dump`.
+  Use client tools matching the database major version. Supply credentials
+  via the database client's protected configuration. Restore into an empty
+  database, then point the test deployment at it.
+
+After a restore, inspect `migrate status`, apply any required migrations and
+check `/readyz`. Keep access to the restored database restricted because the
+backup includes room content, history and access records.
+
+## Test both databases
+
+Set `POTAMPAD_TEST_POSTGRES_DSN` to a disposable database and run
+`make check`. The same contract suite exercises SQLite and PostgreSQL. SQLite
+runs in temporary directories. PostgreSQL contract tests write synthetic
+rooms, so use a separate test database. CI configures its own PostgreSQL
+service and requires the DSN. The restart and restore test creates and
+removes two temporary databases, so provision the test role with `CREATEDB`.

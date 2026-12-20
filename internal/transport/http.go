@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"maps"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/presence"
 	"example.com/potampad/backend/internal/room"
+	"example.com/potampad/backend/internal/storage"
 	"example.com/potampad/backend/internal/webui"
 	"github.com/gin-gonic/gin"
 )
@@ -36,13 +38,21 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	if len(services) > 0 {
 		service = services[0]
 	}
-	return NewAppRouter(cfg, db, service, nil, nil)
+	return newRouter(cfg, db.PingContext, service, nil, nil)
 }
 
-func NewAppRouter(cfg config.Config, db Pinger, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
+func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
+	return newRouter(cfg, func(ctx context.Context) error {
+		return storage.CheckReady(ctx, db, cfg.Database.Driver)
+	}, service, administrator, live)
+}
+
+func newRouter(cfg config.Config, ready func(context.Context) error, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil)
+	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(func(c *gin.Context) {
 		defer func() {
 			if recover() != nil {
@@ -52,15 +62,15 @@ func NewAppRouter(cfg config.Config, db Pinger, service *room.Service, administr
 		c.Next()
 	})
 	// Do not install Gin's request logger: request paths and data can be private.
-	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok", stageKey: scaffoldStage}) })
+	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok"}) })
 	r.GET("/readyz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
 		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
+		if err := ready(ctx); err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{statusKey: "unavailable"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{statusKey: "database_reachable", stageKey: scaffoldStage})
+		c.JSON(http.StatusOK, gin.H{statusKey: "ready"})
 	})
 	var handlers map[route]gin.HandlerFunc
 	var roomHandlers *roomHTTP
@@ -70,6 +80,10 @@ func NewAppRouter(cfg config.Config, db Pinger, service *room.Service, administr
 			roomHandlers.presence = live
 		}
 		handlers = roomHandlers.handlers()
+		if cfg.Metrics.Enabled {
+			roomHandlers.metrics = &serviceMetrics{hub: roomHandlers.hub}
+			r.GET("/metrics", roomHandlers.metrics.serve)
+		}
 		if administrator != nil {
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
 			maps.Copy(handlers, adminHandlers.handlers())
@@ -108,7 +122,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 				roomError(c, err)
 				return
 			}
-			stage = "foundation"
+			stage = "v1"
 		}
 		c.JSON(http.StatusOK, gin.H{
 			stageKey: stage, "protocol_version": 1, "room_operations_available": service != nil,

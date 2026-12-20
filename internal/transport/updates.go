@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/collaboration"
@@ -37,7 +38,9 @@ func (h *roomHTTP) push(c *gin.Context) {
 	if !decodeRoomJSONLimit(c, &req, false, int64(state.Policy.Sync.MaxBatchBytes)) {
 		return
 	}
+	started := time.Now()
 	receipt, err := h.service.Edits().PushBatch(c.Request.Context(), actor, req)
+	h.metrics.batch("http", started, err)
 	if err != nil {
 		roomError(c, err)
 		return

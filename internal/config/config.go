@@ -33,15 +33,20 @@ type Config struct {
 }
 
 type Server struct {
-	Listen    string `mapstructure:"listen"`
-	PublicURL string `mapstructure:"public_url"`
+	Listen         string   `mapstructure:"listen"`
+	PublicURL      string   `mapstructure:"public_url"`
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
 }
+
+const DefaultPostgresMaxConnections = 24
+
 type Database struct {
-	Driver      string `mapstructure:"driver"`
-	SQLitePath  string `mapstructure:"sqlite_path"`
-	DSNFile     string `mapstructure:"dsn_file"     json:"-"`
-	DSN         string `mapstructure:"dsn"          json:"-"`
-	AutoMigrate bool   `mapstructure:"auto_migrate"`
+	PostgresMaxConnections int    `mapstructure:"postgres_max_connections"`
+	Driver                 string `mapstructure:"driver"`
+	SQLitePath             string `mapstructure:"sqlite_path"`
+	DSNFile                string `mapstructure:"dsn_file"                 json:"-"`
+	DSN                    string `mapstructure:"dsn"                      json:"-"`
+	AutoMigrate            bool   `mapstructure:"auto_migrate"`
 }
 type Logging struct {
 	Outputs []Output `mapstructure:"outputs"`
@@ -197,12 +202,23 @@ func (cfg Config) validateRuntime() error {
 	if err := validatePublicURL(cfg.Server.PublicURL); err != nil {
 		return err
 	}
+	for _, proxy := range cfg.Server.TrustedProxies {
+		if _, err := netip.ParseAddr(proxy); err == nil {
+			continue
+		}
+		if _, err := netip.ParsePrefix(proxy); err != nil {
+			return fmt.Errorf("invalid trusted proxy address or CIDR: %w", errInvalidConfig)
+		}
+	}
 	switch cfg.Database.Driver {
 	case "sqlite":
 		if cfg.Database.SQLitePath == "" {
 			return fmt.Errorf("sqlite path required: %w", errInvalidConfig)
 		}
 	case "postgres":
+		if cfg.Database.PostgresMaxConnections < 1 {
+			return fmt.Errorf("positive PostgreSQL connection limit required: %w", errInvalidConfig)
+		}
 		if strings.TrimSpace(cfg.Database.DSN) == "" {
 			return fmt.Errorf("postgres DSN required: %w", errInvalidConfig)
 		}
@@ -249,10 +265,12 @@ func defaults() map[string]any {
 	values := settings.DefaultValues()
 	values["server.listen"] = "0.0.0.0:8080"
 	values["server.public_url"] = "http://localhost:8080"
+	values["server.trusted_proxies"] = []string{}
 	values["logging.outputs"] = []Output{{Format: "json", Level: "info", Path: "stderr"}}
 	values["database.driver"] = "sqlite"
 	values["database.sqlite_path"] = "./data/potampad.db"
 	values["database.auto_migrate"] = false
+	values["database.postgres_max_connections"] = DefaultPostgresMaxConnections
 	values["alias.allow_custom"] = true
 	values["alias.wordlist_id"] = "en-common-v1"
 	values["alias.word_count"] = defaultAliasWordCount

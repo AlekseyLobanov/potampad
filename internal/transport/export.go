@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net/http"
+	"time"
 
 	"example.com/potampad/backend/internal/export"
 	"github.com/gin-gonic/gin"
@@ -11,6 +12,10 @@ func (h *roomHTTP) exportHistory(c *gin.Context) {
 	actor, ok := h.editActor(c, false)
 	if !ok {
 		return
+	}
+	if h.metrics != nil {
+		started := time.Now()
+		defer h.metrics.export.observe(started)
 	}
 	cut, err := h.service.ReadExport(c.Request.Context(), actor)
 	if err != nil {

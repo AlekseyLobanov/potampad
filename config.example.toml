@@ -2,6 +2,8 @@
 listen = "0.0.0.0:8080"
 # Use an HTTPS public origin outside localhost.
 public_url = "http://localhost:8080"
+# IP addresses or CIDRs allowed to supply forwarding headers.
+trusted_proxies = []
 
 [[logging.outputs]]
 format = "json"
@@ -12,6 +14,7 @@ path = "stderr"
 driver = "sqlite"
 sqlite_path = "./data/potampad.db"
 # dsn_file = "/run/secrets/postgres_dsn" # for postgres
+postgres_max_connections = 24
 
 auto_migrate = false
 

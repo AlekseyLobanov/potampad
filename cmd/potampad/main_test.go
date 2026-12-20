@@ -44,7 +44,7 @@ path = %q
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{{"config", "validate"}, {"migrate", "up"}, {"migrate", "up"}} {
+	for _, args := range [][]string{{"config", "validate"}, {"migrate", "status"}, {"migrate", "up"}, {"migrate", "up"}, {"migrate", "status"}} {
 		c := newCommand()
 		c.SetArgs(append([]string{"--config", path}, args...))
 		if err := c.ExecuteContext(t.Context()); err != nil {

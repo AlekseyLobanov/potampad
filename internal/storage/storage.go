@@ -55,6 +55,13 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 	}
 	if cfg.Driver == sqliteDriver {
 		db.SetMaxOpenConns(sqliteMaxConnections)
+	} else {
+		limit := cfg.PostgresMaxConnections
+		if limit == 0 {
+			limit = config.DefaultPostgresMaxConnections
+		}
+		db.SetMaxOpenConns(limit)
+		db.SetMaxIdleConns(limit)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		return nil, errors.Join(errDatabase, db.Close())
@@ -64,20 +71,28 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 
 // Migrate applies the embedded migrations for the selected database.
 func Migrate(ctx context.Context, db *sql.DB, driver string) error {
+	provider, err := migrationProvider(db, driver)
+	if err != nil {
+		return err
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+	return nil
+}
+
+func migrationProvider(db *sql.DB, driver string) (*goose.Provider, error) {
 	dialect := goose.Dialect("postgres")
 	if driver == sqliteDriver {
 		dialect = goose.Dialect("sqlite3")
 	}
 	files, err := fs.Sub(migrationFiles, "migrations/"+driver)
 	if err != nil {
-		return fmt.Errorf("migration files: %w", err)
+		return nil, fmt.Errorf("migration files: %w", err)
 	}
 	provider, err := goose.NewProvider(dialect, db, files)
 	if err != nil {
-		return fmt.Errorf("migration provider: %w", err)
+		return nil, fmt.Errorf("migration provider: %w", err)
 	}
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-	return nil
+	return provider, nil
 }

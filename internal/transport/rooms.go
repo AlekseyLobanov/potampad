@@ -29,6 +29,7 @@ type roomHTTP struct {
 	origin   *url.URL
 	presence *presence.Service
 	hub      *realtime.Hub
+	metrics  *serviceMetrics
 }
 
 func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {

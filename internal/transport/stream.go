@@ -28,6 +28,7 @@ type eventStream struct {
 }
 
 func (h *roomHTTP) events(c *gin.Context) {
+	started := time.Now()
 	actor, ok := h.editActor(c, false)
 	if !ok {
 		return
@@ -62,6 +63,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 		presenceError(c, err)
 		return
 	}
+	h.metrics.stream("sse", len(first.Events) != 0, started)
 	through := first.HeadRevision
 	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through) }()
 	c.Header("Content-Type", "text/event-stream")

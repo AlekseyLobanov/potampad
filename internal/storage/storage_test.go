@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -31,5 +32,33 @@ func TestSQLiteMigrations(t *testing.T) {
 	var fk int
 	if err := db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
 		t.Fatal(fk, err)
+	}
+}
+
+func TestMigrationReadiness(t *testing.T) {
+	cfg := config.Database{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "status.db")}
+	db, err := Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := CheckReady(t.Context(), db, cfg.Driver); !errors.Is(err, errMigrationRequired) {
+		t.Fatalf("readiness before migration: %v", err)
+	}
+	if err := Migrate(t.Context(), db, cfg.Driver); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckReady(t.Context(), db, cfg.Driver); err != nil {
+		t.Fatalf("readiness after migration: %v", err)
+	}
+	latest, err := MigrationStatuses(t.Context(), db, cfg.Driver)
+	if err != nil || len(latest) == 0 {
+		t.Fatalf("migration status: %+v %v", latest, err)
+	}
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM goose_db_version WHERE version_id=$1", latest[len(latest)-1].Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckReady(t.Context(), db, cfg.Driver); !errors.Is(err, errMigrationRequired) {
+		t.Fatalf("readiness with missing migration: %v", err)
 	}
 }

@@ -76,3 +76,13 @@ func (h *Hub) Publish(room string, notice presence.Notice) {
 		sub.notices <- notice
 	}
 }
+
+// Counts reports aggregate room and subscription counts.
+func (h *Hub) Counts() (rooms, subscriptions int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, peers := range h.rooms {
+		subscriptions += len(peers)
+	}
+	return len(h.rooms), subscriptions
+}

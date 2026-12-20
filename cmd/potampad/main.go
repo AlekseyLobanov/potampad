@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -33,7 +35,7 @@ func main() {
 
 func newCommand() *cobra.Command {
 	var path string
-	root := &cobra.Command{Use: "potampad", Short: "PotamPad backend scaffold", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "potampad", Short: "PotamPad collaboration server", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().StringVar(&path, "config", "", "TOML file (default optional config.toml)")
 	root.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return serve(c.Context(), path) }}, &cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		_, err := fmt.Fprintln(c.OutOrStdout(), "potampad 0.1.0-scaffold")
@@ -55,12 +57,21 @@ func newCommand() *cobra.Command {
 	}})
 	root.AddCommand(conf)
 	migrate := &cobra.Command{Use: "migrate"}
-	migrate.AddCommand(&cobra.Command{Use: "up", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return migrateUp(c.Context(), path) }})
+	migrate.AddCommand(
+		&cobra.Command{Use: "up", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			return withMigrationDB(c.Context(), path, storage.Migrate)
+		}},
+		&cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			return withMigrationDB(c.Context(), path, func(ctx context.Context, db *sql.DB, driver string) error {
+				return printMigrationStatus(ctx, db, driver, c.OutOrStdout())
+			})
+		}},
+	)
 	root.AddCommand(migrate)
 	return root
 }
 
-func migrateUp(ctx context.Context, path string) (err error) {
+func withMigrationDB(ctx context.Context, path string, action func(context.Context, *sql.DB, string) error) (err error) {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return fmt.Errorf("load migration configuration: %w", err)
@@ -70,8 +81,22 @@ func migrateUp(ctx context.Context, path string) (err error) {
 		return fmt.Errorf("open migration database: %w", err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	if err := storage.Migrate(ctx, db, cfg.Database.Driver); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
+	return action(ctx, db, cfg.Database.Driver)
+}
+
+func printMigrationStatus(ctx context.Context, db *sql.DB, driver string, out io.Writer) error {
+	statuses, err := storage.MigrationStatuses(ctx, db, driver)
+	if err != nil {
+		return fmt.Errorf("read migration status: %w", err)
+	}
+	for _, migration := range statuses {
+		state := "pending"
+		if migration.Applied {
+			state = "applied"
+		}
+		if _, err := fmt.Fprintf(out, "%05d %s\n", migration.Version, state); err != nil {
+			return fmt.Errorf("write migration status: %w", err)
+		}
 	}
 	return nil
 }

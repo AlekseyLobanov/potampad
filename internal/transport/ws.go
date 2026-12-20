@@ -52,6 +52,7 @@ func (s socketStream) heartbeat(ctx context.Context) bool {
 }
 
 func (h *roomHTTP) webSocket(c *gin.Context) {
+	started := time.Now()
 	actor, ok := h.editActor(c, false)
 	if !ok {
 		return
@@ -98,6 +99,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
 		return
 	}
+	h.metrics.stream("ws", false, started)
 	through := first.HeadRevision
 	defer func() { h.detachStream(ctx, actor, handle, clientID, through) }()
 	commands, readerDone := readSocket(ctx, cancel, conn)
@@ -180,7 +182,9 @@ func (h *roomHTTP) socketPush(ctx context.Context, stream socketStream, actor co
 	if req.ClientID != clientID {
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, access.ErrClientForbidden)
 	}
+	started := time.Now()
 	receipt, err := h.service.Edits().PushBatch(ctx, actor, req)
+	h.metrics.batch("ws", started, err)
 	if err != nil {
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, err)
 	}
