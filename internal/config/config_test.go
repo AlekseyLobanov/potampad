@@ -83,11 +83,27 @@ max_participants = 10
 	}
 }
 
+func TestPublicURLRequiresHTTPSOutsideLoopback(t *testing.T) {
+	isolateEnv(t)
+	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://pad.example"} {
+		if _, err := Load(writeConfig(t, "[server]\npublic_url = '"+origin+"'")); err != nil {
+			t.Errorf("rejected %s: %v", origin, err)
+		}
+	}
+	for _, origin := range []string{"http://pad.example", "http://192.168.10.2:8080", "http://localhost.example"} {
+		if _, err := Load(writeConfig(t, "[server]\npublic_url = '"+origin+"'")); err == nil {
+			t.Errorf("accepted insecure public origin %s", origin)
+		}
+	}
+}
+
 func TestInvalidSources(t *testing.T) {
 	isolateEnv(t)
 	t.Chdir(t.TempDir())
 	for _, invalid := range []string{
 		"[room_defaults]\nmax_participants = 0",
+		"[server]\npublic_url = 'file:///tmp/pad'",
+		"[server]\npublic_url = 'https://example.test/other'",
 		"[room_defaults]\nsync = false",
 		"[room_defaults.sync]\nunknown = 1",
 		"[room_defaults]\nmax_participants = 1.5",

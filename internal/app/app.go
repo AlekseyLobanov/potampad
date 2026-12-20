@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
 	"example.com/potampad/backend/internal/transport"
 	"go.uber.org/fx"
@@ -30,9 +31,16 @@ func New(cfg config.Config, logger *zap.Logger, db *sql.DB) *fx.App {
 	}), fx.Invoke(registerHTTP))
 }
 
-func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Logger, shutdowner fx.Shutdowner) {
+func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Logger, shutdowner fx.Shutdowner) error {
 	logger = logger.Named("http")
-	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewRouter(cfg, db), ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+	roomStore := storage.NewRooms(cfg.Database.Driver, logger, db)
+	service, err := room.NewService(room.Config{
+		Alias: cfg.Alias, ReviewerSecretLength: cfg.Reviewer.SecretLength, ResolveSettings: cfg.ResolveSettings,
+	}, logger, roomStore)
+	if err != nil {
+		return fmt.Errorf("initialize room service: %w", err)
+	}
+	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewRouter(cfg, db, service), ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if cfg.Database.AutoMigrate {
 			if err := storage.Migrate(ctx, db, cfg.Database.Driver); err != nil {
@@ -55,4 +63,5 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 		}()
 		return nil
 	}, OnStop: server.Shutdown})
+	return nil
 }

@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
+	"net/url"
 	"strings"
 
+	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/settings"
 	"github.com/spf13/viper"
@@ -174,6 +177,9 @@ func (cfg Config) validateRuntime() error {
 	if cfg.Server.Listen == "" || len(cfg.Logging.Outputs) == 0 {
 		return fmt.Errorf("server or logging: %w", errInvalidConfig)
 	}
+	if err := validatePublicURL(cfg.Server.PublicURL); err != nil {
+		return err
+	}
 	switch cfg.Database.Driver {
 	case "sqlite":
 		if cfg.Database.SQLitePath == "" {
@@ -186,7 +192,7 @@ func (cfg Config) validateRuntime() error {
 	default:
 		return fmt.Errorf("unsupported database driver: %w", errInvalidConfig)
 	}
-	if cfg.Alias.GenerationAttempts < 1 || cfg.Reviewer.SecretLength < minimumReviewerSecretLength {
+	if cfg.Alias.GenerationAttempts < 1 || cfg.Reviewer.SecretLength < access.MinReviewerLength || cfg.Reviewer.SecretLength > access.MaxReviewerLength {
 		return fmt.Errorf("alias generation or reviewer limits: %w", errInvalidConfig)
 	}
 	if _, err := alias.NewGenerator(alias.Rules{
@@ -198,12 +204,28 @@ func (cfg Config) validateRuntime() error {
 	return nil
 }
 
+func validatePublicURL(raw string) error {
+	origin, err := url.Parse(raw)
+	if err != nil || origin.Hostname() == "" || origin.User != nil ||
+		(origin.Scheme != "http" && origin.Scheme != "https") || origin.RawQuery != "" ||
+		origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") {
+		return fmt.Errorf("public URL must be an HTTP origin: %w", errInvalidConfig)
+	}
+	if origin.Scheme == "http" {
+		host := origin.Hostname()
+		ip, _ := netip.ParseAddr(host)
+		if !strings.EqualFold(host, "localhost") && !ip.IsLoopback() {
+			return fmt.Errorf("public URL requires HTTPS outside localhost: %w", errInvalidConfig)
+		}
+	}
+	return nil
+}
+
 const (
 	defaultAliasWordCount          = 3
 	defaultAliasMinLength          = 3
 	defaultAliasMaxLength          = 64
 	defaultAliasGenerationAttempts = 10
-	minimumReviewerSecretLength    = 20
 )
 
 func defaults() map[string]any {
@@ -220,7 +242,7 @@ func defaults() map[string]any {
 	values["alias.min_length"] = defaultAliasMinLength
 	values["alias.max_length"] = defaultAliasMaxLength
 	values["alias.generation_attempts"] = defaultAliasGenerationAttempts
-	values["reviewer.secret_length"] = minimumReviewerSecretLength
+	values["reviewer.secret_length"] = access.MinReviewerLength
 	values["metrics.enabled"] = true
 	values[creationKey] = true
 	return values

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/webui"
 	"github.com/gin-gonic/gin"
 )
@@ -19,14 +20,16 @@ const (
 	readinessTimeout = 2 * time.Second
 	requestIDHeader  = "X-Request-ID"
 	adminSessionPath = "/api/v1/admin/session"
+	roomSessionPath  = "/api/v1/rooms/:alias/session"
 )
 
 type Pinger interface{ PingContext(context.Context) error }
 
-// NewRouter exposes only health and capabilities; all domain routes fail closed.
-func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
+// NewRouter registers available handlers and keeps unfinished operations fail-closed.
+func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
 	r.Use(func(c *gin.Context) {
 		defer func() {
 			if recover() != nil {
@@ -46,11 +49,19 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 		}
 		c.JSON(http.StatusOK, gin.H{statusKey: "database_reachable", stageKey: scaffoldStage})
 	})
-	r.GET("/api/v1/capabilities", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{stageKey: scaffoldStage, "protocol_version": 1, "room_operations_available": false, "public_creation_enabled": cfg.Creation.PublicCreationEnabled, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages})
-	})
+	var service *room.Service
+	var handlers map[route]gin.HandlerFunc
+	if len(services) > 0 && services[0] != nil {
+		service = services[0]
+		handlers = newRoomHTTP(service, cfg.Server).handlers()
+	}
+	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
 	for _, route := range plannedRoutes() {
-		r.Handle(route.method, route.path, notImplemented)
+		handler := handlers[route]
+		if handler == nil {
+			handler = notImplemented
+		}
+		r.Handle(route.method, route.path, handler)
 	}
 	static := webui.Handler()
 	r.NoRoute(func(c *gin.Context) {
@@ -61,6 +72,26 @@ func NewRouter(cfg config.Config, db Pinger) *gin.Engine {
 		static.ServeHTTP(c.Writer, c.Request)
 	})
 	return r
+}
+
+func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		public := cfg.Creation.PublicCreationEnabled
+		stage := scaffoldStage
+		if service != nil {
+			var err error
+			public, err = service.PublicCreation(c.Request.Context())
+			if err != nil {
+				roomError(c, err)
+				return
+			}
+			stage = "foundation"
+		}
+		c.JSON(http.StatusOK, gin.H{
+			stageKey: stage, "protocol_version": 1, "room_operations_available": service != nil,
+			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
+		})
+	}
 }
 
 func notImplemented(c *gin.Context) {
@@ -95,8 +126,8 @@ func plannedRoutes() []route {
 		{http.MethodPost, "/api/v1/rooms/:alias/join"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"},
-		{http.MethodGet, "/api/v1/rooms/:alias/session"},
-		{http.MethodDelete, "/api/v1/rooms/:alias/session"},
+		{http.MethodGet, roomSessionPath},
+		{http.MethodDelete, roomSessionPath},
 		{http.MethodGet, "/api/v1/rooms/:alias"},
 		{http.MethodGet, "/api/v1/rooms/:alias/settings"},
 		{http.MethodPatch, "/api/v1/rooms/:alias/participant"},

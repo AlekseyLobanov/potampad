@@ -1,5 +1,6 @@
 [server]
 listen = "0.0.0.0:8080"
+# Use an HTTPS public origin outside localhost.
 public_url = "http://localhost:8080"
 
 [[logging.outputs]]

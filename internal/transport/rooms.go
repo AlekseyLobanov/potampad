@@ -1,0 +1,239 @@
+package transport
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/alias"
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/room"
+	"example.com/potampad/backend/internal/storage"
+	"github.com/gin-gonic/gin"
+)
+
+const maxRoomBody = 16 << 10
+
+type roomHTTP struct {
+	service *room.Service
+	origin  *url.URL
+}
+
+func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
+	origin, _ := url.Parse(cfg.PublicURL)
+	return &roomHTTP{service: service, origin: origin}
+}
+
+func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
+	return map[route]gin.HandlerFunc{
+		{http.MethodPost, "/api/v1/rooms"}:                       h.create,
+		{http.MethodPost, "/api/v1/rooms/:alias/join"}:           h.join,
+		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"}:       h.exchangeReviewer,
+		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"}: h.reviewerLink,
+		{http.MethodGet, roomSessionPath}:                        h.session,
+		{http.MethodDelete, roomSessionPath}:                     h.logout,
+		{http.MethodGet, "/api/v1/rooms/:alias"}:                 h.metadata,
+		{http.MethodGet, "/api/v1/rooms/:alias/settings"}:        h.settings,
+		{http.MethodPost, "/api/v1/rooms/:alias/clients"}:        h.bootstrap,
+		{http.MethodGet, "/api/v1/rooms/:alias/sync"}:            h.checkClient,
+		{http.MethodGet, "/api/v1/rooms/:alias/ws"}:              h.checkClient,
+		{http.MethodGet, "/api/v1/rooms/:alias/events"}:          h.checkClient,
+	}
+}
+
+func sessionMode(value string) bool { return value == "" || value == cookieMode || value == bearerMode }
+
+func decodeRoomJSON(c *gin.Context, dst any, optional bool) bool {
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxRoomBody)
+	reader := json.NewDecoder(body)
+	var raw, extra json.RawMessage
+	err := reader.Decode(&raw)
+	if errors.Is(err, io.EOF) && optional {
+		return true
+	}
+	if err != nil || len(raw) == 0 || raw[0] != '{' || !errors.Is(reader.Decode(&extra), io.EOF) {
+		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Expected one valid JSON object")
+		return false
+	}
+	fields := json.NewDecoder(bytes.NewReader(raw))
+	fields.DisallowUnknownFields()
+	if err := fields.Decode(dst); err != nil {
+		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid request fields")
+		return false
+	}
+	return true
+}
+
+func (h *roomHTTP) create(c *gin.Context) {
+	var req room.CreateRequest
+	if !decodeRoomJSON(c, &req, true) || !checkMode(c, req.SessionMode) ||
+		!h.allowMutation(c, req.SessionMode == bearerMode) {
+		return
+	}
+	result, token, err := h.service.Create(c.Request.Context(), req, c.ClientIP())
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	if req.SessionMode != bearerMode {
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+	}
+	writeRoomJSON(c, http.StatusCreated, result)
+}
+
+func checkMode(c *gin.Context, mode string) bool {
+	if !sessionMode(mode) {
+		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Unknown session mode")
+		return false
+	}
+	return true
+}
+
+func (h *roomHTTP) join(c *gin.Context) { h.enter(c, false) }
+
+func (h *roomHTTP) exchangeReviewer(c *gin.Context) { h.enter(c, true) }
+
+func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
+	var req room.JoinRequest
+	if !decodeRoomJSON(c, &req, !reviewer) || !checkMode(c, req.SessionMode) ||
+		!h.allowMutation(c, req.SessionMode == bearerMode) {
+		return
+	}
+	previous := requestCredential(c, req.SessionMode)
+	result, token, err := h.service.Enter(c.Request.Context(), c.Param("alias"), previous.raw, c.ClientIP(), req, reviewer)
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	if token != "" && req.SessionMode != bearerMode {
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+	}
+	writeRoomJSON(c, http.StatusOK, result)
+}
+
+func (h *roomHTTP) reviewerLink(c *gin.Context) {
+	actor := readCredential(c)
+	if !h.allowMutation(c, actor.bearer) {
+		return
+	}
+	link, err := h.service.IssueReviewerLink(c.Request.Context(), c.Param("alias"), actor.raw)
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	writeRoomJSON(c, http.StatusCreated, link)
+}
+
+func (h *roomHTTP) session(c *gin.Context) {
+	account, err := h.service.Account(c.Request.Context(), c.Param("alias"), readCredential(c).raw)
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	if account.Room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
+		writeRoomJSON(c, http.StatusOK, gin.H{statusKey: access.ClosedStatus})
+		return
+	}
+	writeRoomJSON(c, http.StatusOK, account.Session)
+}
+
+func (h *roomHTTP) logout(c *gin.Context) {
+	actor := readCredential(c)
+	if !h.allowMutation(c, actor.bearer) {
+		return
+	}
+	if err := h.service.Logout(c.Request.Context(), c.Param("alias"), actor.raw); err != nil {
+		roomError(c, err)
+		return
+	}
+	if !actor.bearer {
+		h.writeSessionCookie(c, c.Param("alias"), "", time.Unix(0, 0), true)
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *roomHTTP) readAccount(c *gin.Context) (storage.RoomAccess, bool) {
+	account, err := h.service.Account(c.Request.Context(), c.Param("alias"), readCredential(c).raw)
+	if err != nil {
+		roomError(c, err)
+		return storage.RoomAccess{}, false
+	}
+	if account.Room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
+		roomError(c, access.ErrRoomClosed)
+		return storage.RoomAccess{}, false
+	}
+	return account, true
+}
+
+func (h *roomHTTP) metadata(c *gin.Context) {
+	if account, ok := h.readAccount(c); ok {
+		writeRoomJSON(c, http.StatusOK, room.Info(account.Room))
+	}
+}
+
+func (h *roomHTTP) settings(c *gin.Context) {
+	if account, ok := h.readAccount(c); ok {
+		writeRoomJSON(c, http.StatusOK, room.ProjectPolicy(account.Policy, account.Session.Rights.CanReview))
+	}
+}
+
+func (h *roomHTTP) bootstrap(c *gin.Context) {
+	actor := readCredential(c)
+	if !h.allowMutation(c, actor.bearer) {
+		return
+	}
+	bootstrap, err := h.service.Bootstrap(c.Request.Context(), c.Param("alias"), actor.raw)
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	writeRoomJSON(c, http.StatusCreated, bootstrap)
+}
+
+func (h *roomHTTP) checkClient(c *gin.Context) {
+	if err := h.service.CheckClient(c.Request.Context(), c.Param("alias"), c.Query("client_id"), readCredential(c).raw); err != nil {
+		roomError(c, err)
+		return
+	}
+	notImplemented(c)
+}
+
+func writeRoomJSON(c *gin.Context, code int, data any) {
+	c.Header("Cache-Control", noStore)
+	c.JSON(code, data)
+}
+
+func roomError(c *gin.Context, err error) {
+	c.Header("Cache-Control", noStore)
+	switch {
+	case errors.Is(err, room.ErrPublicCreationDisabled):
+		writeAPIError(c, http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled")
+	case errors.Is(err, room.ErrRateLimited):
+		writeAPIError(c, http.StatusTooManyRequests, "rate_limited", "Too many room requests")
+	case errors.Is(err, alias.ErrInvalidAlias):
+		writeAPIError(c, http.StatusBadRequest, "invalid_alias", "Invalid room alias")
+	case errors.Is(err, storage.ErrInvalidRoom), errors.Is(err, room.ErrInvalidName):
+		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid room properties")
+	case errors.Is(err, storage.ErrAliasTaken):
+		writeAPIError(c, http.StatusConflict, "alias_taken", "Room alias is already taken")
+	case errors.Is(err, storage.ErrRoomNotFound):
+		writeAPIError(c, http.StatusNotFound, "room_not_found", "Room was not found")
+	case errors.Is(err, access.ErrSessionRequired):
+		writeAPIError(c, http.StatusUnauthorized, "session_required", "A valid room session is required")
+	case errors.Is(err, access.ErrInvalidReviewer):
+		writeAPIError(c, http.StatusUnauthorized, "invalid_reviewer_secret", "Reviewer secret is invalid")
+	case errors.Is(err, access.ErrReviewerRequired):
+		writeAPIError(c, http.StatusForbidden, "reviewer_required", "A reviewer session is required")
+	case errors.Is(err, access.ErrRoomClosed):
+		writeAPIError(c, http.StatusGone, "room_closed", "Room is closed")
+	case errors.Is(err, access.ErrClientForbidden):
+		writeAPIError(c, http.StatusForbidden, "client_forbidden", "Editor client belongs to another participant")
+	default:
+		writeAPIError(c, http.StatusServiceUnavailable, "storage_unavailable", "Room service is unavailable")
+	}
+}

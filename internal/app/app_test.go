@@ -12,7 +12,13 @@ import (
 
 func TestLifecycle(t *testing.T) {
 	ctx := context.Background()
-	cfg := config.Config{Server: config.Server{Listen: "127.0.0.1:0"}, Database: config.Database{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "test.db"), AutoMigrate: true}}
+	cfg, err := config.Load("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Listen = "127.0.0.1:0"
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "test.db")
+	cfg.Database.AutoMigrate = true
 	db, err := storage.Open(ctx, cfg.Database)
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,223 @@
+package transport
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/room"
+	"example.com/potampad/backend/internal/storage"
+	"go.uber.org/zap"
+)
+
+const testOrigin = "https://potampad.example"
+
+func TestAccessMatrix(t *testing.T) {
+	router, db := roomTestRouter(t)
+	create := browserCall(router, "POST", "/api/v1/rooms", `{"alias":"demo","display_name":"Alex"}`, nil)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", create.Code, create.Body)
+	}
+	var created struct {
+		Secret string `json:"reviewer_secret"`
+	}
+	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := responseCookie(t, create)
+	if !reviewer.HttpOnly || !reviewer.Secure || reviewer.Path != "/api/v1/rooms/demo" ||
+		create.Header().Get("Cache-Control") != "no-store" || created.Secret == "" {
+		t.Fatalf("invalid create response or cookie: %+v", reviewer)
+	}
+	base := "/api/v1/rooms/demo"
+	join := browserCall(router, "POST", base+"/join", `{"display_name":"Sam"}`, nil)
+	if join.Code != http.StatusOK {
+		t.Fatalf("join: %d %s", join.Code, join.Body)
+	}
+	guest := responseCookie(t, join)
+
+	for _, tc := range []struct {
+		name, method, path, body string
+		cookie                   *http.Cookie
+		want                     int
+		contains                 string
+	}{
+		{"guest settings", "GET", base + "/settings", "", guest, 200, `"batch_interval_ms":250`},
+		{"reviewer settings", "GET", base + "/settings", "", reviewer, 200, `"group_pause_ms":1000`},
+		{"guest client", "POST", base + "/clients", "", guest, 201, `"initial_event_seq":1`},
+		{"anonymous client", "POST", base + "/clients", "", nil, 401, "session_required"},
+		{"guest grant", "POST", base + "/reviewer-links", "", guest, 403, "reviewer_required"},
+		{"renew reviewer link", "POST", base + "/reviewer-links", "", reviewer, 201, "#reviewer="},
+		{"bad grant", "POST", base + "/reviewer", `{"secret":"notvalid"}`, guest, 401, "invalid_reviewer_secret"},
+		{"join bearer", "POST", base + "/join", `{"session_mode":"bearer"}`, nil, 200, `"token"`},
+		{"promote with original secret", "POST", base + "/reviewer", `{"secret":"` + created.Secret + `"}`, guest, 200, `"role":"reviewer"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := browserCall(router, tc.method, tc.path, tc.body, tc.cookie)
+			if got.Code != tc.want || !strings.Contains(got.Body.String(), tc.contains) {
+				t.Fatalf("got %d %s, want status %d and %q", got.Code, got.Body, tc.want, tc.contains)
+			}
+		})
+	}
+	checkOriginAndClosure(t, router, db, base, reviewer)
+}
+
+func checkOriginAndClosure(t *testing.T, router http.Handler, db *sql.DB, base string, reviewer *http.Cookie) {
+	t.Helper()
+	for _, origin := range []string{"", "https://other.example"} {
+		r := httptest.NewRequest(http.MethodPost, base+"/clients", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-PotamPad-CSRF", "1")
+		r.AddCookie(reviewer)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("origin %q allowed with status %d", origin, w.Code)
+		}
+	}
+	noCSRF := httptest.NewRequest(http.MethodPost, base+"/clients", nil)
+	noCSRF.Header.Set("Origin", testOrigin)
+	noCSRF.AddCookie(reviewer)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, noCSRF)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF header returned %d", w.Code)
+	}
+	guestJoin := browserCall(router, "POST", base+"/join", "", nil)
+	guest := responseCookie(t, guestJoin)
+	if _, err := db.ExecContext(t.Context(), `
+UPDATE rooms SET status='closed', closed_at=created_at,
+closed_by=(SELECT id FROM participants WHERE room_id=rooms.id AND role='reviewer' LIMIT 1),
+final_revision=0,final_event_seq=1 WHERE alias='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, suffix string
+		cookie         *http.Cookie
+		want           int
+	}{
+		{"GET", "/session", guest, 200},
+		{"GET", "/settings", guest, 410},
+		{"POST", "/join", nil, 410},
+		{"POST", "/clients", guest, 410},
+		{"GET", "/settings", reviewer, 200},
+		{"POST", "/reviewer-links", reviewer, 201},
+		{"DELETE", "/session", reviewer, 204},
+		{"GET", "/settings", reviewer, 401},
+	} {
+		got := browserCall(router, tc.method, base+tc.suffix, "", tc.cookie)
+		if got.Code != tc.want {
+			t.Fatalf("%s %s: got %d %s, want %d", tc.method, tc.suffix, got.Code, got.Body, tc.want)
+		}
+	}
+}
+
+func TestBearerOwnershipAndMutationBody(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	for _, invalid := range []string{"null", `{"unexpected":"field"}`, "{} {}"} {
+		got := browserCall(router, http.MethodPost, "/api/v1/rooms", invalid, nil)
+		if got.Code != http.StatusBadRequest {
+			t.Fatalf("invalid request body accepted: %s (%d)", invalid, got.Code)
+		}
+	}
+	create := browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"demo"}`, nil)
+	owner := responseCookie(t, create)
+	guestJoin := browserCall(router, http.MethodPost, "/api/v1/rooms/demo/join", `{"session_mode":"bearer"}`, owner)
+	var guest struct {
+		Session struct{ Token string } `json:"session"`
+	}
+	if err := json.Unmarshal(guestJoin.Body.Bytes(), &guest); err != nil || guest.Session.Token == "" || guest.Session.Token == owner.Value {
+		t.Fatal("bearer credentials did not receive an independent token")
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/rooms/demo/clients", nil)
+	r.Header.Set("Authorization", "Bearer "+guest.Session.Token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("non-browser bearer request failed: %d %s", w.Code, w.Body)
+	}
+	var reply struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.ClientID == "" {
+		t.Fatal("missing client ID")
+	}
+	got := browserCall(router, http.MethodGet, "/api/v1/rooms/demo/sync?client_id="+reply.ClientID, "", owner)
+	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "client_forbidden") {
+		t.Fatalf("foreign editor client was accepted: %d %s", got.Code, got.Body)
+	}
+}
+
+func responseCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	response := w.Result()
+	defer func() { _ = response.Body.Close() }()
+	cookies := response.Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("got %d cookies, want one", len(cookies))
+	}
+	return cookies[0]
+}
+
+func TestAdminOnlyCreation(t *testing.T) {
+	router, db := roomTestRouter(t)
+	if _, err := db.ExecContext(t.Context(), "UPDATE admin_settings SET overrides=$1 WHERE id=1", `{"creation.public_creation_enabled":false}`); err != nil {
+		t.Fatal(err)
+	}
+	public := browserCall(router, "GET", "/api/v1/capabilities", "", nil)
+	if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), `"public_creation_enabled":false`) {
+		t.Fatalf("capabilities ignored override: %d %s", public.Code, public.Body)
+	}
+	got := browserCall(router, "POST", "/api/v1/rooms", "", nil)
+	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "public_creation_disabled") {
+		t.Fatalf("create ignored override: %d %s", got.Code, got.Body)
+	}
+}
+
+func roomTestRouter(t *testing.T) (http.Handler, *sql.DB) {
+	t.Helper()
+	cfg, err := config.Load("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.PublicURL = testOrigin
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "rooms.db")
+	cfg.Admin.Token = "synthetic-admin-token"
+	db, err := storage.Open(t.Context(), cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
+		t.Fatal(err)
+	}
+	repo := storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db)
+	service, err := room.NewService(room.Config{Alias: cfg.Alias, ReviewerSecretLength: cfg.Reviewer.SecretLength, ResolveSettings: cfg.ResolveSettings}, zap.NewNop(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewRouter(cfg, db, service), db
+}
+
+func browserCall(router http.Handler, method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", testOrigin)
+	r.Header.Set("X-PotamPad-CSRF", "1")
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	return w
+}

@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/settings"
 	"go.uber.org/zap"
 )
@@ -35,6 +37,7 @@ func NewRooms(driver string, logger *zap.Logger, db *sql.DB) *Rooms {
 type CreateInput struct {
 	Alias, Language, DisplayName  string
 	Policy                        settings.Policy
+	ResolvePolicy                 func(settings.Overrides) (settings.Policy, error)
 	ReviewerDigest, SessionDigest [sha256.Size]byte
 	SessionTTL                    time.Duration
 }
@@ -49,9 +52,32 @@ type Room struct {
 // Create stores the alias reservation, complete policy snapshot, creator
 // access, initial head, and creation event atomically.
 func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	room := Room{
+		ID: newUUID(now), Alias: in.Alias, Status: access.OpenStatus, ReviewerID: newUUID(now), SessionID: newUUID(now),
+		CreatedAt: now, EventSeq: 1,
+	}
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return Room{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if in.ResolvePolicy != nil {
+		overrides, err := s.loadOverrides(ctx, tx, true)
+		if err != nil {
+			return Room{}, err
+		}
+		in.Policy, err = in.ResolvePolicy(overrides)
+		if err != nil {
+			return Room{}, fmt.Errorf("resolve current room policy: %w", err)
+		}
+	}
 	policy, err := settings.Resolve(in.Policy, nil)
 	if err != nil {
 		return Room{}, fmt.Errorf("validate room policy: %w", err)
+	}
+	if in.Language == "" {
+		in.Language = policy.DefaultLanguage
 	}
 	if in.Alias == "" || in.DisplayName == "" || in.SessionTTL <= 0 || !slices.Contains(policy.AllowedLanguages, in.Language) {
 		return Room{}, ErrInvalidRoom
@@ -60,16 +86,6 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	if err != nil {
 		return Room{}, fmt.Errorf("encode policy snapshot: %w", err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	room := Room{
-		ID: newUUID(now), Alias: in.Alias, Status: "open", ReviewerID: newUUID(now), SessionID: newUUID(now),
-		CreatedAt: now, EventSeq: 1,
-	}
-	tx, err := s.beginWrite(ctx)
-	if err != nil {
-		return Room{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if err := reserveAlias(ctx, tx, room.Alias); err != nil {
 		return Room{}, err
 	}
@@ -213,4 +229,12 @@ func newUUID(now time.Time) string {
 	id[8] = id[8]&variantMask | variant
 	raw := hex.EncodeToString(id[:])
 	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+}
+
+func validID(s string) bool {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return false
+	}
+	decoded, err := hex.DecodeString(strings.ReplaceAll(s, "-", ""))
+	return err == nil && len(decoded) == 16
 }

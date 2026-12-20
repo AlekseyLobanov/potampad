@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/settings"
 	"go.uber.org/zap"
@@ -23,6 +24,7 @@ func TestRoomContract(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			db := openRoomContractDB(t, driver)
 			store := NewRooms(driver, zap.NewNop(), db)
+			t.Run("sessions and editor ownership", func(t *testing.T) { checkSessions(t, store, db) })
 			t.Run("concurrent alias reservation", func(t *testing.T) {
 				checkRoomCreate(t, store, db)
 			})
@@ -217,4 +219,63 @@ func assertPostgresLock(ctx context.Context, t *testing.T, conn *sql.Conn, id st
 
 func isV7(id string) bool {
 	return len(id) == 36 && id[14] == '7' && strings.ContainsRune("89ab", rune(id[19]))
+}
+
+func checkSessions(t *testing.T, store *Rooms, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	in := roomInput("session-" + newUUID(time.Now()))
+	in.ResolvePolicy = func(overrides settings.Overrides) (settings.Policy, error) {
+		return settings.Resolve(in.Policy, overrides)
+	}
+	room, err := store.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestToken := access.Hash("guest-" + room.ID)
+	join := JoinInput{Alias: room.Alias, DisplayName: "Guest", Token: guestToken}
+	guest, err := store.Join(ctx, join)
+	if err != nil || !guest.Issued || guest.Session.Role != access.Participant {
+		t.Fatalf("guest join: %v", err)
+	}
+	state, client, err := store.Bootstrap(ctx, room.Alias, guestToken)
+	if err != nil || state.Document.EventSeq != 1 || client == "" {
+		t.Fatalf("guest bootstrap: %v", err)
+	}
+	if err := store.CheckClient(ctx, room.Alias, client, guestToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckClient(ctx, room.Alias, client, in.SessionDigest); !errors.Is(err, access.ErrClientForbidden) {
+		t.Fatalf("foreign editor client: %v", err)
+	}
+	checkSessionGrants(t, store, db, room, in, guest, join)
+}
+
+func checkSessionGrants(t *testing.T, store *Rooms, db *sql.DB, room Room, in CreateInput, guest Joined, join JoinInput) {
+	t.Helper()
+	ctx := t.Context()
+	grant := access.Hash("grant-" + room.ID)
+	if err := store.IssueReviewerGrant(ctx, room.Alias, join.Token, grant); !errors.Is(err, access.ErrReviewerRequired) {
+		t.Fatalf("guest reviewer issuance: %v", err)
+	}
+	if err := store.IssueReviewerGrant(ctx, room.Alias, in.SessionDigest, grant); err != nil {
+		t.Fatal(err)
+	}
+	join.Previous, join.Reviewer = &join.Token, &grant
+	promoted, err := store.Join(ctx, join)
+	if err != nil || promoted.Issued || promoted.Session.Role != access.Reviewer || promoted.Session.ParticipantID != guest.Session.ParticipantID {
+		t.Fatalf("promotion: %v", err)
+	}
+	if err := store.Logout(ctx, room.Alias, join.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Account(ctx, room.Alias, join.Token); !errors.Is(err, access.ErrSessionRequired) {
+		t.Fatalf("revoked session still resolves: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE sessions SET expires_at=created_at WHERE id=$1", room.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Account(ctx, room.Alias, in.SessionDigest); !errors.Is(err, access.ErrSessionRequired) {
+		t.Fatalf("expired session still resolves: %v", err)
+	}
 }

@@ -1,0 +1,351 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"example.com/potampad/backend/internal/access"
+	"example.com/potampad/backend/internal/alias"
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/settings"
+	"example.com/potampad/backend/internal/storage"
+	"go.uber.org/zap"
+)
+
+var (
+	ErrPublicCreationDisabled = errors.New("public creation disabled")
+	ErrRateLimited            = errors.New("room access request rate limited")
+	ErrInvalidName            = errors.New("invalid display name")
+)
+
+const (
+	maxNameLength    = 40
+	entryRate        = 120
+	reviewerAttempts = 30
+	reviewerLinkRate = 10
+	rateCapacity     = 4096
+)
+
+type repository interface {
+	Create(context.Context, storage.CreateInput) (storage.Room, error)
+	Overrides(context.Context) (settings.Overrides, error)
+	Account(context.Context, string, access.Digest) (storage.RoomAccess, error)
+	Join(context.Context, storage.JoinInput) (storage.Joined, error)
+	Logout(context.Context, string, access.Digest) error
+	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
+	Bootstrap(context.Context, string, access.Digest) (storage.RoomAccess, string, error)
+	CheckClient(context.Context, string, string, access.Digest) error
+}
+
+type Config struct {
+	Alias                config.Alias
+	ReviewerSecretLength int
+	ResolveSettings      func(settings.Overrides) (config.EditableSettings, error)
+}
+
+type Service struct {
+	repo      repository
+	cfg       Config
+	generator *alias.Generator
+	logger    *zap.Logger
+	rate      rateWindow
+}
+
+func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, error) {
+	generator, err := alias.NewGenerator(alias.Rules{
+		WordlistID: cfg.Alias.WordlistID, WordCount: cfg.Alias.WordCount,
+		MinLength: cfg.Alias.MinLength, MaxLength: cfg.Alias.MaxLength,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize room aliases: %w", err)
+	}
+	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, generator: generator}, nil
+}
+
+type Metadata struct {
+	ID        string    `json:"id"`
+	Alias     string    `json:"alias"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type SessionResult struct {
+	Room    Metadata       `json:"room"`
+	Session access.Session `json:"session"`
+}
+
+type Created struct {
+	SessionResult
+	ReviewerLink
+	RoomURL string `json:"room_url"`
+}
+
+type ReviewerLink struct {
+	Secret string `json:"reviewer_secret"`
+	URL    string `json:"reviewer_url"`
+}
+
+type CreateRequest struct {
+	Alias       string `json:"alias"`
+	Language    string `json:"language"`
+	DisplayName string `json:"display_name"`
+	SessionMode string `json:"session_mode"`
+}
+
+type JoinRequest struct {
+	DisplayName string `json:"display_name"`
+	SessionMode string `json:"session_mode"`
+	Secret      string `json:"secret,omitempty"`
+}
+
+type Bootstrap struct {
+	ClientID        string           `json:"client_id"`
+	InitialRevision int64            `json:"initial_revision"`
+	InitialEventSeq int64            `json:"initial_event_seq"`
+	Room            Metadata         `json:"room"`
+	Document        storage.Document `json:"document"`
+	Settings        map[string]any   `json:"settings"`
+	Rights          access.Rights    `json:"rights"`
+}
+
+func (s *Service) PublicCreation(ctx context.Context) (bool, error) {
+	overrides, err := s.repo.Overrides(ctx)
+	if err != nil {
+		return false, fmt.Errorf("room creation defaults: %w", err)
+	}
+	policy, err := s.cfg.ResolveSettings(overrides)
+	if err != nil {
+		return false, fmt.Errorf("effective room defaults: %w", err)
+	}
+	return policy.Creation.PublicCreationEnabled, nil
+}
+
+func (s *Service) Create(ctx context.Context, req CreateRequest, address string) (Created, string, error) {
+	if !s.rate.allow("create:"+address, time.Now(), entryRate) {
+		return Created{}, "", ErrRateLimited
+	}
+	name, err := displayName(req.DisplayName)
+	if err != nil {
+		return Created{}, "", err
+	}
+	secret, token := access.ReviewerSecret(s.cfg.ReviewerSecretLength), access.SessionToken()
+	input := storage.CreateInput{
+		Language: req.Language, DisplayName: name, SessionTTL: access.SessionLifetime,
+		ReviewerDigest: access.Hash(secret), SessionDigest: access.Hash(token), ResolvePolicy: s.publicPolicy,
+	}
+	stored, err := s.createAlias(ctx, input, req.Alias)
+	if err != nil {
+		return Created{}, "", err
+	}
+	s.logger.Debug("issued room creator session", zap.String("room_id", stored.ID))
+	result := Created{
+		Room: Info(stored), Session: access.Session{
+			ID: stored.SessionID, ParticipantID: stored.ReviewerID, DisplayName: name, Role: access.Reviewer,
+			ExpiresAt: stored.CreatedAt.Add(input.SessionTTL), Rights: access.Reviewer.Rights(true),
+		},
+		RoomURL:      roomURL(stored.Alias),
+		ReviewerLink: reviewerLink(stored.Alias, secret),
+	}
+	if req.SessionMode == "bearer" {
+		result.Session.Token = token
+	}
+	return result, token, nil
+}
+
+func (s *Service) publicPolicy(overrides settings.Overrides) (settings.Policy, error) {
+	resolved, err := s.cfg.ResolveSettings(overrides)
+	if err != nil {
+		return settings.Policy{}, fmt.Errorf("resolve defaults for creation: %w", err)
+	}
+	if !resolved.Creation.PublicCreationEnabled {
+		return settings.Policy{}, ErrPublicCreationDisabled
+	}
+	return resolved.RoomDefaults, nil
+}
+
+func (s *Service) createAlias(ctx context.Context, in storage.CreateInput, requested string) (storage.Room, error) {
+	if strings.TrimSpace(requested) != "" {
+		if !s.cfg.Alias.AllowCustom {
+			return storage.Room{}, fmt.Errorf("custom aliases are disabled: %w", alias.ErrInvalidAlias)
+		}
+		normalized, err := s.generator.Normalize(requested)
+		if err != nil {
+			return storage.Room{}, fmt.Errorf("normalize requested alias: %w", err)
+		}
+		in.Alias = normalized
+		stored, err := s.repo.Create(ctx, in)
+		if err != nil {
+			return storage.Room{}, fmt.Errorf("create room with requested alias: %w", err)
+		}
+		return stored, nil
+	}
+	for range s.cfg.Alias.GenerationAttempts {
+		in.Alias = s.generator.Generate()
+		stored, err := s.repo.Create(ctx, in)
+		if err == nil {
+			return stored, nil
+		}
+		if !errors.Is(err, storage.ErrAliasTaken) {
+			return storage.Room{}, fmt.Errorf("create room with generated alias: %w", err)
+		}
+	}
+	return storage.Room{}, storage.ErrAliasTaken
+}
+
+func (s *Service) Enter(ctx context.Context, roomAlias, previous, address string, req JoinRequest, reviewer bool) (SessionResult, string, error) {
+	gate, limit := "join:", entryRate
+	if reviewer {
+		gate, limit = "reviewer:", reviewerAttempts
+	}
+	if !s.rate.allow(gate+address, time.Now(), limit) {
+		return SessionResult{}, "", ErrRateLimited
+	}
+	name, err := displayName(req.DisplayName)
+	if err != nil {
+		return SessionResult{}, "", err
+	}
+	normalized, err := s.generator.Normalize(roomAlias)
+	if err != nil {
+		return SessionResult{}, "", fmt.Errorf("normalize room entry alias: %w", err)
+	}
+	token := access.SessionToken()
+	in := storage.JoinInput{Alias: normalized, DisplayName: name, Token: access.Hash(token)}
+	if previous != "" {
+		digest := access.Hash(previous)
+		in.Previous = &digest
+	}
+	if reviewer {
+		if !access.ValidReviewerSecret(req.Secret) {
+			return SessionResult{}, "", access.ErrInvalidReviewer
+		}
+		digest := access.Hash(req.Secret)
+		in.Reviewer = &digest
+	}
+	joined, err := s.repo.Join(ctx, in)
+	if err != nil {
+		return SessionResult{}, "", fmt.Errorf("open room session: %w", err)
+	}
+	result := SessionResult{Room: Info(joined.Room), Session: joined.Session}
+	if req.SessionMode == "bearer" {
+		result.Session.Token = token
+		if !joined.Issued {
+			result.Session.Token = previous
+		}
+	}
+	if !joined.Issued {
+		token = ""
+	}
+	return result, token, nil
+}
+
+func (s *Service) Account(ctx context.Context, roomAlias, credential string) (storage.RoomAccess, error) {
+	if credential == "" {
+		return storage.RoomAccess{}, access.ErrSessionRequired
+	}
+	account, err := s.repo.Account(ctx, roomAlias, access.Hash(credential))
+	if err != nil {
+		return storage.RoomAccess{}, fmt.Errorf("load current room session: %w", err)
+	}
+	return account, nil
+}
+
+func (s *Service) Logout(ctx context.Context, roomAlias, credential string) error {
+	if credential == "" {
+		return access.ErrSessionRequired
+	}
+	if err := s.repo.Logout(ctx, roomAlias, access.Hash(credential)); err != nil {
+		return fmt.Errorf("log out room session: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) IssueReviewerLink(ctx context.Context, roomAlias, credential string) (ReviewerLink, error) {
+	account, err := s.Account(ctx, roomAlias, credential)
+	if err != nil {
+		return ReviewerLink{}, err
+	}
+	if !account.Session.Rights.CanIssueReviewerLink {
+		return ReviewerLink{}, access.ErrReviewerRequired
+	}
+	if !s.rate.allow("link:"+account.Session.ID, time.Now(), reviewerLinkRate) {
+		return ReviewerLink{}, ErrRateLimited
+	}
+	secret := access.ReviewerSecret(s.cfg.ReviewerSecretLength)
+	if err := s.repo.IssueReviewerGrant(ctx, roomAlias, access.Hash(credential), access.Hash(secret)); err != nil {
+		return ReviewerLink{}, fmt.Errorf("issue room reviewer link: %w", err)
+	}
+	return reviewerLink(roomAlias, secret), nil
+}
+
+func (s *Service) Bootstrap(ctx context.Context, roomAlias, credential string) (Bootstrap, error) {
+	if credential == "" {
+		return Bootstrap{}, access.ErrSessionRequired
+	}
+	account, id, err := s.repo.Bootstrap(ctx, roomAlias, access.Hash(credential))
+	if err != nil {
+		return Bootstrap{}, fmt.Errorf("bootstrap editor: %w", err)
+	}
+	return Bootstrap{
+		ClientID: id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
+		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights,
+		Settings: ProjectPolicy(account.Policy, account.Session.Rights.CanReview),
+	}, nil
+}
+
+func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credential string) error {
+	if credential == "" {
+		return access.ErrSessionRequired
+	}
+	if err := s.repo.CheckClient(ctx, roomAlias, clientID, access.Hash(credential)); err != nil {
+		return fmt.Errorf("check editor client: %w", err)
+	}
+	return nil
+}
+
+func Info(stored storage.Room) Metadata {
+	return Metadata{ID: stored.ID, Alias: stored.Alias, Status: stored.Status, CreatedAt: stored.CreatedAt}
+}
+
+func roomURL(roomAlias string) string { return "/r/" + roomAlias }
+
+func reviewerLink(roomAlias, secret string) ReviewerLink {
+	return ReviewerLink{Secret: secret, URL: roomURL(roomAlias) + "#reviewer=" + secret}
+}
+
+func displayName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "Guest", nil
+	}
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxNameLength || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", ErrInvalidName
+	}
+	return name, nil
+}
+
+type rateWindow struct {
+	mu     sync.Mutex
+	counts map[string]int
+	expiry time.Time
+}
+
+func (w *rateWindow) allow(key string, now time.Time, maximum int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !now.Before(w.expiry) {
+		w.counts = make(map[string]int)
+		w.expiry = now.Add(time.Minute)
+	}
+	count := w.counts[key]
+	if count >= maximum || (count == 0 && len(w.counts) >= rateCapacity) {
+		return false
+	}
+	w.counts[key] = count + 1
+	return true
+}
