@@ -2,7 +2,9 @@ package transport
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -43,6 +46,10 @@ func (h *adminHTTP) authenticate(c *gin.Context, mutation bool) (admin.Session, 
 	session, err := h.admin.Session(raw, time.Now())
 	if err != nil {
 		adminError(c, err)
+		if c.FullPath() != adminSessionPath || c.Request.Method != http.MethodGet {
+			requestLog(c).Named("admin").Warn("administrator session rejected",
+				zap.Int("status", c.Writer.Status()), zap.String("code", c.GetString(apiErrorCodeKey)))
+		}
 		return admin.Session{}, "", false
 	}
 	if mutation && !h.allowMutation(c, false) {
@@ -55,16 +62,18 @@ func (h *adminHTTP) login(c *gin.Context) {
 	var req struct {
 		Token string `json:"token"`
 	}
-	if !h.allowMutation(c, false) || !decodeRoomJSON(c, &req, false) {
-		return
-	}
-	session, raw, err := h.admin.Login(req.Token, c.ClientIP(), time.Now())
-	if err != nil {
+	logger := requestLog(c).Named("admin")
+	if h.allowMutation(c, false) && decodeRoomJSON(c, &req, false) {
+		session, raw, err := h.admin.Login(req.Token, c.ClientIP(), time.Now())
+		if err == nil {
+			logger.Info("administrator login succeeded")
+			writeCookie(c, adminCookie, adminPath, raw, session.ExpiresAt, false)
+			writeRoomJSON(c, http.StatusOK, session)
+			return
+		}
 		adminError(c, err)
-		return
 	}
-	writeCookie(c, adminCookie, adminPath, raw, session.ExpiresAt, false)
-	writeRoomJSON(c, http.StatusOK, session)
+	logger.Warn("administrator login rejected", zap.Int("status", c.Writer.Status()), zap.String("code", c.GetString(apiErrorCodeKey)))
 }
 
 func (h *adminHTTP) getSession(c *gin.Context) {
@@ -76,6 +85,7 @@ func (h *adminHTTP) getSession(c *gin.Context) {
 func (h *adminHTTP) logout(c *gin.Context) {
 	if _, raw, ok := h.authenticate(c, true); ok {
 		h.admin.Logout(raw)
+		requestLog(c).Named("admin").Info("administrator logged out")
 		writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
 		c.Status(http.StatusNoContent)
 	}
@@ -113,6 +123,8 @@ func (h *adminHTTP) patchSettings(c *gin.Context) {
 		adminError(c, err)
 		return
 	}
+	requestLog(c).Named("admin").Info("administrator settings updated", zap.Int64("previous_version", *req.Version),
+		zap.Int64("version", result.Version), zap.Strings("updated_keys", slices.Sorted(maps.Keys(req.Overrides))))
 	writeRoomJSON(c, http.StatusOK, result)
 }
 
@@ -147,6 +159,7 @@ func (h *adminHTTP) createRoom(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	requestLog(c).Named("room").Info("room created", zap.String("room_id", result.Room.ID), zap.String("source", "admin"))
 	if req.SessionMode != bearerMode {
 		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
 	}

@@ -20,7 +20,9 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const maxRoomBody = 16 << 10
@@ -123,6 +125,7 @@ func (h *roomHTTP) create(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	requestLog(c).Named("room").Info("room created", zap.String("room_id", result.Room.ID), zap.String("source", "public"))
 	if req.SessionMode != bearerMode {
 		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
 	}
@@ -255,6 +258,10 @@ func writeRoomJSON(c *gin.Context, code int, data any) {
 func roomError(c *gin.Context, err error) {
 	c.Header("Cache-Control", noStore)
 	status, code, message := roomOutcome(err)
+	if status >= http.StatusInternalServerError && c.Request.Context().Err() == nil {
+		fields := append(logging.FailureFields(err), zap.Int("status", status), zap.String("code", code))
+		requestLog(c).Error("HTTP request failed", fields...)
+	}
 	writeAPIError(c, status, code, message)
 }
 

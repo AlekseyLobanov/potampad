@@ -10,17 +10,27 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestWebSocketFallback(t *testing.T) {
-	router, _ := roomTestRouter(t)
+	cfg, db := roomTestDatabase(t)
+	core, logs := observer.New(zap.InfoLevel)
+	router := roomRouterForDatabase(t, cfg, db, true, zap.New(core))
 	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo"}`, nil))
 	editor := editorClient(t, router, owner)
+	path := editRoom + "/ws?after_event_seq=1&client_id=" + editor
+	failed := browserCall(router, http.MethodGet, path, "", owner)
+	if failed.Code != http.StatusUpgradeRequired {
+		t.Fatalf("expected failed WebSocket upgrade, got %d", failed.Code)
+	}
+	assertRequestLog(t, logs, failed, "WebSocket upgrade failed", "192.0.2.1")
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + editRoom + "/ws?after_event_seq=1&client_id=" + editor
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + path
 	headers := http.Header{"Origin": []string{testOrigin}, "Cookie": []string{owner.Name + "=" + owner.Value}}
 	socket, response, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: headers})
 	if response != nil && response.Body != nil {

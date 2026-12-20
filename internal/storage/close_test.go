@@ -50,7 +50,7 @@ func checkCloseRace(t *testing.T, store *Rooms, edits *collaboration.Service, ac
 	errs := make(chan error, 5)
 	for range 2 {
 		calls.Go(func() {
-			result, err := store.CloseRoom(ctx, actor)
+			result, _, err := store.CloseRoom(ctx, actor)
 			if err == nil {
 				results <- result
 			}

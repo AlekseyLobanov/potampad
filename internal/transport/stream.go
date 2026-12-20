@@ -15,6 +15,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -25,6 +26,16 @@ const (
 type eventStream struct {
 	response http.ResponseWriter
 	control  *http.ResponseController
+	logger   *zap.Logger
+}
+
+func newEventStream(response gin.ResponseWriter, logger *zap.Logger) eventStream {
+	writer := http.ResponseWriter(response)
+	// Gin's Flush discards errors. Writes still go through Gin so it commits its headers.
+	if wrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter }); ok {
+		writer = wrapper.Unwrap()
+	}
+	return eventStream{response: response, control: http.NewResponseController(writer), logger: logger}
 }
 
 func (h *roomHTTP) events(c *gin.Context) {
@@ -65,18 +76,19 @@ func (h *roomHTTP) events(c *gin.Context) {
 	}
 	observations := h.metrics.stream(transportSSE, len(first.Events) != 0, started)
 	through := first.HeadRevision
-	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through) }()
+	logger := requestLog(c).Named("sse")
+	defer func() { h.detachStream(c.Request.Context(), actor, handle, clientID, through, logger) }()
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", noStore)
 	c.Header("X-Accel-Buffering", "no")
-	stream := eventStream{response: c.Writer, control: http.NewResponseController(c.Writer)}
-	if !stream.write(": connected\n\n") || !sendPage(c.Request.Context(), stream, first) {
+	stream := newEventStream(c.Writer, logger)
+	if !stream.write("bootstrap", ": connected\n\n") || !sendPage(c.Request.Context(), stream, first) {
 		return
 	}
 	watch := streamWatch{
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
 		heartbeat:    state.Policy.Presence.HeartbeatInterval,
-		observations: observations, started: started,
+		observations: observations, started: started, logger: logger,
 	}
 	through = h.runEvents(c.Request.Context(), stream, watch, first)
 }
@@ -99,7 +111,7 @@ func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, ht
 	return handle, nil
 }
 
-func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, handle presence.Handle, clientID string, through int64) {
+func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, handle presence.Handle, clientID string, through int64, logger *zap.Logger) {
 	if notice, ok := h.presence.Disconnect(handle); ok {
 		h.hub.Publish(actor.Alias, notice)
 	}
@@ -107,13 +119,16 @@ func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, 
 	if handle.Generation != 0 && !h.presence.Replaced(handle) {
 		boundaryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamPollInterval)
 		defer cancel()
-		h.service.DisconnectHistory(boundaryCtx, actor, clientID, through)
+		if err := h.service.DisconnectHistory(boundaryCtx, actor, clientID, through); err != nil {
+			logStreamFailure(logger, "seal_history", err)
+		}
 	}
 }
 
 type streamWatch struct {
 	observations *streamMetrics
 	started      time.Time
+	logger       *zap.Logger
 	actor        collaboration.Actor
 	clientID     string
 	subscription *realtime.Subscription
@@ -152,10 +167,15 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
 		if err != nil {
-			if errors.Is(err, collaboration.ErrUpgradeRequired) {
+			switch {
+			case errors.Is(err, collaboration.ErrUpgradeRequired):
 				stream.send(ctx, "client.upgrade_required", "", map[string]string{"type": "client.upgrade_required"})
-			} else if errors.Is(err, access.ErrRoomClosed) {
+			case errors.Is(err, access.ErrRoomClosed):
 				stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
+			default:
+				if status, _, _ := roomOutcome(err); status >= http.StatusInternalServerError && ctx.Err() == nil {
+					logStreamFailure(watch.logger, "sync", err)
+				}
 			}
 			return page.HeadRevision
 		}
@@ -206,26 +226,35 @@ func sendPage(ctx context.Context, stream streamWriter, page collaboration.SyncP
 	return true
 }
 
-func (s eventStream) heartbeat(_ context.Context) bool { return s.write(": heartbeat\n\n") }
+func (s eventStream) heartbeat(_ context.Context) bool {
+	return s.write("heartbeat", ": heartbeat\n\n")
+}
 
 func (s eventStream) send(_ context.Context, kind, id string, value any) bool {
 	data, err := json.Marshal(value)
 	if err != nil {
+		logStreamIOFailure(s.logger, "encode", err)
 		return false
 	}
 	line := fmt.Sprintf("event: %s\ndata: %s\n\n", kind, data)
 	if id != "" {
 		line = "id: " + id + "\n" + line
 	}
-	return s.write(line)
+	return s.write("send", line)
 }
 
-func (s eventStream) write(value string) bool {
+func (s eventStream) write(stage, value string) bool {
 	if err := s.control.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}
 	if _, err := fmt.Fprint(s.response, value); err != nil {
+		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}
-	return s.control.Flush() == nil
+	if err := s.control.Flush(); err != nil {
+		logStreamIOFailure(s.logger, stage, err)
+		return false
+	}
+	return true
 }

@@ -15,8 +15,10 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -32,23 +34,33 @@ type socketCommand struct {
 }
 
 type socketStream struct {
-	conn *websocket.Conn
+	conn   *websocket.Conn
+	logger *zap.Logger
 }
 
 func (s socketStream) send(ctx context.Context, _, _ string, value any) bool {
 	raw, err := json.Marshal(value)
 	if err != nil {
+		logStreamIOFailure(s.logger, "encode", err)
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, streamWriteTimeout)
 	defer cancel()
-	return s.conn.Write(ctx, websocket.MessageText, raw) == nil
+	if err := s.conn.Write(ctx, websocket.MessageText, raw); err != nil {
+		logStreamIOFailure(s.logger, "write", err)
+		return false
+	}
+	return true
 }
 
 func (s socketStream) heartbeat(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, streamWriteTimeout)
 	defer cancel()
-	return s.conn.Ping(ctx) == nil
+	if err := s.conn.Ping(ctx); err != nil {
+		logStreamIOFailure(s.logger, "heartbeat", err)
+		return false
+	}
+	return true
 }
 
 func (h *roomHTTP) webSocket(c *gin.Context) {
@@ -85,15 +97,18 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		acceptedOrigin, _ := url.Parse(origin)
 		options.OriginPatterns = []string{acceptedOrigin.Host}
 	}
+	logger := requestLog(c).Named("ws")
 	conn, err := websocket.Accept(c.Writer, c.Request, options)
 	if err != nil {
+		fields := append(logging.FailureFields(err), zap.String("stage", "upgrade"), zap.Int("status", c.Writer.Status()))
+		logger.Warn("WebSocket upgrade failed", fields...)
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	conn.SetReadLimit(int64(account.Policy.Sync.MaxBatchBytes) + socketEnvelopeBytes)
-	stream := socketStream{conn: conn}
+	stream := socketStream{conn: conn, logger: logger}
 	handle, err := h.connectPresence(account, clientID, false)
 	if err != nil {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
@@ -101,8 +116,8 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	}
 	observations := h.metrics.stream(transportWS, false, started)
 	through := first.HeadRevision
-	defer func() { h.detachStream(ctx, actor, handle, clientID, through) }()
-	commands, readerDone := readSocket(ctx, cancel, conn)
+	defer func() { h.detachStream(ctx, actor, handle, clientID, through, logger) }()
+	commands, readerDone := readSocket(ctx, cancel, stream)
 	defer func() {
 		cancel()
 		<-readerDone
@@ -113,7 +128,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	watch := streamWatch{
 		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
 		heartbeat: account.Policy.Presence.HeartbeatInterval, commands: commands,
-		observations: observations, started: started,
+		observations: observations, started: started, logger: logger,
 		respond: func(command socketCommand) bool {
 			return h.respondSocket(ctx, stream, actor, clientID, handle, account.Policy.Sync.MaxBatchBytes, command)
 		},
@@ -121,15 +136,22 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	through = h.runEvents(ctx, stream, watch, first)
 }
 
-func readSocket(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) (<-chan socketCommand, <-chan struct{}) {
+func readSocket(ctx context.Context, cancel context.CancelFunc, stream socketStream) (<-chan socketCommand, <-chan struct{}) {
 	commands := make(chan socketCommand, socketCommandQueue)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer cancel()
 		for {
-			kind, data, err := conn.Read(ctx)
-			if err != nil || kind != websocket.MessageText {
+			kind, data, err := stream.conn.Read(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					logSocketReadFailure(stream.logger, err)
+				}
+				return
+			}
+			if kind != websocket.MessageText {
+				stream.logger.Debug("WebSocket stream interrupted", zap.String("stage", "read"), zap.String("reason", "non_text_message"))
 				return
 			}
 			var cmd socketCommand
@@ -141,11 +163,24 @@ func readSocket(ctx context.Context, cancel context.CancelFunc, conn *websocket.
 			case <-ctx.Done():
 				return
 			default:
+				stream.logger.Warn("WebSocket stream interrupted", zap.String("stage", "read"), zap.String("reason", "command_queue_full"))
 				return
 			}
 		}
 	}()
 	return commands, done
+}
+
+func logSocketReadFailure(logger *zap.Logger, err error) {
+	status := websocket.CloseStatus(err)
+	if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+		return
+	}
+	if status == -1 {
+		logStreamIOFailure(logger, "read", err)
+		return
+	}
+	logger.Warn("WebSocket stream interrupted", zap.String("stage", "read"), zap.Int("close_status", int(status)))
 }
 
 func decodeCommand(raw []byte, target any) bool {
@@ -223,6 +258,10 @@ func (h *roomHTTP) socketPresence(ctx context.Context, stream socketStream, acto
 
 func sendSocketRoomError(ctx context.Context, stream socketStream, requestID string, err error) bool {
 	status, code, message := roomOutcome(err)
+	if status >= http.StatusInternalServerError && ctx.Err() == nil {
+		fields := append(logging.FailureFields(err), zap.String("stage", "command"), zap.Int("status", status), zap.String("code", code))
+		stream.logger.Error("WebSocket command failed", fields...)
+	}
 	return sendSocketError(ctx, stream, requestID, status, code, message)
 }
 

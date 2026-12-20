@@ -52,7 +52,7 @@ type repository interface {
 	CheckClient(context.Context, string, string, access.Digest) error
 	ReadExport(context.Context, collaboration.Actor) (export.Cut, error)
 	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
-	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, error)
+	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, bool, error)
 	MarkHistoryBoundary(context.Context, collaboration.Actor, storage.HistoryBoundary) error
 	DisconnectHistory(context.Context, collaboration.Actor, string, int64) error
 }
@@ -379,12 +379,12 @@ func (s *Service) ReviewHistory(ctx context.Context, actor collaboration.Actor, 
 	return data, nil
 }
 
-func (s *Service) Close(ctx context.Context, actor collaboration.Actor) (storage.CloseResult, error) {
-	result, err := s.repo.CloseRoom(ctx, actor)
+func (s *Service) Close(ctx context.Context, actor collaboration.Actor) (storage.CloseResult, bool, error) {
+	result, closed, err := s.repo.CloseRoom(ctx, actor)
 	if err != nil {
-		return storage.CloseResult{}, fmt.Errorf("close editor room: %w", err)
+		return storage.CloseResult{}, false, fmt.Errorf("close editor room: %w", err)
 	}
-	return result, nil
+	return result, closed, nil
 }
 
 func (s *Service) HistoryBoundary(ctx context.Context, actor collaboration.Actor, boundary storage.HistoryBoundary) error {
@@ -394,10 +394,11 @@ func (s *Service) HistoryBoundary(ctx context.Context, actor collaboration.Actor
 	return nil
 }
 
-func (s *Service) DisconnectHistory(ctx context.Context, actor collaboration.Actor, client string, through int64) {
+func (s *Service) DisconnectHistory(ctx context.Context, actor collaboration.Actor, client string, through int64) error {
 	if err := s.repo.DisconnectHistory(ctx, actor, client, through); err != nil {
-		s.logger.Warn("failed to seal disconnected history group", zap.Error(err))
+		return fmt.Errorf("seal disconnected history group: %w", err)
 	}
+	return nil
 }
 
 func Info(stored storage.Room) Metadata {

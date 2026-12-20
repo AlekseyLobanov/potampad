@@ -112,7 +112,7 @@ func checkTerminalOrder(t *testing.T, store *Rooms, terminal string, finishFirst
 		_, err = store.SetExecution(t.Context(), actor, SetExecutionRequest{Command: command(), Enabled: false})
 		events = append(events, "execution.changed")
 	case "close":
-		_, err = store.CloseRoom(t.Context(), actor)
+		_, _, err = store.CloseRoom(t.Context(), actor)
 		events = append(events, "room.closed")
 	}
 	if err != nil {
@@ -292,7 +292,7 @@ func withExecutionHistory(t *testing.T, store *Rooms, actor collaboration.Actor,
 	assertExecutionCut(t, store, actor, 2, []string{a.RunID}, 0)
 	assertExecutionCut(t, store, actor, 4, []string{a.RunID, b.RunID}, 1)
 	assertExecutionCut(t, store, actor, 5, []string{a.RunID, b.RunID}, 2)
-	if _, err := store.CloseRoom(ctx, actor); err != nil {
+	if _, _, err := store.CloseRoom(ctx, actor); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := store.ReadExport(ctx, actor)

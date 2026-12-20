@@ -19,47 +19,48 @@ type CloseResult struct {
 	FinalEventSeq int64     `json:"final_event_seq"`
 }
 
-func (s *Rooms) CloseRoom(ctx context.Context, actor collaboration.Actor) (CloseResult, error) {
+func (s *Rooms) CloseRoom(ctx context.Context, actor collaboration.Actor) (CloseResult, bool, error) {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return CloseResult{}, err
+		return CloseResult{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	room, err := s.roomForWrite(ctx, tx, actor.Alias)
 	if err != nil {
-		return CloseResult{}, err
+		return CloseResult{}, false, err
 	}
 	state, err := s.account(ctx, tx, actor.Alias, actor.Token)
 	if err != nil {
-		return CloseResult{}, err
+		return CloseResult{}, false, err
 	}
 	if state.Session.Role != access.Reviewer {
 		if room.Status == access.ClosedStatus {
-			return CloseResult{}, access.ErrRoomClosed
+			return CloseResult{}, false, access.ErrRoomClosed
 		}
-		return CloseResult{}, access.ErrReviewerRequired
+		return CloseResult{}, false, access.ErrReviewerRequired
 	}
 	if room.Status == access.ClosedStatus {
-		return readFinalRoom(ctx, tx, room.ID)
+		result, err := readFinalRoom(ctx, tx, room.ID)
+		return result, false, err
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := s.interruptRun(ctx, tx, &state, now); err != nil {
-		return CloseResult{}, err
+		return CloseResult{}, false, err
 	}
 	if state.Document.EventSeq == collaboration.MaxSequence {
-		return CloseResult{}, collaboration.ErrInvalidRequest
+		return CloseResult{}, false, collaboration.ErrInvalidRequest
 	}
 	result := CloseResult{
 		RoomID: room.ID, Status: access.ClosedStatus, ClosedAt: now,
 		ClosedBy: state.Session.ParticipantID, FinalRevision: state.Document.Revision, FinalEventSeq: state.Document.EventSeq + 1,
 	}
 	if err := s.closeRoomData(ctx, tx, state, result); err != nil {
-		return CloseResult{}, err
+		return CloseResult{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return CloseResult{}, fmt.Errorf("commit room closure: %w", err)
+		return CloseResult{}, false, fmt.Errorf("commit room closure: %w", err)
 	}
-	return result, nil
+	return result, true, nil
 }
 
 func readFinalRoom(ctx context.Context, tx *sql.Tx, id string) (CloseResult, error) {

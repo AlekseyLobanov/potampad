@@ -6,6 +6,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 func (h *roomHTTP) exportHistory(c *gin.Context) {
@@ -25,8 +26,10 @@ func (h *roomHTTP) exportHistory(c *gin.Context) {
 	c.Header("Content-Type", "application/json")
 	c.Header("Cache-Control", noStore)
 	c.Header("Content-Disposition", "attachment; filename=potampad-history.json")
+	logger := requestLog(c).Named("export").With(zap.String("room_id", cut.RoomID))
+	logger.Info("history export started", zap.Int64("revision", cut.Boundary.Revision), zap.Int64("event_seq", cut.Boundary.EventSeq))
 	c.Status(http.StatusOK)
 	if err := export.Write(c.Request.Context(), c.Writer, cut); err != nil {
-		_ = c.Error(err)
+		logStreamIOFailure(logger, "write", err)
 	}
 }

@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"maps"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/internal/webui"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -42,13 +42,11 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	if len(services) > 0 {
 		service = services[0]
 	}
-	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil, nil)
+	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil, nil, zap.NewNop())
 }
 
-func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub) *gin.Engine {
-	return newRouter(cfg, func(ctx context.Context) error {
-		return storage.CheckReady(ctx, db, cfg.Database.Driver)
-	}, db.Stats, service, administrator, live, hub)
+func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger) *gin.Engine {
+	return newRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"))
 }
 
 func poolStats(db Pinger) func() sql.DBStats {
@@ -58,20 +56,15 @@ func poolStats(db Pinger) func() sql.DBStats {
 	return nil
 }
 
-func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub) *gin.Engine {
+func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		_ = r.SetTrustedProxies(nil)
+		logger.Warn("trusted proxies disabled", zap.String("reason", "invalid_proxy_configuration"),
+			zap.Int("configured_proxy_count", len(cfg.Server.TrustedProxies)))
 	}
-	r.Use(func(c *gin.Context) {
-		defer func() {
-			if recover() != nil {
-				writeAPIError(c, http.StatusInternalServerError, "internal_error", "Internal server error")
-			}
-		}()
-		c.Next()
-	})
+	r.Use(recoverRequests(logger))
 	// Do not install Gin's request logger: request paths and data can be private.
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok"}) })
 	r.GET("/readyz", func(c *gin.Context) {
@@ -162,11 +155,9 @@ type errorEnvelope struct {
 
 func writeAPIError(c *gin.Context, status int, code, message string) {
 	c.Set(apiErrorCodeKey, code)
-	requestID := rand.Text()
-	c.Header(requestIDHeader, requestID)
 	c.AbortWithStatusJSON(status, errorEnvelope{
 		Error:     apiError{Code: code, Message: message, Details: map[string]any{}},
-		RequestID: requestID,
+		RequestID: requestID(c),
 	})
 }
 

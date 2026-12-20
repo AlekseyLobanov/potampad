@@ -16,6 +16,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/internal/transport"
+	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
@@ -26,19 +27,24 @@ const (
 	idleTimeout          = time.Minute
 	historySweepInterval = 100 * time.Millisecond
 	historySweepTimeout  = time.Second
+	historySweepLogEvery = time.Minute
 	retentionInterval    = time.Minute
 	retentionTimeout     = 30 * time.Second
 )
 
 func serverComponents() fx.Option {
 	return fx.Options(
-		fx.Provide(newRoomStore, newRoomService, newAdminService, presence.NewService, realtime.NewHub, transport.NewAppRouter, newHTTPServer),
+		fx.Provide(newRoomStore, newRoomService, newAdminService, newReadiness, presence.NewService, realtime.NewHub, transport.NewAppRouter, newHTTPServer),
 		fx.Invoke(registerHTTP),
 	)
 }
 
 func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Rooms {
 	return storage.NewRooms(cfg.Database.Driver, logger, db)
+}
+
+func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Readiness {
+	return storage.NewReadiness(cfg.Database.Driver, db, logger.Named("database"))
 }
 
 func newRoomService(cfg config.Config, logger *zap.Logger, store *storage.Rooms) (*room.Service, error) {
@@ -75,6 +81,7 @@ type serverLifecycle struct {
 	Logger    *zap.Logger
 	Shutdown  fx.Shutdowner
 	Store     *storage.Rooms
+	Readiness *storage.Readiness
 	Rooms     *room.Service
 	Presence  *presence.Service
 	Hub       *realtime.Hub
@@ -83,28 +90,35 @@ type serverLifecycle struct {
 
 func registerHTTP(p serverLifecycle) {
 	logger := p.Logger.Named("http")
+	database := p.Logger.Named("database").With(zap.String("driver", p.Config.Database.Driver))
 	historyStop := make(chan struct{})
 	retentionCtx, stopRetention := context.WithCancel(context.Background())
 	retentionDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if p.Config.Database.AutoMigrate {
+			database.Info("applying database migrations")
 			if err := storage.Migrate(ctx, p.DB, p.Config.Database.Driver); err != nil {
 				return fmt.Errorf("auto-migrate database: %w", err)
 			}
+			database.Info("database migrations complete")
 		}
-		if storage.CheckReady(ctx, p.DB, p.Config.Database.Driver) == nil {
-			if _, err := p.Store.ExpireRuns(ctx, time.Now()); err != nil {
+		if p.Readiness.Check(ctx) == nil {
+			count, err := p.Store.ExpireRuns(ctx, time.Now())
+			if err != nil {
 				return fmt.Errorf("reconcile saved run deadlines: %w", err)
 			}
+			database.Info("saved run deadlines reconciled", zap.Int("expired_runs", count))
+		} else {
+			database.Info("saved run deadline reconciliation skipped", zap.String("reason", "database_not_ready"))
 		}
 		var listen net.ListenConfig
 		ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
-		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, logger, historyStop, historyDone)
-		go sweepRetention(retentionCtx, p.Store, p.Presence, logger, retentionDone)
+		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
+		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Logger.Named("retention"), retentionDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
 			if err := p.Server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -116,6 +130,7 @@ func registerHTTP(p serverLifecycle) {
 		}()
 		return nil
 	}, OnStop: func(ctx context.Context) error {
+		logger.Info("HTTP shutdown started")
 		p.Rooms.StopStreams()
 		stopRetention()
 		close(historyStop)
@@ -130,6 +145,7 @@ func registerHTTP(p serverLifecycle) {
 		if err := p.Server.Shutdown(ctx); err != nil {
 			return fmt.Errorf("shutdown HTTP listener: %w", err)
 		}
+		logger.Info("HTTP shutdown complete")
 		return nil
 	}})
 }
@@ -138,13 +154,22 @@ func sweepHistory(ctx context.Context, store *storage.Rooms, hub *realtime.Hub, 
 	defer close(done)
 	ticker := time.NewTicker(historySweepInterval)
 	defer ticker.Stop()
+	var lastWarning time.Time
+	var warned bool
 	for {
 		select {
 		case <-stop:
 			return
 		case now := <-ticker.C:
 			if err := expireHistory(ctx, store, hub, now); err != nil {
-				logger.Warn("room deadline sweep failed", zap.Error(err))
+				if lastWarning.IsZero() || now.Sub(lastWarning) >= historySweepLogEvery {
+					logger.Warn("room deadline sweep failed", logging.FailureFields(err)...)
+					lastWarning = now
+					warned = true
+				}
+			} else if warned {
+				logger.Info("room deadline sweep recovered")
+				warned = false
 			}
 		}
 	}
@@ -167,12 +192,15 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 			return
 		case now := <-ticker.C:
 			run, cancel := context.WithTimeout(ctx, retentionTimeout)
-			_, err := store.PurgeExpired(run, now, func(alias string) bool {
+			count, err := store.PurgeExpired(run, now, func(alias string) bool {
 				return live.Snapshot(alias, time.Now()).ParticipantCount > 0
 			})
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				logger.Warn("room retention sweep failed", zap.Error(err))
+				logger.Warn("room retention sweep failed", logging.FailureFields(err)...)
+			}
+			if count > 0 {
+				logger.Info("expired rooms purged", zap.Int("count", count))
 			}
 		}
 	}

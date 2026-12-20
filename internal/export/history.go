@@ -48,6 +48,7 @@ type Event struct {
 
 type Cut struct {
 	ExportedAt     time.Time
+	RoomID         string `json:"-"`
 	Alias          string
 	Boundary       Boundary
 	Metadata       map[string]any
