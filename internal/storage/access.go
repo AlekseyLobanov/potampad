@@ -313,26 +313,26 @@ VALUES($1,$2,$3,$4,$5,$6,$7)`, id, room.ID, account.Session.ParticipantID, accou
 	return account, id, nil
 }
 
-func (s *Rooms) CheckClient(ctx context.Context, alias, clientID string, token access.Digest) error {
+func (s *Rooms) CheckClient(ctx context.Context, alias, clientID string, token access.Digest) (string, error) {
 	if !validID(clientID) {
-		return access.ErrClientForbidden
+		return "", access.ErrClientForbidden
 	}
 	account, err := s.Account(ctx, alias, token)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if account.Room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
-		return access.ErrRoomClosed
+		return "", access.ErrRoomClosed
 	}
 	var matching int
 	err = s.db.QueryRowContext(ctx, `
 SELECT 1 FROM clients WHERE room_id=$1 AND id=$2 AND participant_id=$3`,
 		account.Room.ID, clientID, account.Session.ParticipantID).Scan(&matching)
 	if errors.Is(err, sql.ErrNoRows) {
-		return access.ErrClientForbidden
+		return "", access.ErrClientForbidden
 	}
 	if err != nil {
-		return fmt.Errorf("verify editor client: %w", err)
+		return "", fmt.Errorf("verify editor client: %w", err)
 	}
-	return nil
+	return account.Room.ID, nil
 }

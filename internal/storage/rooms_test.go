@@ -242,10 +242,10 @@ func checkSessions(t *testing.T, store *Rooms, db *sql.DB) {
 	if err != nil || state.Document.EventSeq != 1 || client == "" {
 		t.Fatalf("guest bootstrap: %v", err)
 	}
-	if err := store.CheckClient(ctx, room.Alias, client, guestToken); err != nil {
+	if _, err := store.CheckClient(ctx, room.Alias, client, guestToken); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CheckClient(ctx, room.Alias, client, in.SessionDigest); !errors.Is(err, access.ErrClientForbidden) {
+	if _, err := store.CheckClient(ctx, room.Alias, client, in.SessionDigest); !errors.Is(err, access.ErrClientForbidden) {
 		t.Fatalf("foreign editor client: %v", err)
 	}
 	checkSessionGrants(t, store, db, room, in, guest, join)

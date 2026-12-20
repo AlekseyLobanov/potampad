@@ -257,7 +257,7 @@ func roomTestDatabase(t *testing.T) (config.Config, *sql.DB) {
 	return cfg, db
 }
 
-func roomRouterForDatabase(t *testing.T, cfg config.Config, db *sql.DB, enableAdmin bool) http.Handler {
+func roomRouterForDatabase(t *testing.T, cfg config.Config, db *sql.DB, enableAdmin bool, loggers ...*zap.Logger) http.Handler {
 	t.Helper()
 	repo := storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db)
 	service, err := room.NewService(room.Config{Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings}, zap.NewNop(), repo)
@@ -266,7 +266,11 @@ func roomRouterForDatabase(t *testing.T, cfg config.Config, db *sql.DB, enableAd
 	}
 	if enableAdmin {
 		administrator := admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, repo)
-		return NewAppRouter(cfg, db, service, administrator, nil, nil)
+		logger := zap.NewNop()
+		if len(loggers) != 0 {
+			logger = loggers[0]
+		}
+		return NewAppRouter(cfg, db, service, administrator, nil, nil, storage.NewReadiness(cfg.Database.Driver, db, logger), logger)
 	}
 	return NewRouter(cfg, db, service)
 }

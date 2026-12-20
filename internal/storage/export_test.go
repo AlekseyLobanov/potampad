@@ -59,7 +59,7 @@ func checkClosedExport(t *testing.T, store *Rooms, edits *collaboration.Service,
 	if _, err := edits.SetLanguage(ctx, actor, "go", 4); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CloseRoom(ctx, actor); err != nil {
+	if _, _, err := store.CloseRoom(ctx, actor); err != nil {
 		t.Fatal(err)
 	}
 	late := access.Hash("reader-" + actor.Alias)

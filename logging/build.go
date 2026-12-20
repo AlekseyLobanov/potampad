@@ -45,6 +45,6 @@ func revisionFromBuildInfo(info *debug.BuildInfo) string {
 func ReportCommandError(err error) {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(encoderConfig), os.Stderr, zap.ErrorLevel))
+	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(encoderConfig), os.Stderr, zap.ErrorLevel)).Named("app.cli")
 	logger.Error("command failed", buildHashField(), zap.Error(err))
 }

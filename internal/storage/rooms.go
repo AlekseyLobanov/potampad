@@ -110,7 +110,7 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	if err := tx.Commit(); err != nil {
 		return Room{}, fmt.Errorf("commit room creation: %w", err)
 	}
-	s.logger.Debug("room created", zap.String("room_id", room.ID))
+	s.logger.Debug("room data committed", zap.String("room_id", room.ID))
 	return room, nil
 }
 

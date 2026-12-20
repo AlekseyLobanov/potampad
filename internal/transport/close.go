@@ -6,6 +6,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 func (h *roomHTTP) closeRoom(c *gin.Context) {
@@ -13,10 +14,14 @@ func (h *roomHTTP) closeRoom(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.service.Close(c.Request.Context(), actor)
+	result, closed, err := h.service.Close(c.Request.Context(), actor)
 	if err != nil {
 		roomError(c, err)
 		return
+	}
+	if closed {
+		requestLog(c).Named("room").Info("room closed", zap.String("room_id", result.RoomID),
+			zap.Int64("final_revision", result.FinalRevision), zap.Int64("final_event_seq", result.FinalEventSeq))
 	}
 	h.hub.Notify(actor.Alias)
 	writeRoomJSON(c, http.StatusOK, result)
