@@ -152,7 +152,9 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
 		if err != nil {
-			if errors.Is(err, access.ErrRoomClosed) {
+			if errors.Is(err, collaboration.ErrUpgradeRequired) {
+				stream.send(ctx, "client.upgrade_required", "", map[string]string{"type": "client.upgrade_required"})
+			} else if errors.Is(err, access.ErrRoomClosed) {
 				stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
 			}
 			return page.HeadRevision

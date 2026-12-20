@@ -32,6 +32,12 @@ func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batc
 	if err != nil {
 		return collaboration.BatchResult{}, err
 	}
+	if batch.ProtocolVersion != floor.protocol {
+		return collaboration.BatchResult{}, collaboration.ErrUpgradeRequired
+	}
+	if err := verifyProtocol(ctx, tx, state.Room.ID, floor.protocol); err != nil {
+		return collaboration.BatchResult{}, err
+	}
 	if !validID(batch.BatchID) {
 		return collaboration.BatchResult{}, collaboration.ErrInvalidRequest
 	}
@@ -79,7 +85,10 @@ func (s *Rooms) writeAccount(ctx context.Context, tx *sql.Tx, actor collaboratio
 	return account, nil
 }
 
-type clientFloor struct{ revision, event int64 }
+type clientFloor struct {
+	revision, event int64
+	protocol        int
+}
 
 func readClientFloor(ctx context.Context, db queryer, account RoomAccess, clientID string) (clientFloor, error) {
 	if !validID(clientID) {
@@ -87,8 +96,8 @@ func readClientFloor(ctx context.Context, db queryer, account RoomAccess, client
 	}
 	var floor clientFloor
 	err := db.QueryRowContext(ctx, `
-SELECT initial_revision,initial_event_seq FROM clients
-WHERE room_id=$1 AND id=$2 AND participant_id=$3`, account.Room.ID, clientID, account.Session.ParticipantID).Scan(&floor.revision, &floor.event)
+SELECT initial_revision,initial_event_seq,protocol_version FROM clients
+WHERE room_id=$1 AND id=$2 AND participant_id=$3`, account.Room.ID, clientID, account.Session.ParticipantID).Scan(&floor.revision, &floor.event, &floor.protocol)
 	if errors.Is(err, sql.ErrNoRows) {
 		return clientFloor{}, access.ErrClientForbidden
 	}

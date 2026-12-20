@@ -3,7 +3,9 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestSPARoutes(t *testing.T) {
@@ -33,5 +35,24 @@ func TestSPARoutes(t *testing.T) {
 				t.Fatal("HEAD returned a body")
 			}
 		})
+	}
+}
+
+func TestRuntimeAssets(t *testing.T) {
+	const wasm = "/runtime/engine-0123456789abcdef.wasm"
+	handler := serveAssets(fstest.MapFS{
+		"runtime/manifest.json":                {Data: []byte("{}")},
+		"runtime/engine-0123456789abcdef.wasm": {Data: []byte("\x00asm")},
+	})
+	for _, test := range []struct{ path, cache, mime string }{
+		{"/runtime/manifest.json", "no-store", "application/json"},
+		{wasm, "public, max-age=31536000, immutable", "application/wasm"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != test.cache ||
+			!strings.HasPrefix(w.Header().Get("Content-Type"), test.mime) {
+			t.Errorf("%s: unexpected response: %d %#v", test.path, w.Code, w.Header())
+		}
 	}
 }

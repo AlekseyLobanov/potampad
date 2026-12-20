@@ -75,7 +75,14 @@ func (s *Rooms) ReadSync(ctx context.Context, actor collaboration.Actor, clientI
 	if after > state.Document.EventSeq {
 		return collaboration.SyncPage{}, collaboration.ErrInvalidCursor
 	}
-	return readSyncEvents(ctx, tx, state, after, limit)
+	if err := verifyProtocol(ctx, tx, state.Room.ID, floor.protocol); err != nil {
+		return collaboration.SyncPage{}, err
+	}
+	page, err := readSyncEvents(ctx, tx, state, after, limit)
+	for i := range page.Events {
+		page.Events[i].ProtocolVersion = floor.protocol
+	}
+	return page, err
 }
 
 func readSyncEvents(ctx context.Context, tx *sql.Tx, state RoomAccess, after int64, limit int) (collaboration.SyncPage, error) {
@@ -111,7 +118,7 @@ ORDER BY seq LIMIT $4`, state.Room.ID, after, state.Document.EventSeq, limit)
 const acceptedEditEvent = "edit.accepted"
 
 func readEvent(rows *sql.Rows, review bool) (collaboration.Event, error) {
-	event := collaboration.Event{ProtocolVersion: 1}
+	event := collaboration.Event{ProtocolVersion: collaboration.LegacyProtocol}
 	var stamp timestampValue
 	var payload []byte
 	if err := rows.Scan(&event.EventSeq, &event.Type, &stamp, &payload); err != nil {
@@ -223,9 +230,13 @@ func (s *Rooms) appendEvent(ctx context.Context, tx *sql.Tx, state RoomAccess, s
 	if err != nil {
 		return fmt.Errorf("encode durable event: %w", err)
 	}
+	var participant, role any
+	if state.Session.ParticipantID != "" {
+		participant, role = state.Session.ParticipantID, state.Session.Role
+	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO room_events(room_id,seq,event_type,participant_id,actor_role_at_event,recorded_at,payload)
-VALUES($1,$2,$3,$4,$5,$6,$7)`, state.Room.ID, seq, kind, state.Session.ParticipantID, state.Session.Role, s.timestamp(at), string(encoded)); err != nil {
+VALUES($1,$2,$3,$4,$5,$6,$7)`, state.Room.ID, seq, kind, participant, role, s.timestamp(at), string(encoded)); err != nil {
 		return fmt.Errorf("insert durable event: %w", err)
 	}
 	return nil

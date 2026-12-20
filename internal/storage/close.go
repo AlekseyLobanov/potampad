@@ -42,11 +42,15 @@ func (s *Rooms) CloseRoom(ctx context.Context, actor collaboration.Actor) (Close
 	if room.Status == access.ClosedStatus {
 		return readFinalRoom(ctx, tx, room.ID)
 	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := s.interruptRun(ctx, tx, &state, now); err != nil {
+		return CloseResult{}, err
+	}
 	if state.Document.EventSeq == collaboration.MaxSequence {
 		return CloseResult{}, collaboration.ErrInvalidRequest
 	}
 	result := CloseResult{
-		RoomID: room.ID, Status: access.ClosedStatus, ClosedAt: time.Now().UTC().Truncate(time.Microsecond),
+		RoomID: room.ID, Status: access.ClosedStatus, ClosedAt: now,
 		ClosedBy: state.Session.ParticipantID, FinalRevision: state.Document.Revision, FinalEventSeq: state.Document.EventSeq + 1,
 	}
 	if err := s.closeRoomData(ctx, tx, state, result); err != nil {

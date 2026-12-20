@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/alias"
@@ -39,6 +40,10 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPut, "/api/v1/rooms/:alias/execution/settings"}:                   h.setExecution,
+		{http.MethodPost, "/api/v1/rooms/:alias/runs"}:                                h.startRun,
+		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/finish"}:                     h.finishRun,
+		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/stop"}:                       h.stopRun,
 		{http.MethodPost, "/api/v1/rooms/:alias/sync-metrics"}:                        h.reportSyncMetrics,
 		{http.MethodPost, "/api/v1/rooms"}:                                            h.create,
 		{http.MethodPost, "/api/v1/rooms/:alias/join"}:                                h.join,
@@ -62,6 +67,7 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"}:                    h.historyBoundary,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
 		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"}:                       h.historyView(history.GroupsView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/feed"}:                         h.historyView(history.FeedView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/events"}:                       h.historyView(history.EventsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions"}:                    h.historyView(history.RevisionsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"}:          h.historyView(history.RevisionView),
@@ -89,7 +95,7 @@ func decodeRoomJSONLimit(c *gin.Context, dst any, optional bool, limit int64) bo
 	if err == nil {
 		trailer = reader.Decode(&extra)
 	}
-	if err != nil || len(raw) == 0 || raw[0] != '{' || !errors.Is(trailer, io.EOF) {
+	if err != nil || len(raw) == 0 || raw[0] != '{' || !utf8.Valid(raw) || !errors.Is(trailer, io.EOF) {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](trailer); tooLarge {
 			roomError(c, collaboration.ErrBatchTooLarge)
 			return false
@@ -224,7 +230,13 @@ func (h *roomHTTP) bootstrap(c *gin.Context) {
 	if !h.allowMutation(c, actor.bearer) {
 		return
 	}
-	bootstrap, err := h.service.Bootstrap(c.Request.Context(), c.Param("alias"), actor.raw)
+	request := struct {
+		Version int `json:"protocol_version"`
+	}{Version: collaboration.LegacyProtocol}
+	if !decodeRoomJSON(c, &request, true) {
+		return
+	}
+	bootstrap, err := h.service.BootstrapVersion(c.Request.Context(), c.Param("alias"), actor.raw, request.Version)
 	if err != nil {
 		roomError(c, err)
 		return
@@ -247,10 +259,21 @@ func roomError(c *gin.Context, err error) {
 }
 
 func roomOutcome(err error) (int, string, string) {
+	if errors.Is(err, collaboration.ErrUpgradeRequired) {
+		return http.StatusConflict, "client_upgrade_required", "Reload this page to update PotamPad"
+	}
 	if code, status := editError(err); status != 0 {
 		return status, code, http.StatusText(status)
 	}
 	switch {
+	case errors.Is(err, storage.ErrExecutionForbidden):
+		return http.StatusForbidden, "execution_unavailable", "Code execution is unavailable"
+	case errors.Is(err, storage.ErrExecutionOutput):
+		return http.StatusRequestEntityTooLarge, "execution_output_too_large", "Run output is too large"
+	case errors.Is(err, storage.ErrRunNotFound):
+		return http.StatusNotFound, "execution_run_not_found", "Run does not exist"
+	case errors.As(err, new(storage.ExecutionRateError)):
+		return http.StatusTooManyRequests, "execution_rate_limited", "Wait before starting another run"
 	case errors.Is(err, room.ErrPublicCreationDisabled):
 		return http.StatusForbidden, "public_creation_disabled", "Public room creation is disabled"
 	case errors.Is(err, room.ErrRateLimited):

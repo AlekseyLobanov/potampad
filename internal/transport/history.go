@@ -57,8 +57,31 @@ func parseHistoryQuery(c *gin.Context, view history.View) (history.Query, error)
 		}
 	case history.AnalyticsView:
 		err = parseAnalyticsQuery(c, &q)
+	case history.FeedView:
+		err = parseFeedQuery(c, &q)
 	}
 	return q, err
+}
+
+func parseFeedQuery(c *gin.Context, q *history.Query) error {
+	if err := parseHistoryPage(c, "after_revision", q); err != nil {
+		return err
+	}
+	afterSeq, err := optionalHistoryNumber(c, "after_event_seq")
+	if err != nil {
+		return err
+	}
+	if afterSeq != nil {
+		q.AfterEvent = *afterSeq
+	}
+	switch c.Query("kind") {
+	case "run":
+		q.RunsOnly = true
+	case "":
+	default:
+		return collaboration.ErrInvalidRequest
+	}
+	return nil
 }
 
 func parseHistoryPage(c *gin.Context, key string, q *history.Query) error {

@@ -29,9 +29,12 @@ const (
 	RevisionView
 	DiffView
 	AnalyticsView
+	FeedView
 )
 
 type Query struct {
+	AfterEvent                    int64
+	RunsOnly                      bool
 	View                          View
 	After, Revision, FromRevision int64
 	Through, AtEvent              *int64

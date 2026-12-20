@@ -34,6 +34,13 @@ var (
 	ErrInvalidMetadata     = errors.New("invalid room metadata")
 )
 
+const (
+	LegacyProtocol    = 1
+	ExecutionProtocol = 2
+)
+
+var ErrUpgradeRequired = errors.New("client protocol upgrade required")
+
 type Actor struct {
 	Alias string
 	Token access.Digest
@@ -144,7 +151,7 @@ func (s *Service) PushBatchResult(ctx context.Context, actor Actor, req BatchReq
 }
 
 func prepareBatch(req BatchRequest) (Batch, error) {
-	if req.ProtocolVersion != 1 || req.BaseRevision < 0 || req.BaseRevision > MaxSequence || len(req.Updates) == 0 {
+	if (req.ProtocolVersion != LegacyProtocol && req.ProtocolVersion != ExecutionProtocol) || req.BaseRevision < 0 || req.BaseRevision > MaxSequence || len(req.Updates) == 0 {
 		return Batch{}, ErrInvalidRequest
 	}
 	input := req

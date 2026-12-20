@@ -172,6 +172,8 @@ func editError(err error) (string, int) {
 		return "stale_revision", http.StatusConflict
 	case errors.Is(err, collaboration.ErrIdempotencyConflict):
 		return "idempotency_conflict", http.StatusConflict
+	case errors.Is(err, collaboration.ErrUpgradeRequired):
+		return "client_upgrade_required", http.StatusConflict
 	case errors.Is(err, collaboration.ErrStateConflict):
 		return "state_conflict", http.StatusConflict
 	case errors.Is(err, collaboration.ErrMissingBatch):

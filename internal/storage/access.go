@@ -38,10 +38,11 @@ func (t *timestampValue) Scan(value any) error {
 type Document = collaboration.Document
 
 type RoomAccess struct {
-	Room     Room
-	Session  access.Session
-	Document Document
-	Policy   settings.Policy
+	Execution ExecutionState
+	Room      Room
+	Session   access.Session
+	Document  Document
+	Policy    settings.Policy
 }
 
 type JoinInput struct {
@@ -264,6 +265,13 @@ func (s *Rooms) IssueReviewerGrant(ctx context.Context, alias string, token, gra
 }
 
 func (s *Rooms) Bootstrap(ctx context.Context, alias string, token access.Digest) (RoomAccess, string, error) {
+	return s.BootstrapVersion(ctx, alias, token, collaboration.LegacyProtocol)
+}
+
+func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access.Digest, version int) (RoomAccess, string, error) {
+	if version != collaboration.LegacyProtocol && version != collaboration.ExecutionProtocol {
+		return RoomAccess{}, "", collaboration.ErrUpgradeRequired
+	}
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return RoomAccess{}, "", err
@@ -280,11 +288,20 @@ func (s *Rooms) Bootstrap(ctx context.Context, alias string, token access.Digest
 	if room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
 		return RoomAccess{}, "", access.ErrRoomClosed
 	}
+	if err := verifyProtocol(ctx, tx, room.ID, version); err != nil {
+		return RoomAccess{}, "", err
+	}
+	if room.Status == access.OpenStatus && account.Policy.CodeExecution != nil {
+		account.Execution, err = executionState(ctx, tx, room.ID)
+		if err != nil {
+			return RoomAccess{}, "", err
+		}
+	}
 	id := newUUID(time.Now())
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO clients(id,room_id,participant_id,initial_revision,initial_event_seq,created_at)
-VALUES($1,$2,$3,$4,$5,$6)`, id, room.ID, account.Session.ParticipantID, account.Document.Revision,
-		account.Document.EventSeq, s.timestamp(time.Now())); err != nil {
+INSERT INTO clients(id,room_id,participant_id,initial_revision,initial_event_seq,created_at,protocol_version)
+VALUES($1,$2,$3,$4,$5,$6,$7)`, id, room.ID, account.Session.ParticipantID, account.Document.Revision,
+		account.Document.EventSeq, s.timestamp(time.Now()), version); err != nil {
 		return RoomAccess{}, "", fmt.Errorf("insert editor client: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

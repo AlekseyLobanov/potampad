@@ -2,7 +2,7 @@
   "contract_version": 1,
   "capabilities": {
     "stage": "scaffold",
-    "protocol_version": 1,
+    "protocol_version": 2,
     "room_operations_available": false,
     "public_creation_enabled": true,
     "alias": {
@@ -125,7 +125,7 @@
       "settings_schema_version": 1,
       "settings_revision": 1,
       "policy_id": "default-v1",
-      "protocol_version": 1,
+      "protocol_version": 2,
       "changes_format": "codemirror.changeset.v1",
       "default_language": "python",
       "allowed_languages": [
@@ -168,7 +168,7 @@
     "settings_schema_version": 1,
     "settings_revision": 1,
     "policy_id": "default-v1",
-    "protocol_version": 1,
+    "protocol_version": 2,
     "changes_format": "codemirror.changeset.v1",
     "default_language": "python",
     "allowed_languages": [
@@ -258,7 +258,7 @@
     "type": "edit.push",
     "request_id": "example-push",
     "payload": {
-      "protocol_version": 1,
+      "protocol_version": 2,
       "client_id": "019b3f00-0000-7000-8000-000000000003",
       "batch_id": "019b3f00-0000-7000-8000-000000000004",
       "base_revision": 0,
@@ -278,7 +278,7 @@
   },
   "ws_update": {
     "type": "edit.accepted",
-    "protocol_version": 1,
+    "protocol_version": 2,
     "event_seq": 2,
     "recorded_at": "2026-12-19T10:00:00Z",
     "payload": {
@@ -306,7 +306,7 @@
     "event": "edit.accepted",
     "data": {
       "type": "edit.accepted",
-      "protocol_version": 1,
+      "protocol_version": 2,
       "event_seq": 2,
       "recorded_at": "2026-12-19T10:00:00Z",
       "payload": {

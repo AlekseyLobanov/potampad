@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"example.com/potampad/backend/internal/collaboration"
+
 	"example.com/potampad/backend/internal/admin"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/presence"
@@ -133,7 +135,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 			stage = "v1"
 		}
 		c.JSON(http.StatusOK, gin.H{
-			stageKey: stage, "protocol_version": 1, "room_operations_available": service != nil,
+			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "room_operations_available": service != nil,
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
 		})
 	}
@@ -182,6 +184,10 @@ func plannedRoutes() []route {
 		{http.MethodPatch, roomDocumentPath},
 		{http.MethodPost, "/api/v1/rooms/:alias/updates"},
 		{http.MethodPost, "/api/v1/rooms/:alias/sync-metrics"},
+		{http.MethodPut, "/api/v1/rooms/:alias/execution/settings"},
+		{http.MethodPost, "/api/v1/rooms/:alias/runs"},
+		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/finish"},
+		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/stop"},
 		{http.MethodGet, "/api/v1/rooms/:alias/clients/:client_id/batches/:batch_id"},
 		{http.MethodGet, "/api/v1/rooms/:alias/sync"},
 		{http.MethodGet, "/api/v1/rooms/:alias/ws"},
@@ -191,6 +197,7 @@ func plannedRoutes() []route {
 		{http.MethodPost, "/api/v1/rooms/:alias/close"},
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"},
+		{http.MethodGet, "/api/v1/rooms/:alias/history/feed"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/events"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"},

@@ -84,6 +84,11 @@ func registerHTTP(p serverLifecycle) {
 				return fmt.Errorf("auto-migrate database: %w", err)
 			}
 		}
+		if storage.CheckReady(ctx, p.DB, p.Config.Database.Driver) == nil {
+			if _, err := p.Store.ExpireRuns(ctx, time.Now()); err != nil {
+				return fmt.Errorf("reconcile saved run deadlines: %w", err)
+			}
+		}
 		var listen net.ListenConfig
 		ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
 		if err != nil {
@@ -130,7 +135,7 @@ func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger,
 			return
 		case now := <-ticker.C:
 			if err := expireHistory(ctx, store, now); err != nil {
-				logger.Warn("history group expiry failed", zap.Error(err))
+				logger.Warn("room deadline sweep failed", zap.Error(err))
 			}
 		}
 	}
@@ -139,10 +144,8 @@ func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger,
 func expireHistory(ctx context.Context, store *storage.Rooms, now time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, historySweepTimeout)
 	defer cancel()
-	if err := store.ExpireHistory(ctx, now); err != nil {
-		return fmt.Errorf("expire due history groups: %w", err)
-	}
-	return nil
+	_, executionErr := store.ExpireRuns(ctx, now)
+	return errors.Join(store.ExpireHistory(ctx, now), executionErr)
 }
 
 func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Service, logger *zap.Logger, done chan<- struct{}) {

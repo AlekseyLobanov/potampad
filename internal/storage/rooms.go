@@ -101,6 +101,12 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	if err := s.persistRoom(ctx, tx, room, in, string(policyJSON)); err != nil {
 		return Room{}, err
 	}
+	if policy.CodeExecution != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO room_execution(room_id,enabled,requires_v2) VALUES($1,$2,$2)",
+			room.ID, policy.CodeExecution.EnabledByDefault); err != nil {
+			return Room{}, fmt.Errorf("store initial execution setting: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Room{}, fmt.Errorf("commit room creation: %w", err)
 	}

@@ -46,6 +46,8 @@ func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q 
 		return reviewDiff(ctx, tx, cut, q)
 	case history.AnalyticsView:
 		return reviewAnalytics(ctx, tx, cut, q)
+	case history.FeedView:
+		return reviewFeed(ctx, tx, cut, q)
 	default:
 		return nil, collaboration.ErrInvalidRequest
 	}
@@ -76,7 +78,7 @@ func (s *Rooms) reviewCut(ctx context.Context, tx *sql.Tx, actor collaboration.A
 
 func revisionAt(ctx context.Context, tx *sql.Tx, roomID string, event int64) (int64, error) {
 	var revision int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(last_revision),0) FROM edit_batches WHERE room_id=$1 AND event_seq<=$2", roomID, event).Scan(&revision); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT last_revision FROM edit_batches WHERE room_id=$1 AND event_seq<=$2 ORDER BY event_seq DESC LIMIT 1),0)", roomID, event).Scan(&revision); err != nil {
 		return 0, fmt.Errorf("read text revision at event cut: %w", err)
 	}
 	return revision, nil

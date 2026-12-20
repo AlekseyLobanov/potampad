@@ -37,6 +37,10 @@ const (
 )
 
 type repository interface {
+	SetExecution(context.Context, collaboration.Actor, storage.SetExecutionRequest) (storage.SetExecutionReply, error)
+	StartRun(context.Context, collaboration.Actor, storage.StartRunRequest) (storage.StartRunReply, error)
+	FinishRun(context.Context, collaboration.Actor, string, storage.FinishRunRequest) (storage.RunTerminalReply, error)
+	StopRun(context.Context, collaboration.Actor, string, storage.StopRunRequest) (storage.RunTerminalReply, error)
 	collaboration.Repository
 	Create(context.Context, storage.CreateInput) (storage.Room, error)
 	Overrides(context.Context) (settings.Overrides, error)
@@ -44,7 +48,7 @@ type repository interface {
 	Join(context.Context, storage.JoinInput) (storage.Joined, error)
 	Logout(context.Context, string, access.Digest) error
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
-	Bootstrap(context.Context, string, access.Digest) (storage.RoomAccess, string, error)
+	BootstrapVersion(context.Context, string, access.Digest, int) (storage.RoomAccess, string, error)
 	CheckClient(context.Context, string, string, access.Digest) error
 	ReadExport(context.Context, collaboration.Actor) (export.Cut, error)
 	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
@@ -126,13 +130,14 @@ type JoinRequest struct {
 }
 
 type Bootstrap struct {
-	ClientID        string           `json:"client_id"`
-	InitialRevision int64            `json:"initial_revision"`
-	InitialEventSeq int64            `json:"initial_event_seq"`
-	Room            Metadata         `json:"room"`
-	Document        storage.Document `json:"document"`
-	Settings        map[string]any   `json:"settings"`
-	Rights          access.Rights    `json:"rights"`
+	Execution       storage.ExecutionState `json:"execution"`
+	ClientID        string                 `json:"client_id"`
+	InitialRevision int64                  `json:"initial_revision"`
+	InitialEventSeq int64                  `json:"initial_event_seq"`
+	Room            Metadata               `json:"room"`
+	Document        storage.Document       `json:"document"`
+	Settings        map[string]any         `json:"settings"`
+	Rights          access.Rights          `json:"rights"`
 }
 
 func (s *Service) PublicCreation(ctx context.Context) (bool, error) {
@@ -323,17 +328,23 @@ func (s *Service) IssueReviewerLink(ctx context.Context, roomAlias, credential s
 }
 
 func (s *Service) Bootstrap(ctx context.Context, roomAlias, credential string) (Bootstrap, error) {
+	return s.BootstrapVersion(ctx, roomAlias, credential, collaboration.LegacyProtocol)
+}
+
+func (s *Service) BootstrapVersion(ctx context.Context, roomAlias, credential string, version int) (Bootstrap, error) {
 	if credential == "" {
 		return Bootstrap{}, access.ErrSessionRequired
 	}
-	account, id, err := s.repo.Bootstrap(ctx, roomAlias, access.Hash(credential))
+	account, id, err := s.repo.BootstrapVersion(ctx, roomAlias, access.Hash(credential), version)
 	if err != nil {
 		return Bootstrap{}, fmt.Errorf("bootstrap editor: %w", err)
 	}
+	policy := settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview)
+	policy["protocol_version"] = version
 	return Bootstrap{
 		ClientID: id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
-		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights,
-		Settings: settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview),
+		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights, Execution: account.Execution,
+		Settings: policy,
 	}, nil
 }
 

@@ -3,6 +3,7 @@ package room_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"example.com/potampad/backend/internal/access"
 	"example.com/potampad/backend/internal/alias"
+	"example.com/potampad/backend/internal/collaboration"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/settings"
@@ -201,5 +203,38 @@ func TestReviewerAttemptsRate(t *testing.T) {
 	}
 	if _, _, err := svc.Enter(t.Context(), "demo", "", "remote", room.JoinRequest{Secret: "unknown"}, true); !errors.Is(err, room.ErrRateLimited) {
 		t.Fatalf("reviewer attempts were not rate limited: %v", err)
+	}
+}
+
+func TestExecutionService(t *testing.T) {
+	svc := testService(t)
+	ctx := t.Context()
+	_, token, err := svc.Create(ctx, room.CreateRequest{Alias: "run-service"}, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := svc.BootstrapVersion(ctx, "run-service", token, collaboration.ExecutionProtocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := collaboration.Actor{Alias: "run-service", Token: access.Hash(token)}
+	command := func(which int) storage.Command {
+		return storage.Command{ClientID: snapshot.ClientID, RequestID: fmt.Sprintf("019b3f00-0000-7000-8000-%012d", which)}
+	}
+	if _, err := svc.SetExecution(ctx, actor, storage.SetExecutionRequest{Command: command(1), Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.StartRun(ctx, actor, storage.StartRunRequest{Command: command(2), Language: "python", EventSeq: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StopRun(ctx, actor, run.RunID, storage.StopRunRequest{Command: command(3)}); err != nil {
+		t.Fatal(err)
+	}
+	finish, err := svc.FinishRun(ctx, actor, run.RunID, storage.FinishRunRequest{
+		Command: command(4), FinishToken: run.FinishToken, Status: storage.RunCompleted,
+	})
+	if err != nil || finish.Status != storage.RunStopped {
+		t.Fatalf("unexpected run outcome: %+v %v", finish, err)
 	}
 }

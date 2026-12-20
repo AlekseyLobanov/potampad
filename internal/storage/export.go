@@ -162,7 +162,7 @@ func (p *exportProgress) apply(event *export.Event, raw []byte) error {
 		return p.applyEdit(event, raw)
 	}
 	switch event.Type {
-	case "room.created", "document.language_changed", "participant.renamed", "room.closed":
+	case "room.created", "document.language_changed", "participant.renamed", "room.closed", executionChanged, executionStarted, executionFinished:
 		var payload map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return fmt.Errorf("decode export metadata: %w", err)
@@ -201,6 +201,16 @@ func (p *exportProgress) exportMetadata(kind string, source map[string]json.RawM
 			participant.DisplayNameAtCut = name
 		}
 		projected["participant_id"], projected["display_name"] = source["participant_id"], source["display_name"]
+	case executionChanged:
+		projected["enabled"] = source["enabled"]
+	case executionStarted:
+		for _, key := range []string{"run_id", "participant_id", "client_id", "revision", "language", "deadline"} {
+			projected[key] = source[key]
+		}
+	case executionFinished:
+		for _, key := range []string{"run_id", "status", "stdout", "stderr", "duration_ms"} {
+			projected[key] = source[key]
+		}
 	case "room.closed":
 		for _, key := range []string{"room_id", "status", "closed_at", "closed_by", "final_revision", "final_event_seq"} {
 			if value := source[key]; value != nil {
