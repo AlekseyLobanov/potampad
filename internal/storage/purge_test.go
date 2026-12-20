@@ -28,7 +28,13 @@ func TestPurgeRace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			count, err := store.PurgeExpired(ctx, active.CreatedAt.Add(time.Second), func(alias string) bool { return alias == active.Alias })
+			isActive := func(alias string) bool { return alias == active.Alias }
+			expires := expired.CreatedAt.Add(time.Second)
+			count, err := store.PurgeExpired(ctx, expires.Add(-time.Nanosecond), isActive)
+			if err != nil || count != 0 {
+				t.Fatalf("purge before expiry: count=%d error=%v", count, err)
+			}
+			count, err = store.PurgeExpired(ctx, expires, isActive)
 			if err != nil || count != 1 {
 				t.Fatalf("purge count=%d error=%v", count, err)
 			}
@@ -58,15 +64,31 @@ func checkDeleteDuringEdit(t *testing.T, store *Rooms, target Room, input Create
 		t.Fatal(err)
 	}
 	var running sync.WaitGroup
-	results := make(chan error, 2)
+	const concurrentOperations = 3
+	results := make(chan error, concurrentOperations)
+	start := make(chan struct{})
 	running.Go(func() {
+		<-start
 		_, err := collaboration.NewService(store).PushBatch(ctx, collaboration.Actor{Alias: target.Alias, Token: input.SessionDigest}, editRequest(client, `[[0,"draft"]]`))
 		if errors.Is(err, ErrRoomNotFound) {
 			err = nil
 		}
 		results <- err
 	})
-	running.Go(func() { _, err := store.DeleteRoom(ctx, target.ID); results <- err })
+	running.Go(func() {
+		<-start
+		_, err := store.ReadExport(ctx, collaboration.Actor{Alias: target.Alias, Token: input.SessionDigest})
+		if errors.Is(err, access.ErrSessionRequired) {
+			err = nil
+		}
+		results <- err
+	})
+	running.Go(func() {
+		<-start
+		_, err := store.DeleteRoom(ctx, target.ID)
+		results <- err
+	})
+	close(start)
 	running.Wait()
 	close(results)
 	for err := range results {
