@@ -47,7 +47,7 @@ func checkHTTPReceipt(t *testing.T, router http.Handler, owner *http.Cookie, cli
 	}{
 		{http.MethodPost, "/updates", push, 200, receipt},
 		{http.MethodGet, "/clients/" + client + "/batches/" + retryBatchID, "", 200, receipt},
-		{http.MethodPost, "/updates", strings.Replace(push, "abc", "def", 1), 409, "idempotency_conflict"},
+		{http.MethodPost, "/updates", strings.Replace(push, `"abc"`, `"def"`, 1), 409, "idempotency_conflict"},
 		{http.MethodPost, "/updates", strings.Replace(push, `"base_revision":0`, `"base_revision":2`, 1), 409, "idempotency_conflict"},
 		{http.MethodPost, "/updates", strings.Replace(push, `[[0,"abc"]]`, `[[0,null]]`, 1), 400, "invalid_changeset"},
 	}
