@@ -336,8 +336,10 @@ func reviewPending(ctx context.Context, tx *sql.Tx, cut historyCut) (*history.Pe
 	var start, last timestampValue
 	err := tx.QueryRowContext(ctx, `
 SELECT first_revision,last_revision,participant_id,group_type,started_at,last_edit_at,added_chars,deleted_chars,op_count
-FROM history_groups WHERE room_id=$1 AND first_revision<=$2 AND (ended_at IS NULL OR last_revision>$2)
-ORDER BY first_revision DESC LIMIT 1`, cut.state.Room.ID, cut.revision).
+FROM (
+  SELECT first_revision,last_revision,participant_id,group_type,started_at,last_edit_at,added_chars,deleted_chars,op_count,ended_at
+  FROM history_groups WHERE room_id=$1 AND first_revision<=$2 ORDER BY first_revision DESC LIMIT 1
+) latest WHERE ended_at IS NULL OR last_revision>$2`, cut.state.Room.ID, cut.revision).
 		Scan(&group.FirstRevision, &group.LastRevision, &group.Author, &group.Type, &start, &last, &group.Added, &group.Deleted, &group.OpCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

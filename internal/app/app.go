@@ -12,6 +12,7 @@ import (
 	"example.com/potampad/backend/internal/admin"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/presence"
+	"example.com/potampad/backend/internal/realtime"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
 	"example.com/potampad/backend/internal/transport"
@@ -31,7 +32,7 @@ const (
 
 func serverComponents() fx.Option {
 	return fx.Options(
-		fx.Provide(newRoomStore, newRoomService, newAdminService, presence.NewService, transport.NewAppRouter, newHTTPServer),
+		fx.Provide(newRoomStore, newRoomService, newAdminService, presence.NewService, realtime.NewHub, transport.NewAppRouter, newHTTPServer),
 		fx.Invoke(registerHTTP),
 	)
 }
@@ -69,6 +70,7 @@ type serverLifecycle struct {
 	Store     *storage.Rooms
 	Rooms     *room.Service
 	Presence  *presence.Service
+	Hub       *realtime.Hub
 	Server    *http.Server
 }
 
@@ -94,7 +96,7 @@ func registerHTTP(p serverLifecycle) {
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
-		go sweepHistory(context.WithoutCancel(ctx), p.Store, logger, historyStop, historyDone)
+		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, logger, historyStop, historyDone)
 		go sweepRetention(retentionCtx, p.Store, p.Presence, logger, retentionDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
@@ -125,7 +127,7 @@ func registerHTTP(p serverLifecycle) {
 	}})
 }
 
-func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger, stop <-chan struct{}, done chan<- struct{}) {
+func sweepHistory(ctx context.Context, store *storage.Rooms, hub *realtime.Hub, logger *zap.Logger, stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	ticker := time.NewTicker(historySweepInterval)
 	defer ticker.Stop()
@@ -134,17 +136,17 @@ func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger,
 		case <-stop:
 			return
 		case now := <-ticker.C:
-			if err := expireHistory(ctx, store, now); err != nil {
+			if err := expireHistory(ctx, store, hub, now); err != nil {
 				logger.Warn("room deadline sweep failed", zap.Error(err))
 			}
 		}
 	}
 }
 
-func expireHistory(ctx context.Context, store *storage.Rooms, now time.Time) error {
+func expireHistory(ctx context.Context, store *storage.Rooms, hub *realtime.Hub, now time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, historySweepTimeout)
 	defer cancel()
-	_, executionErr := store.ExpireRuns(ctx, now)
+	_, executionErr := store.ExpireRuns(ctx, now, hub.Notify)
 	return errors.Join(store.ExpireHistory(ctx, now), executionErr)
 }
 

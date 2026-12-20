@@ -4160,11 +4160,15 @@
                 ],
                 "additionalProperties": false,
                 "nullable": true
+              },
+              "show_active": {
+                "type": "boolean"
               }
             },
             "required": [
               "enabled",
-              "active_run"
+              "active_run",
+              "show_active"
             ],
             "additionalProperties": false
           }

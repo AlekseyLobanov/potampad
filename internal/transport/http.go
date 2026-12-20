@@ -14,6 +14,7 @@ import (
 	"example.com/potampad/backend/internal/admin"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/presence"
+	"example.com/potampad/backend/internal/realtime"
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
 	"example.com/potampad/backend/internal/webui"
@@ -41,13 +42,13 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	if len(services) > 0 {
 		service = services[0]
 	}
-	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil)
+	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil, nil)
 }
 
-func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
+func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub) *gin.Engine {
 	return newRouter(cfg, func(ctx context.Context) error {
 		return storage.CheckReady(ctx, db, cfg.Database.Driver)
-	}, db.Stats, service, administrator, live)
+	}, db.Stats, service, administrator, live, hub)
 }
 
 func poolStats(db Pinger) func() sql.DBStats {
@@ -57,7 +58,7 @@ func poolStats(db Pinger) func() sql.DBStats {
 	return nil
 }
 
-func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service) *gin.Engine {
+func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
@@ -86,6 +87,9 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 	var roomHandlers *roomHTTP
 	if service != nil {
 		roomHandlers = newRoomHTTP(service, cfg.Server)
+		if hub != nil {
+			roomHandlers.hub = hub
+		}
 		if live != nil {
 			roomHandlers.presence = live
 		}

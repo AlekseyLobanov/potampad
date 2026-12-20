@@ -335,3 +335,24 @@ func assertExecutionCut(t *testing.T, store *Rooms, actor collaboration.Actor, t
 		t.Fatalf("run ordering or finish cut mismatch: %v, %d", actual, completed)
 	}
 }
+
+func TestExecutionBootstrapAfterLanguageChange(t *testing.T) {
+	store := NewRooms("sqlite", zap.NewNop(), openRoomContractDB(t, "sqlite"))
+	actor, client := executionFixture(t, store)
+	start, err := store.StartRun(t.Context(), actor, StartRunRequest{
+		Command: executionCommandFor(client), EventSeq: 1, Language: "python",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, language := range []string{"go", "python"} {
+		if _, err := store.ChangeLanguage(t.Context(), actor, language, int64(i)+2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, _, err := store.BootstrapVersion(t.Context(), actor.Alias, actor.Token, collaboration.ExecutionProtocol)
+	if err != nil || state.Execution.ActiveRun == nil || state.Execution.ActiveRun.RunID != start.RunID ||
+		state.Execution.ShowActive {
+		t.Fatalf("late join exposed old run output: %v", err)
+	}
+}

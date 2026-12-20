@@ -220,7 +220,7 @@ func roomRouterForDatabase(t *testing.T, cfg config.Config, db *sql.DB, enableAd
 	}
 	if enableAdmin {
 		administrator := admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, repo)
-		return NewAppRouter(cfg, db, service, administrator, nil)
+		return NewAppRouter(cfg, db, service, administrator, nil, nil)
 	}
 	return NewRouter(cfg, db, service)
 }

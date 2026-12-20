@@ -11,33 +11,38 @@ import (
 )
 
 // ExpireRuns reconciles saved deadlines, including after process restart.
-func (s *Rooms) ExpireRuns(ctx context.Context, now time.Time) (int, error) {
+func (s *Rooms) ExpireRuns(ctx context.Context, now time.Time, notify ...func(string)) (int, error) {
 	const pageSize = 128
 	rows, err := s.db.QueryContext(ctx, `
-SELECT room_id FROM execution_runs WHERE finish_seq IS NULL AND deadline<=$1 ORDER BY deadline LIMIT $2`, s.timestamp(now), pageSize)
+SELECT run.room_id,rooms.alias FROM execution_runs run JOIN rooms ON rooms.id=run.room_id
+WHERE run.finish_seq IS NULL AND run.deadline<=$1 ORDER BY run.deadline LIMIT $2`, s.timestamp(now), pageSize)
 	if err != nil {
 		return 0, fmt.Errorf("list expired runs: %w", err)
 	}
-	ids := make([]string, 0, pageSize)
+	type candidate struct{ id, alias string }
+	ids := make([]candidate, 0, pageSize)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var room candidate
+		if err := rows.Scan(&room.id, &room.alias); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("read expired run room: %w", err)
 		}
-		ids = append(ids, id)
+		ids = append(ids, room)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return 0, fmt.Errorf("read expired run rooms: %w", err)
 	}
 	var count int
-	for _, id := range ids {
-		expired, err := s.expireRun(ctx, id, now)
+	for _, room := range ids {
+		expired, err := s.expireRun(ctx, room.id, now)
 		if err != nil {
 			return count, err
 		}
 		if expired {
 			count++
+			if len(notify) != 0 {
+				notify[0](room.alias)
+			}
 		}
 	}
 	return count, nil
@@ -82,8 +87,9 @@ SELECT r.status,h.event_seq FROM rooms r JOIN document_heads h ON r.id=h.room_id
 }
 
 type ExecutionState struct {
-	Enabled   bool        `json:"enabled"`
-	ActiveRun *RunStarted `json:"active_run"`
+	Enabled    bool        `json:"enabled"`
+	ShowActive bool        `json:"show_active"`
+	ActiveRun  *RunStarted `json:"active_run"`
 }
 
 func executionState(ctx context.Context, tx *sql.Tx, id string) (ExecutionState, error) {
@@ -94,7 +100,14 @@ func executionState(ctx context.Context, tx *sql.Tx, id string) (ExecutionState,
 	run, err := readRun(ctx, tx, id, "")
 	switch {
 	case err == nil:
-		return ExecutionState{Enabled: true, ActiveRun: &run.RunStarted}, nil
+		var changed bool
+		err := tx.QueryRowContext(ctx, `
+SELECT EXISTS(SELECT 1 FROM room_events WHERE room_id=$1 AND seq>$2 AND event_type='document.language_changed')`,
+			id, run.startSeq).Scan(&changed)
+		if err != nil {
+			return ExecutionState{}, fmt.Errorf("read active run language boundary: %w", err)
+		}
+		return ExecutionState{Enabled: true, ActiveRun: &run.RunStarted, ShowActive: !changed}, nil
 	case errors.Is(err, ErrRunNotFound):
 		return ExecutionState{Enabled: true}, nil
 	default:

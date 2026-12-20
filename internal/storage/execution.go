@@ -109,6 +109,7 @@ type RunFinished struct {
 
 type runRecord struct {
 	RunStarted
+	startSeq  int64
 	sessionID string
 	digest    []byte
 	finishSeq sql.NullInt64
@@ -457,7 +458,7 @@ func executionEnabled(ctx context.Context, tx *sql.Tx, roomID string) (bool, err
 }
 
 func readRun(ctx context.Context, tx *sql.Tx, roomID, runID string) (runRecord, error) {
-	const selectRun = `SELECT id,participant_id,client_id,revision,language,deadline,session_id,finish_digest,finish_seq,status
+	const selectRun = `SELECT id,participant_id,client_id,revision,language,deadline,session_id,finish_digest,finish_seq,status,start_seq
 FROM execution_runs WHERE room_id=$1`
 	var row *sql.Row
 	if runID == "" {
@@ -468,7 +469,7 @@ FROM execution_runs WHERE room_id=$1`
 	var record runRecord
 	var deadline timestampValue
 	if err := row.Scan(&record.RunID, &record.ParticipantID, &record.ClientID, &record.Revision, &record.Language,
-		&deadline, &record.sessionID, &record.digest, &record.finishSeq, &record.status); err != nil {
+		&deadline, &record.sessionID, &record.digest, &record.finishSeq, &record.status, &record.startSeq); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return runRecord{}, ErrRunNotFound
 		}
