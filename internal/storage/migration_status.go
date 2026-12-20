@@ -148,6 +148,19 @@ func appliedVersions(ctx context.Context, db migrationReader) (map[int64]bool, e
 	return result, nil
 }
 
+// CheckArchiveRestoreReady permits restore after later migrations were rolled back.
+func CheckArchiveRestoreReady(ctx context.Context, db *sql.DB, driver string) error {
+	const archiveVersion = 8
+	applied, err := readAppliedVersions(ctx, db, driver)
+	if err != nil {
+		return err
+	}
+	if !applied[archiveVersion] {
+		return errMigrationRequired
+	}
+	return nil
+}
+
 func CheckReady(ctx context.Context, db *sql.DB, driver string) error {
 	statuses, err := MigrationStatuses(ctx, db, driver)
 	if err != nil {

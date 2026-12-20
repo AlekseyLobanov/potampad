@@ -40,7 +40,13 @@ func serverComponents() fx.Option {
 }
 
 func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Rooms {
-	return storage.NewRooms(cfg.Database.Driver, logger, db)
+	var compression storage.SnapshotCompression
+	if cfg.Archive.ActiveSnapshots {
+		compression = storage.SnapshotCompression{
+			MinBytes: cfg.Archive.SnapshotMinBytes, MinSavingsPercent: cfg.Archive.MinSavingsPercent,
+		}
+	}
+	return storage.NewRoomsWithSnapshotCompression(cfg.Database.Driver, logger, db, compression)
 }
 
 func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Readiness {

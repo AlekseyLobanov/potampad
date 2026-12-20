@@ -11,50 +11,63 @@ import (
 // with all archive writers disabled. An interruption leaves readable data and
 // the next run continues from the first remaining block or snapshot.
 func (s *Rooms) RestoreArchive(ctx context.Context) error {
+	cursor := "00000000-0000-0000-0000-000000000000"
 	for {
 		var room string
-		err := s.db.QueryRowContext(ctx, "SELECT room_id FROM room_archive_progress ORDER BY room_id LIMIT 1").Scan(&room)
+		err := s.db.QueryRowContext(ctx, `
+SELECT room_id FROM (
+    SELECT room_id FROM room_archive_progress WHERE room_id>$1
+    UNION ALL
+    SELECT room_id FROM snapshots WHERE room_id>$1 AND archived_size IS NOT NULL
+) candidates ORDER BY room_id LIMIT 1`, cursor).Scan(&room)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("select archive restore candidate: %w", err)
 		}
-		if err := s.restoreArchiveStep(ctx, room); err != nil {
-			return err
+		for {
+			done, err := s.restoreArchiveStep(ctx, room)
+			if err != nil {
+				return err
+			}
+			if done {
+				break
+			}
 		}
+		cursor = room
 	}
 }
 
-func (s *Rooms) restoreArchiveStep(ctx context.Context, room string) error {
+func (s *Rooms) restoreArchiveStep(ctx context.Context, room string) (bool, error) {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := s.lockRoom(ctx, tx, room); err != nil {
 		if errors.Is(err, ErrRoomNotFound) {
-			return nil
+			return true, nil
 		}
-		return err
+		return false, err
 	}
 	block, err := restoreArchiveBlock(ctx, tx, room)
 	if err != nil {
-		return err
+		return false, err
 	}
 	snapshot, err := restoreArchivedSnapshot(ctx, tx, room)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !block && !snapshot {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM room_archive_progress WHERE room_id=$1", room); err != nil {
-			return fmt.Errorf("clear restored archive progress: %w", err)
+			return false, fmt.Errorf("clear restored archive progress: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit archive restore step: %w", err)
+		return false, fmt.Errorf("commit archive restore step: %w", err)
 	}
-	return nil
+	return !block && !snapshot, nil
 }
 
 func restoreArchiveBlock(ctx context.Context, tx *sql.Tx, room string) (bool, error) {

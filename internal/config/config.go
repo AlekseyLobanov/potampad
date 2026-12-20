@@ -36,8 +36,9 @@ type Config struct {
 	sources       map[string]string
 }
 
-// Archive controls bounded background compaction of closed rooms.
+// Archive controls snapshot encoding and bounded compaction of closed rooms.
 type Archive struct {
+	ActiveSnapshots   bool          `mapstructure:"active_snapshots"`
 	Snapshots         bool          `mapstructure:"snapshots"`
 	Events            bool          `mapstructure:"events"`
 	Interval          time.Duration `mapstructure:"interval"`
@@ -49,7 +50,7 @@ type Archive struct {
 	MinSavingsPercent int           `mapstructure:"min_savings_percent"`
 }
 
-func (a Archive) Enabled() bool { return a.Snapshots || a.Events }
+func (a Archive) ClosedEnabled() bool { return a.Snapshots || a.Events }
 
 const defaultArchiveTimeout = 20 * time.Second
 
@@ -343,6 +344,7 @@ func defaults() map[string]any {
 	values["server.public_url"] = "http://localhost:8080"
 	values["server.trusted_proxies"] = []string{}
 	values["logging.outputs"] = []Output{{Format: "json", Level: "info", Path: "stderr"}}
+	values["archive.active_snapshots"] = false
 	values["archive.snapshots"] = false
 	values["archive.events"] = false
 	values["archive.interval"] = time.Minute

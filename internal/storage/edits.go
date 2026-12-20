@@ -340,10 +340,8 @@ func (s *Rooms) applyCanonical(ctx context.Context, tx *sql.Tx, state RoomAccess
 		revision := state.Document.Revision + int64(i) + 1
 		historyEdits = append(historyEdits, editForHistory(result, edit, revision, state.Session.ParticipantID, clientID, now))
 		if revision%interval == 0 {
-			if _, err := tx.ExecContext(ctx, `
-INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`,
-				state.Room.ID, revision, text, s.timestamp(now)); err != nil {
-				return "", editTotals{}, fmt.Errorf("save intermediate snapshot: %w", err)
+			if err := s.appendEditSnapshot(ctx, tx, state.Room.ID, revision, text, now); err != nil {
+				return "", editTotals{}, err
 			}
 		}
 	}
@@ -357,6 +355,25 @@ INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`,
 	totals.bytes = len(text)
 	totals.lines = strings.Count(text, "\n") + 1
 	return text, totals, nil
+}
+
+func (s *Rooms) appendEditSnapshot(ctx context.Context, tx *sql.Tx, room string, revision int64, text string, at time.Time) error {
+	blob, err := s.snapshotCompression.compress(text)
+	if err != nil {
+		return err
+	}
+	if blob == nil {
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,$2,$3,$4)`, room, revision, text, s.timestamp(at))
+	} else {
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO snapshots(room_id,revision,content,created_at,archived_size,archived_content)
+VALUES($1,$2,'',$3,$4,$5)`, room, revision, s.timestamp(at), len(text), blob)
+	}
+	if err != nil {
+		return fmt.Errorf("save intermediate snapshot: %w", err)
+	}
+	return nil
 }
 
 func editForHistory(result changeset.Result, edit collaboration.Edit, revision int64, participant, client string, now time.Time) history.Edit {

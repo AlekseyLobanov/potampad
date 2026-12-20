@@ -18,14 +18,14 @@ import (
 func TestArchiveMaintenance(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	database := filepath.Join(t.TempDir(), "archive.db")
-	writeConfig := func(events bool) {
+	writeConfig := func(events, activeSnapshots bool) {
 		t.Helper()
-		content := fmt.Sprintf("[database]\ndriver='sqlite'\nsqlite_path=%q\n[archive]\nevents=%t\n", database, events)
+		content := fmt.Sprintf("[database]\ndriver='sqlite'\nsqlite_path=%q\n[archive]\nevents=%t\nactive_snapshots=%t\n", database, events, activeSnapshots)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeConfig(false)
+	writeConfig(false, false)
 	if err := Archive(t.Context(), path, false); err == nil {
 		t.Fatal("maintenance must check migrations")
 	}
@@ -35,14 +35,21 @@ func TestArchiveMaintenance(t *testing.T) {
 	if err := Archive(t.Context(), path, false); !errors.Is(err, errArchiveDisabled) {
 		t.Fatalf("compact without formats: %v", err)
 	}
-	writeConfig(true)
+	writeConfig(true, false)
 	if err := Archive(t.Context(), path, true); !errors.Is(err, errArchiveEnabled) {
 		t.Fatalf("restore with an enabled writer: %v", err)
 	}
 	if err := Archive(t.Context(), path, false); err != nil {
 		t.Fatal(err)
 	}
-	writeConfig(false)
+	writeConfig(false, true)
+	if err := Archive(t.Context(), path, true); !errors.Is(err, errArchiveEnabled) {
+		t.Fatalf("restore with active snapshot writer: %v", err)
+	}
+	if err := Archive(t.Context(), path, false); !errors.Is(err, errArchiveDisabled) {
+		t.Fatalf("compact with only active snapshots enabled: %v", err)
+	}
+	writeConfig(false, false)
 	if err := Archive(t.Context(), path, true); err != nil {
 		t.Fatal(err)
 	}

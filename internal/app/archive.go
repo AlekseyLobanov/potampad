@@ -29,20 +29,23 @@ func Archive(ctx context.Context, path string, restore bool) error {
 }
 
 func runArchive(ctx context.Context, cfg config.Config, db *sql.DB, restore bool) error {
-	if err := storage.CheckReady(ctx, db, cfg.Database.Driver); err != nil {
-		return fmt.Errorf("check schema for archive maintenance: %w", err)
-	}
 	store := storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db)
 	if restore {
-		if cfg.Archive.Enabled() {
+		if err := storage.CheckArchiveRestoreReady(ctx, db, cfg.Database.Driver); err != nil {
+			return fmt.Errorf("check schema for archive restore: %w", err)
+		}
+		if cfg.Archive.ClosedEnabled() || cfg.Archive.ActiveSnapshots {
 			return errArchiveEnabled
 		}
 		if err := store.RestoreArchive(ctx); err != nil {
-			return fmt.Errorf("restore closed rooms: %w", err)
+			return fmt.Errorf("restore archived snapshots and events: %w", err)
 		}
 		return nil
 	}
-	if !cfg.Archive.Enabled() {
+	if err := storage.CheckReady(ctx, db, cfg.Database.Driver); err != nil {
+		return fmt.Errorf("check schema for archive compaction: %w", err)
+	}
+	if !cfg.Archive.ClosedEnabled() {
 		return errArchiveDisabled
 	}
 	for {
@@ -58,7 +61,7 @@ func runArchive(ctx context.Context, cfg config.Config, db *sql.DB, restore bool
 
 func sweepArchive(ctx context.Context, store *storage.Rooms, cfg config.Archive, logger *zap.Logger, done chan<- struct{}) {
 	defer close(done)
-	if !cfg.Enabled() {
+	if !cfg.ClosedEnabled() {
 		return
 	}
 	ticker := time.NewTicker(cfg.Interval)

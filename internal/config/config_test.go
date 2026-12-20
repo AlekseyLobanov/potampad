@@ -118,6 +118,30 @@ max_participants = 10
 	}
 }
 
+func TestSnapshotAndBatchDefaults(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.History.SnapshotEveryRevisions != 256 ||
+		cfg.RoomDefaults.Sync.BatchInterval.Milliseconds() != 250 || cfg.Archive.ActiveSnapshots {
+		t.Fatalf("unexpected defaults: %+v %+v", cfg.RoomDefaults, cfg.Archive)
+	}
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_HISTORY_SNAPSHOT_EVERY_REVISIONS", "512")
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_SYNC_BATCH_INTERVAL", "350ms")
+	t.Setenv("POTAMPAD_ARCHIVE_ACTIVE_SNAPSHOTS", "true")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.History.SnapshotEveryRevisions != 512 ||
+		cfg.RoomDefaults.Sync.BatchInterval.Milliseconds() != 350 || !cfg.Archive.ActiveSnapshots {
+		t.Fatalf("unexpected environment overrides: %+v %+v", cfg.RoomDefaults, cfg.Archive)
+	}
+}
+
 func TestPublicURLRequiresHTTPSOutsideLoopback(t *testing.T) {
 	isolateEnv(t)
 	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://pad.example"} {

@@ -8,9 +8,10 @@ receipts and revision boundaries while reducing the bytes stored in closed rooms
 
 ## Decision
 
-Use two independent installation options under `[archive]`. Both are off by
-default. Start with `snapshots` on SQLite and `events` on PostgreSQL, then measure
-database size, live request latency, CPU and RAM for the actual workload.
+Use independent installation options under `[archive]`. They are off by
+default and work on both SQLite and PostgreSQL. `snapshots` packs stored snapshots
+of closed rooms, `active_snapshots` compresses eligible snapshots as accepted
+edits create them, and `events` packs closed-room event payloads.
 
 Closed-room snapshots can replace their text with a zlib blob and its original
 length. A versioned block can hold several complete canonical event payloads.
@@ -23,7 +24,11 @@ Archive work is resumable and limited by the configured number of transactions p
 sweep. Each transaction handles at most one snapshot and one event block. The room
 write lock serializes archive steps, restore and purge. PostgreSQL uses the room
 row lock and SQLite uses its write transaction. Reads use the existing consistent
-transaction. An open room is ineligible for archive work.
+transaction. The background sweep only processes closed rooms. With `active_snapshots` enabled,
+snapshot compression runs inside the existing edit transaction. When disabled,
+that transaction still uses the original plain-text insert. Both writers use
+`snapshot_min_bytes` and `min_savings_percent`. Readers select the
+representation from the snapshot row and validate the original length.
 
 Use `potampad archive compact` for an explicit pass over existing closed rooms with
 the enabled formats. The background worker uses the same operations. A completed
@@ -40,7 +45,9 @@ with a binary that understands 00008.
 
 Disabling archive writes keeps the new binary compatible with both representations.
 Before returning to an older binary, stop archive writers and run
-`potampad archive restore` with both format options disabled. The migration down
+`potampad archive restore` with `snapshots`, `active_snapshots`, and `events` disabled. Restore locates
+compressed snapshots in open rooms as well as closed-room archive records.
+It can run on schema 00008 after later migrations have been rolled back. The migration down
 refuses to remove archive support while archived payloads remain. Run
 `potampad migrate down 7` after the restore and then start the old binary. Recheck
 the last accepted revision and portable export after returning to the legacy

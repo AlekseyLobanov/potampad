@@ -46,12 +46,14 @@ max_document_bytes = 262144
 max_selections_per_client = 8
 
 [room_defaults.sync]
+# Send window for newly created rooms.
 batch_interval = "250ms"
 max_batch_updates = 64
 max_batch_bytes = 1048576
 pending_warning = "2s"
 
 [room_defaults.history]
+# Snapshot interval for newly created rooms. Existing rooms keep their saved policy.
 snapshot_every_revisions = 256
 group_pause = "1s"
 group_max_age = "60s"
@@ -85,9 +87,11 @@ min_run_interval = "1s"
 max_concurrent_runs = 1
 
 
-# Closed-room archival is opt-in. Prefer snapshots first on SQLite and
-# events first on PostgreSQL, then measure on the deployment's own workload.
+# Snapshot and event compression are opt-in on SQLite and PostgreSQL.
 [archive]
+# Compress eligible snapshots as edits create them in open rooms.
+active_snapshots = false
+# Compact eligible snapshots already stored in closed rooms.
 snapshots = false
 events = false
 interval = "1m"

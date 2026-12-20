@@ -13,7 +13,7 @@ import (
 // ArchiveClosed performs bounded, resumable work. Each transaction processes
 // at most one snapshot and one block, and serializes with purge and other workers.
 func (s *Rooms) ArchiveClosed(ctx context.Context, cfg config.Archive) (int, error) {
-	if !cfg.Enabled() {
+	if !cfg.ClosedEnabled() {
 		return 0, nil
 	}
 	for step := range cfg.StepsPerSweep {
@@ -111,14 +111,12 @@ SELECT revision,content FROM snapshots WHERE room_id=$1 AND revision>$2 ORDER BY
 	if err != nil {
 		return after, false, fmt.Errorf("read snapshot for archive: %w", err)
 	}
-	if len(content) < cfg.SnapshotMinBytes || len(content) > archiveLimit {
-		return rev, false, nil
-	}
-	blob, err := archiveCompress([]byte(content))
+	encoding := SnapshotCompression{MinBytes: cfg.SnapshotMinBytes, MinSavingsPercent: cfg.MinSavingsPercent}
+	blob, err := encoding.compress(content)
 	if err != nil {
 		return after, false, err
 	}
-	if archiveSavings(len(content), len(blob)+snapshotArchiveOverhead, cfg.MinSavingsPercent) {
+	if blob != nil {
 		if _, err := tx.ExecContext(ctx, `
 UPDATE snapshots SET archived_size=$1,archived_content=$2,content='' WHERE room_id=$3 AND revision=$4`,
 			len(content), blob, room, rev); err != nil {

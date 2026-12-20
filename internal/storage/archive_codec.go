@@ -17,6 +17,26 @@ const (
 	archiveHeader        = 16 // Two signed 64-bit fields.
 )
 
+// SnapshotCompression uses MinBytes=0 to retain the legacy text representation.
+type SnapshotCompression struct {
+	MinBytes          int
+	MinSavingsPercent int
+}
+
+func (c SnapshotCompression) compress(text string) ([]byte, error) {
+	if c.MinBytes < 1 || len(text) < c.MinBytes || len(text) > archiveLimit {
+		return nil, nil
+	}
+	blob, err := archiveCompress([]byte(text))
+	if err != nil {
+		return nil, err
+	}
+	if !archiveSavings(len(text), len(blob)+snapshotArchiveOverhead, c.MinSavingsPercent) {
+		return nil, nil
+	}
+	return blob, nil
+}
+
 func archiveCompress(raw []byte) ([]byte, error) {
 	var buffer bytes.Buffer
 	writer, err := zlib.NewWriterLevel(&buffer, zlib.BestSpeed)

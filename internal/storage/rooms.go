@@ -25,13 +25,19 @@ var (
 )
 
 type Rooms struct {
-	driver string
-	logger *zap.Logger
-	db     *sql.DB
+	driver              string
+	logger              *zap.Logger
+	db                  *sql.DB
+	snapshotCompression SnapshotCompression
 }
 
 func NewRooms(driver string, logger *zap.Logger, db *sql.DB) *Rooms {
-	return &Rooms{driver: driver, logger: logger.Named("rooms"), db: db}
+	return NewRoomsWithSnapshotCompression(driver, logger, db, SnapshotCompression{})
+}
+
+// NewRoomsWithSnapshotCompression selects encoding for snapshots written with edits.
+func NewRoomsWithSnapshotCompression(driver string, logger *zap.Logger, db *sql.DB, compression SnapshotCompression) *Rooms {
+	return &Rooms{driver: driver, logger: logger.Named("rooms"), db: db, snapshotCompression: compression}
 }
 
 type CreateInput struct {
