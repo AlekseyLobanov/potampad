@@ -14,6 +14,6 @@ operations and access enforcement are not implemented. Draft SQL implements the
 agreed nine tables; review constraints and transaction tests before M1 release.
 SQLite uses WAL, foreign keys, busy timeout, one open connection in this shell;
 actual edit transactions will need explicit serialization. PostgreSQL will use
-room row locks. Migration paths are under `internal/storage/migrations` so they
+room row locks. Migration paths are under `deploy/migrations` so they
 can be embedded. M0: cross-language ChangeSet, Unicode, retry, rebase and RTT
 fairness. M1: real storage/repository contracts, then product endpoints.

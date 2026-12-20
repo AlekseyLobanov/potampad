@@ -3,22 +3,18 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 
+	"example.com/potampad/backend/deploy/migrations"
 	"example.com/potampad/backend/internal/config"
 	_ "github.com/jackc/pgx/v5/stdlib" // Register the PostgreSQL database/sql driver.
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite" // Register the SQLite database/sql driver.
 )
-
-//go:embed migrations/*/*.sql
-var migrationFiles embed.FS
 
 const (
 	sqliteDriver         = "sqlite"
@@ -86,7 +82,7 @@ func migrationProvider(db *sql.DB, driver string) (*goose.Provider, error) {
 	if driver == sqliteDriver {
 		dialect = goose.Dialect("sqlite3")
 	}
-	files, err := fs.Sub(migrationFiles, "migrations/"+driver)
+	files, err := migrations.ForDriver(driver)
 	if err != nil {
 		return nil, fmt.Errorf("migration files: %w", err)
 	}
