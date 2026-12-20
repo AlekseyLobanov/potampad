@@ -15,8 +15,8 @@ import (
 	"example.com/potampad/backend/internal/room"
 	"example.com/potampad/backend/internal/storage"
 	"example.com/potampad/backend/internal/transport"
+	"github.com/gin-gonic/gin"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxevent"
 	"go.uber.org/zap"
 )
 
@@ -29,55 +29,80 @@ const (
 	retentionTimeout     = 30 * time.Second
 )
 
-func New(cfg config.Config, logger *zap.Logger, db *sql.DB) *fx.App {
-	return fx.New(fx.Supply(cfg, logger, db), fx.WithLogger(func(l *zap.Logger) fxevent.Logger {
-		events := &fxevent.ZapLogger{Logger: l.Named("fx")}
-		events.UseLogLevel(zap.DebugLevel)
-		return events
-	}), fx.Invoke(registerHTTP))
+func serverComponents() fx.Option {
+	return fx.Options(
+		fx.Provide(newRoomStore, newRoomService, newAdminService, presence.NewService, transport.NewAppRouter, newHTTPServer),
+		fx.Invoke(registerHTTP),
+	)
 }
 
-func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Logger, shutdowner fx.Shutdowner) error {
-	logger = logger.Named("http")
-	roomStore := storage.NewRooms(cfg.Database.Driver, logger, db)
+func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Rooms {
+	return storage.NewRooms(cfg.Database.Driver, logger, db)
+}
+
+func newRoomService(cfg config.Config, logger *zap.Logger, store *storage.Rooms) (*room.Service, error) {
 	service, err := room.NewService(room.Config{
 		Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings,
-	}, logger, roomStore)
+	}, logger, store)
 	if err != nil {
-		return fmt.Errorf("initialize room service: %w", err)
+		return nil, fmt.Errorf("initialize room service: %w", err)
 	}
-	live := presence.NewService()
-	administrator := admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, roomStore)
+	return service, nil
+}
+
+func newAdminService(cfg config.Config, store *storage.Rooms) *admin.Service {
+	return admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
+}
+
+func newHTTPServer(cfg config.Config, router *gin.Engine) *http.Server {
+	return &http.Server{Addr: cfg.Server.Listen, Handler: router, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+}
+
+type serverLifecycle struct {
+	fx.In
+
+	Lifecycle fx.Lifecycle
+	Config    config.Config
+	DB        *sql.DB
+	Logger    *zap.Logger
+	Shutdown  fx.Shutdowner
+	Store     *storage.Rooms
+	Rooms     *room.Service
+	Presence  *presence.Service
+	Server    *http.Server
+}
+
+func registerHTTP(p serverLifecycle) {
+	logger := p.Logger.Named("http")
 	historyStop := make(chan struct{})
 	retentionCtx, stopRetention := context.WithCancel(context.Background())
 	retentionDone := make(chan struct{})
 	historyDone := make(chan struct{})
-	server := &http.Server{Addr: cfg.Server.Listen, Handler: transport.NewAppRouter(cfg, db, service, administrator, live), ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
-	lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
-		if cfg.Database.AutoMigrate {
-			if err := storage.Migrate(ctx, db, cfg.Database.Driver); err != nil {
+	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
+		if p.Config.Database.AutoMigrate {
+			if err := storage.Migrate(ctx, p.DB, p.Config.Database.Driver); err != nil {
 				return fmt.Errorf("auto-migrate database: %w", err)
 			}
 		}
 		var listen net.ListenConfig
-		ln, err := listen.Listen(ctx, "tcp", server.Addr)
+		ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
-		go sweepHistory(context.WithoutCancel(ctx), roomStore, logger, historyStop, historyDone)
-		go sweepRetention(retentionCtx, roomStore, live, logger, retentionDone)
+		go sweepHistory(context.WithoutCancel(ctx), p.Store, logger, historyStop, historyDone)
+		go sweepRetention(retentionCtx, p.Store, p.Presence, logger, retentionDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
-			if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := p.Server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Error("HTTP server stopped", zap.Error(err))
-				if e := shutdowner.Shutdown(fx.ExitCode(1)); e != nil {
+				if e := p.Shutdown.Shutdown(fx.ExitCode(1)); e != nil {
 					logger.Error("shutdown request failed", zap.Error(e))
 				}
 			}
 		}()
 		return nil
 	}, OnStop: func(ctx context.Context) error {
-		service.StopStreams()
+		p.Rooms.StopStreams()
 		stopRetention()
 		close(historyStop)
 		select {
@@ -88,12 +113,11 @@ func registerHTTP(lc fx.Lifecycle, cfg config.Config, db *sql.DB, logger *zap.Lo
 		case <-historyDone:
 		case <-ctx.Done():
 		}
-		if err := server.Shutdown(ctx); err != nil {
+		if err := p.Server.Shutdown(ctx); err != nil {
 			return fmt.Errorf("shutdown HTTP listener: %w", err)
 		}
 		return nil
 	}})
-	return nil
 }
 
 func sweepHistory(ctx context.Context, store *storage.Rooms, logger *zap.Logger, stop <-chan struct{}, done chan<- struct{}) {

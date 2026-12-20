@@ -19,6 +19,7 @@ import (
 	"example.com/potampad/backend/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"go.uber.org/fx"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -127,7 +128,7 @@ func openTestDatabase(t *testing.T, cfg config.Config) *sql.DB {
 func startTestApp(t *testing.T, cfg config.Config, db *sql.DB) (string, func()) {
 	t.Helper()
 	core, observed := observer.New(zap.InfoLevel)
-	a := New(cfg, zap.New(core), db)
+	a := fx.New(serverComponents(), fx.Supply(cfg, zap.New(core), db), fx.NopLogger)
 	if err := a.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

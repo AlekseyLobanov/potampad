@@ -1,0 +1,142 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	"example.com/potampad/backend/internal/config"
+	"example.com/potampad/backend/internal/storage"
+	"example.com/potampad/backend/logging"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxevent"
+	"go.uber.org/zap"
+)
+
+const shutdownTimeout = 10 * time.Second
+
+var errServerExit = errors.New("HTTP server exited unsuccessfully")
+
+// commandResources also closes providers acquired before a startup failure.
+type commandResources struct {
+	close []func() error
+}
+
+func (r *commandResources) release() error {
+	var err error
+	for _, close := range slices.Backward(r.close) {
+		err = errors.Join(err, close())
+	}
+	return err
+}
+
+func openDatabase(ctx context.Context, resources *commandResources, cfg config.Config) (*sql.DB, error) {
+	db, err := storage.Open(ctx, cfg.Database)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	resources.close = append(resources.close, db.Close)
+	return db, nil
+}
+
+func newLogger(resources *commandResources, cfg config.Config) (*zap.Logger, error) {
+	logger, cleanup, err := logging.New(cfg.Logging)
+	if err != nil {
+		return nil, fmt.Errorf("initialize logs: %w", err)
+	}
+	resources.close = append(resources.close, cleanup)
+	return logger, nil
+}
+
+func fxLogger(logger *zap.Logger) fxevent.Logger {
+	events := &fxevent.ZapLogger{Logger: logger.Named("fx")}
+	events.UseLogLevel(zap.DebugLevel)
+	return events
+}
+
+func Serve(ctx context.Context, path string) error {
+	return run(ctx, path, true, serverComponents(), fx.Provide(openDatabase, newLogger), fx.WithLogger(fxLogger))
+}
+
+func Validate(ctx context.Context, path string, out io.Writer) error {
+	return run(ctx, path, false, fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle, _ config.Config) {
+		lc.Append(fx.StartHook(func() error {
+			if _, err := fmt.Fprintln(out, "configuration valid"); err != nil {
+				return fmt.Errorf("write command output: %w", err)
+			}
+			return nil
+		}))
+	}))
+}
+
+func Migrate(ctx context.Context, path string) error {
+	return runMigration(ctx, path, storage.Migrate)
+}
+
+func MigrationStatus(ctx context.Context, path string, out io.Writer) error {
+	return runMigration(ctx, path, func(ctx context.Context, db *sql.DB, driver string) error {
+		statuses, err := storage.MigrationStatuses(ctx, db, driver)
+		if err != nil {
+			return fmt.Errorf("read migration status: %w", err)
+		}
+		for _, migration := range statuses {
+			state := "pending"
+			if migration.Applied {
+				state = "applied"
+			}
+			if _, err := fmt.Fprintf(out, "%05d %s\n", migration.Version, state); err != nil {
+				return fmt.Errorf("write migration status: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func runMigration(ctx context.Context, path string, action func(context.Context, *sql.DB, string) error) error {
+	return run(ctx, path, false, fx.NopLogger, fx.Provide(openDatabase), fx.Invoke(func(lc fx.Lifecycle, cfg config.Config, db *sql.DB) {
+		lc.Append(fx.StartHook(func(ctx context.Context) error { return action(ctx, db, cfg.Database.Driver) }))
+	}))
+}
+
+func run(ctx context.Context, path string, wait bool, options ...fx.Option) (err error) {
+	start, cancel := context.WithCancel(ctx)
+	if wait {
+		cancel()
+		start, cancel = context.WithTimeout(ctx, fx.DefaultTimeout)
+	}
+	defer cancel()
+	resources := &commandResources{}
+	defer func() { err = errors.Join(err, resources.release()) }()
+	graph := fx.New(fx.Supply(resources), fx.Provide(func() context.Context { return start }, func() (config.Config, error) {
+		cfg, err := config.Load(path)
+		if err != nil {
+			return config.Config{}, fmt.Errorf("load configuration: %w", err)
+		}
+		return cfg, nil
+	}), fx.Options(options...))
+	if err := graph.Start(start); err != nil {
+		return fmt.Errorf("start command: %w", err)
+	}
+	cancel()
+	var exitCode int
+	if wait {
+		select {
+		case <-ctx.Done():
+		case signal := <-graph.Wait():
+			exitCode = signal.ExitCode
+		}
+	}
+	stop, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer stopCancel()
+	if stopErr := graph.Stop(stop); stopErr != nil {
+		err = fmt.Errorf("stop command: %w", stopErr)
+	}
+	if exitCode != 0 {
+		err = errors.Join(err, fmt.Errorf("server exit code %d: %w", exitCode, errServerExit))
+	}
+	return err
+}

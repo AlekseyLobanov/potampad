@@ -7,6 +7,7 @@ import (
 
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/storage"
+	"go.uber.org/fx"
 	"go.uber.org/zap"
 )
 
@@ -28,7 +29,7 @@ func TestLifecycle(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	a := New(cfg, zap.NewNop(), db)
+	a := fx.New(serverComponents(), fx.Supply(cfg, zap.NewNop(), db), fx.NopLogger)
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
