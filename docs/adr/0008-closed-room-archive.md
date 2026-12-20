@@ -38,10 +38,16 @@ re-encoding completed rooms.
 
 ## Deployment and rollback
 
-Apply migration 00008 and update all backend instances before enabling archive
-writes. The previous binary's `migrate check` reports the newer migration as unknown.
-Use this check as a deployment gate. Serve traffic against an archived database
-with a binary that understands 00008.
+Use the maintenance window to stop admitting traffic, let existing queries
+finish and stop all backend instances. PostgreSQL's ordinary `DROP INDEX` in
+00009 waits for locks held by active transactions, including history exports.
+Finish any external queries against `room_events` before migrating.
+
+With all archive flags off, run `potampad migrate up` and `potampad migrate check`
+using the new binary. The resulting schema includes 00008 and 00009. Start all
+backend instances with the new binary, then verify `/readyz`. Readiness requires the
+latest schema, so it is checked after migration. Once all readers are ready, enable
+the selected archive options and verify readiness again before resuming traffic.
 
 Disabling archive writes keeps the new binary compatible with both representations.
 Before returning to an older binary, stop archive writers and run

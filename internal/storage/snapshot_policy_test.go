@@ -10,6 +10,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"go.uber.org/zap"
 )
@@ -38,6 +39,9 @@ func TestActiveSnapshotCompression(t *testing.T) {
 			assertActiveSnapshotRevision(t, store, owner, 3, prefix+"ab")
 			assertActiveSnapshotRevision(t, store, owner, 4, "g"+prefix+"ab")
 
+			restarted := NewRooms(driver, zap.NewNop(), db)
+			closedID := createEventOnlyArchive(t, db, restarted)
+
 			// A refused downgrade may already have rolled back migration 00009.
 			if err := MigrateTo(t.Context(), db, driver, 7, false); err == nil {
 				t.Fatal("downgrade accepted compressed snapshots in an open room")
@@ -45,10 +49,12 @@ func TestActiveSnapshotCompression(t *testing.T) {
 			if err := CheckArchiveRestoreReady(t.Context(), db, driver); err != nil {
 				t.Fatal(err)
 			}
-			restarted := NewRooms(driver, zap.NewNop(), db)
 			assertActiveSnapshotRevision(t, restarted, owner, 2, prefix+"a")
 			if err := restarted.RestoreArchive(t.Context()); err != nil {
 				t.Fatal(err)
+			}
+			if countArchive(t, db, countBlocks, closedID) != 0 {
+				t.Fatal("restore left event archive blocks in the closed room")
 			}
 			assertStoredSnapshot(t, db, room.ID, 2, prefix+"a", 0)
 			assertStoredSnapshot(t, db, room.ID, 4, "g"+prefix+"ab", 0)
@@ -58,6 +64,18 @@ func TestActiveSnapshotCompression(t *testing.T) {
 			}
 		})
 	}
+}
+
+func createEventOnlyArchive(t *testing.T, db *sql.DB, store *Rooms) string {
+	t.Helper()
+	_, room, _ := archiveFixture(t, store, true)
+	drainArchive(t, store, config.Archive{
+		Events: true, StepsPerSweep: 1, BlockBytes: 2048, BlockEvents: 4, MinSavingsPercent: 15,
+	})
+	if countArchive(t, db, countBlocks, room) == 0 || countArchive(t, db, countCompressedSnapshots, room) != 0 {
+		t.Fatal("closed fixture must contain only event archive blocks")
+	}
+	return room
 }
 
 func activeSnapshotRoom(t *testing.T, store *Rooms) (Room, collaboration.Actor, collaboration.Actor, string, string) {

@@ -11,15 +11,25 @@ import (
 // with all archive writers disabled. An interruption leaves readable data and
 // the next run continues from the first remaining block or snapshot.
 func (s *Rooms) RestoreArchive(ctx context.Context) error {
+	// Drain event archives first, then scan the snapshots that remain compressed.
+	// Combining the queries can rescan ordinary snapshots for every event archive.
+	queries := []string{
+		"SELECT room_id FROM room_archive_progress WHERE room_id>$1 ORDER BY room_id LIMIT 1",
+		"SELECT room_id FROM snapshots WHERE room_id>$1 AND archived_size IS NOT NULL ORDER BY room_id LIMIT 1",
+	}
+	for _, query := range queries {
+		if err := s.restoreArchivePass(ctx, query); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Rooms) restoreArchivePass(ctx context.Context, query string) error {
 	cursor := "00000000-0000-0000-0000-000000000000"
 	for {
 		var room string
-		err := s.db.QueryRowContext(ctx, `
-SELECT room_id FROM (
-    SELECT room_id FROM room_archive_progress WHERE room_id>$1
-    UNION ALL
-    SELECT room_id FROM snapshots WHERE room_id>$1 AND archived_size IS NOT NULL
-) candidates ORDER BY room_id LIMIT 1`, cursor).Scan(&room)
+		err := s.db.QueryRowContext(ctx, query, cursor).Scan(&room)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
