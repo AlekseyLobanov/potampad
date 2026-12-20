@@ -22,6 +22,41 @@ func TestExample(t *testing.T) {
 	}
 }
 
+func TestExecutionPolicy(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := json.Marshal(settings.ProjectPolicy(cfg.RoomDefaults, false)["code_execution"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const defaults = `{"enabled_by_default":false,"reviewer_can_toggle":true,"allowed_languages":["go","python"],"execution_timeout_ms":5000,"runtime_load_timeout_ms":60000,"max_output_bytes":65536,"min_run_interval_ms":1000,"max_concurrent_runs":1}`
+	if string(projection) != defaults {
+		t.Fatalf("unexpected defaults: %s", projection)
+	}
+	for _, invalid := range []string{
+		`allowed_languages = ["ruby"]`, `allowed_languages = ["go", "go"]`,
+		`execution_timeout = "0s"`, `runtime_load_timeout = "-1s"`, `min_run_interval = "-1ms"`,
+		`max_output_bytes = 0`, `max_concurrent_runs = 2`,
+	} {
+		if _, err := Load(writeConfig(t, "[code_execution]\n"+invalid)); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+	cfg, err = Load(writeConfig(t, "[code_execution]\nenabled_by_default = true\nallowed_languages = []\nmin_run_interval = \"0s\""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := json.Marshal(settings.ProjectPolicy(cfg.RoomDefaults, true)["code_execution"])
+	if err != nil || !strings.Contains(string(values), `"allowed_languages":[]`) ||
+		!strings.Contains(string(values), `"min_run_interval_ms":0`) {
+		t.Fatalf("empty languages or zero interval lost: %s %v", values, err)
+	}
+}
+
 func TestPrecedence(t *testing.T) {
 	isolateEnv(t)
 	t.Chdir(t.TempDir())

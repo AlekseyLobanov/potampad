@@ -21,16 +21,17 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
-	Server       Server          `mapstructure:"server"`
-	Database     Database        `mapstructure:"database"      json:"-"`
-	Logging      Logging         `mapstructure:"logging"`
-	Admin        Admin           `mapstructure:"admin"         json:"-"`
-	Creation     Creation        `mapstructure:"creation"`
-	Alias        Alias           `mapstructure:"alias"`
-	Reviewer     Reviewer        `mapstructure:"reviewer"`
-	RoomDefaults settings.Policy `mapstructure:"room_defaults"`
-	Metrics      Metrics         `mapstructure:"metrics"`
-	sources      map[string]string
+	CodeExecution settings.ExecutionPolicy `mapstructure:"code_execution"`
+	Server        Server                   `mapstructure:"server"`
+	Database      Database                 `mapstructure:"database"       json:"-"`
+	Logging       Logging                  `mapstructure:"logging"`
+	Admin         Admin                    `mapstructure:"admin"          json:"-"`
+	Creation      Creation                 `mapstructure:"creation"`
+	Alias         Alias                    `mapstructure:"alias"`
+	Reviewer      Reviewer                 `mapstructure:"reviewer"`
+	RoomDefaults  settings.Policy          `mapstructure:"room_defaults"`
+	Metrics       Metrics                  `mapstructure:"metrics"`
+	sources       map[string]string
 }
 
 type Server struct {
@@ -139,6 +140,7 @@ func Load(path string) (Config, error) {
 	cfg.sources = sources
 	cfg.RoomDefaults.SchemaVersion = settings.SchemaVersion
 	cfg.RoomDefaults.ReviewerSecretLength = cfg.Reviewer.SecretLength
+	cfg.RoomDefaults.CodeExecution = &cfg.CodeExecution
 	if err := cfg.validateRuntime(); err != nil {
 		return Config{}, err
 	}
@@ -297,6 +299,15 @@ const (
 
 func defaults() map[string]any {
 	values := settings.DefaultValues()
+	execution := settings.DefaultExecutionPolicy()
+	values["code_execution.enabled_by_default"] = execution.EnabledByDefault
+	values["code_execution.reviewer_can_toggle"] = execution.ReviewerCanToggle
+	values["code_execution.allowed_languages"] = execution.AllowedLanguages
+	values["code_execution.execution_timeout"] = execution.ExecutionTimeout
+	values["code_execution.runtime_load_timeout"] = execution.RuntimeLoadTimeout
+	values["code_execution.max_output_bytes"] = execution.MaxOutputBytes
+	values["code_execution.min_run_interval"] = execution.MinRunInterval
+	values["code_execution.max_concurrent_runs"] = execution.MaxConcurrentRuns
 	values["server.listen"] = "0.0.0.0:8080"
 	values["server.public_url"] = "http://localhost:8080"
 	values["server.trusted_proxies"] = []string{}

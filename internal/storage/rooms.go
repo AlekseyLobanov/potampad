@@ -77,6 +77,10 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	if err != nil {
 		return Room{}, fmt.Errorf("validate room policy: %w", err)
 	}
+	if policy.CodeExecution != nil {
+		execution := policy.CodeExecution.ForLanguages(policy.AllowedLanguages)
+		policy.CodeExecution = &execution
+	}
 	if in.Language == "" {
 		in.Language = policy.DefaultLanguage
 	}

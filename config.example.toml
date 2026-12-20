@@ -73,3 +73,13 @@ inactivity = "120s"
 [metrics]
 enabled = true
 path = "/metrics"
+
+[code_execution]
+enabled_by_default = false
+reviewer_can_toggle = true
+allowed_languages = ["go", "python"]
+execution_timeout = "5s"
+runtime_load_timeout = "60s"
+max_output_bytes = 65536
+min_run_interval = "1s"
+max_concurrent_runs = 1

@@ -1,7 +1,9 @@
 package room_test
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,13 +13,19 @@ import (
 	"example.com/potampad/backend/internal/alias"
 	"example.com/potampad/backend/internal/config"
 	"example.com/potampad/backend/internal/room"
+	"example.com/potampad/backend/internal/settings"
 	"example.com/potampad/backend/internal/storage"
 	"go.uber.org/zap"
 )
 
 func testService(t *testing.T) *room.Service {
 	t.Helper()
-	cfg, err := config.Load("../../config.example.toml")
+	return testServiceFrom(t, "../../config.example.toml")
+}
+
+func testServiceFrom(t *testing.T, path string) *room.Service {
+	t.Helper()
+	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +74,38 @@ func TestRoomCreation(t *testing.T) {
 	generated, _, err := svc.Create(ctx, room.CreateRequest{}, "local")
 	if err != nil || len(strings.Split(generated.Room.Alias, "-")) != 3 {
 		t.Fatalf("generate: %q, %v", generated.Room.Alias, err)
+	}
+}
+
+func TestExecutionPolicySnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(`[database]
+driver = "sqlite"
+[room_defaults]
+allowed_languages = ["python", "plaintext"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := testServiceFrom(t, path)
+	_, token, err := svc.Create(t.Context(), room.CreateRequest{Alias: "run-policy"}, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := svc.Bootstrap(t.Context(), "run-policy", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := snapshot.Settings["code_execution"]
+	raw, err := json.Marshal(value)
+	if err != nil || !strings.Contains(string(raw), `"allowed_languages":["python"]`) {
+		t.Fatalf("expected intersection of room and execution languages: %s %v", raw, err)
+	}
+	var old settings.Policy
+	if err := json.Unmarshal([]byte(`{"PolicyID":"legacy"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := settings.ProjectPolicy(old, true)["code_execution"]; ok {
+		t.Fatal("enabled execution projection for a legacy snapshot")
 	}
 }
 

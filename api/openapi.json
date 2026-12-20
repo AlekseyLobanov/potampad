@@ -3455,6 +3455,9 @@
           },
           "analytics": {
             "$ref": "#/components/schemas/AnalyticsSettings"
+          },
+          "code_execution": {
+            "$ref": "#/components/schemas/ExecutionPolicy"
           }
         },
         "additionalProperties": false,
@@ -5531,6 +5534,350 @@
           "type",
           "payload"
         ]
+      },
+      "ExecutionLanguage": {
+        "type": "string",
+        "enum": [
+          "go",
+          "python"
+        ]
+      },
+      "ExecutionPolicy": {
+        "type": "object",
+        "properties": {
+          "enabled_by_default": {
+            "type": "boolean"
+          },
+          "reviewer_can_toggle": {
+            "type": "boolean"
+          },
+          "allowed_languages": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ExecutionLanguage"
+            }
+          },
+          "execution_timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "runtime_load_timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "min_run_interval_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_concurrent_runs": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          }
+        },
+        "required": [
+          "enabled_by_default",
+          "reviewer_can_toggle",
+          "allowed_languages",
+          "execution_timeout_ms",
+          "runtime_load_timeout_ms",
+          "max_output_bytes",
+          "min_run_interval_ms",
+          "max_concurrent_runs"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSetRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "client_id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSetReply": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "enabled",
+          "event_seq"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionStartRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "language": {
+            "$ref": "#/components/schemas/ExecutionLanguage"
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "request_id",
+          "client_id",
+          "revision",
+          "language",
+          "event_seq"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionStartReply": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "language": {
+            "$ref": "#/components/schemas/ExecutionLanguage"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finish_token": {
+            "type": "string",
+            "writeOnly": false,
+            "description": "Returned only to the client authorized to submit finish."
+          }
+        },
+        "required": [
+          "run_id",
+          "revision",
+          "language",
+          "deadline",
+          "finish_token"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionFinishRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "finish_token": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "error",
+              "timed_out",
+              "output_limit"
+            ]
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "request_id",
+          "client_id",
+          "finish_token",
+          "status",
+          "stdout",
+          "stderr",
+          "duration_ms"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionStopRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "request_id",
+          "client_id"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionTerminalReply": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "error",
+              "timed_out",
+              "output_limit",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "event_seq"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionStarted": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "language": {
+            "$ref": "#/components/schemas/ExecutionLanguage"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "run_id",
+          "participant_id",
+          "client_id",
+          "revision",
+          "language",
+          "deadline"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionFinished": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "error",
+              "timed_out",
+              "output_limit",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "nullable": true
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "stdout",
+          "stderr",
+          "duration_ms"
+        ],
+        "additionalProperties": false
       }
     }
   }

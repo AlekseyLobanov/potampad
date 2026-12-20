@@ -22,6 +22,9 @@ func ProjectPolicy(p Policy, canReview bool) map[string]any {
 			"heartbeat_interval_ms": p.Presence.HeartbeatInterval.Milliseconds(), "ttl_ms": p.Presence.TTL.Milliseconds(),
 		},
 	}
+	if p.CodeExecution != nil {
+		result["code_execution"] = p.CodeExecution.project()
+	}
 	if canReview {
 		result["history"] = map[string]int64{
 			"snapshot_every_revisions": int64(p.History.SnapshotEveryRevisions),

@@ -19,19 +19,20 @@ var ErrInvalidPolicy = errors.New("invalid room policy")
 // Policy is the server-side snapshot for a single room. Durations use Go's
 // native time.Duration. Administrative override values use integer milliseconds.
 type Policy struct {
-	ReviewerSecretLength   int           `mapstructure:"-"                         json:"reviewer_secret_length"`
-	SchemaVersion          int           `mapstructure:"-"`
-	PolicyID               string        `mapstructure:"policy_id"`
-	DefaultLanguage        string        `mapstructure:"default_language"`
-	AllowedLanguages       []string      `mapstructure:"allowed_languages"`
-	TTL                    time.Duration `mapstructure:"ttl"`
-	MaxParticipants        int           `mapstructure:"max_participants"`
-	MaxDocumentBytes       int           `mapstructure:"max_document_bytes"`
-	MaxSelectionsPerClient int           `mapstructure:"max_selections_per_client"`
-	Sync                   Sync          `mapstructure:"sync"`
-	History                History       `mapstructure:"history"`
-	Presence               Presence      `mapstructure:"presence"`
-	Analytics              Analytics     `mapstructure:"analytics"`
+	CodeExecution          *ExecutionPolicy `mapstructure:"-"                         json:"code_execution,omitempty"`
+	ReviewerSecretLength   int              `mapstructure:"-"                         json:"reviewer_secret_length"`
+	SchemaVersion          int              `mapstructure:"-"`
+	PolicyID               string           `mapstructure:"policy_id"`
+	DefaultLanguage        string           `mapstructure:"default_language"`
+	AllowedLanguages       []string         `mapstructure:"allowed_languages"`
+	TTL                    time.Duration    `mapstructure:"ttl"`
+	MaxParticipants        int              `mapstructure:"max_participants"`
+	MaxDocumentBytes       int              `mapstructure:"max_document_bytes"`
+	MaxSelectionsPerClient int              `mapstructure:"max_selections_per_client"`
+	Sync                   Sync             `mapstructure:"sync"`
+	History                History          `mapstructure:"history"`
+	Presence               Presence         `mapstructure:"presence"`
+	Analytics              Analytics        `mapstructure:"analytics"`
 }
 
 type Sync struct {
@@ -88,7 +89,7 @@ func DefaultPolicy() Policy {
 		SchemaVersion:          SchemaVersion,
 		ReviewerSecretLength:   access.MinReviewerLength,
 		PolicyID:               "default-v1",
-		DefaultLanguage:        "python",
+		DefaultLanguage:        pythonLanguage,
 		AllowedLanguages:       supportedLanguages(),
 		TTL:                    defaultRoomTTL,
 		MaxParticipants:        defaultMaxParticipants,
@@ -226,6 +227,11 @@ func (p *Policy) fields() map[string]any {
 }
 
 func (p Policy) validate() error {
+	if p.CodeExecution != nil {
+		if err := p.CodeExecution.Validate(); err != nil {
+			return err
+		}
+	}
 	if p.SchemaVersion != SchemaVersion || p.PolicyID == "" || p.TTL <= 0 ||
 		p.MaxParticipants < 1 || p.MaxDocumentBytes < 1 || p.MaxSelectionsPerClient < 1 {
 		return fmt.Errorf("room limits or version: %w", ErrInvalidPolicy)
@@ -244,7 +250,7 @@ func (p Policy) validate() error {
 }
 
 func supportedLanguages() []string {
-	return []string{"plaintext", "python", "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"}
+	return []string{"plaintext", pythonLanguage, "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"}
 }
 
 func (p Policy) validateLanguages() error {
