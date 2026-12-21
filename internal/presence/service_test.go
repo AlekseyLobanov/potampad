@@ -77,3 +77,41 @@ func TestPresenceLimits(t *testing.T) {
 		t.Fatal("own connection was not removed")
 	}
 }
+
+func TestHTTPPresenceRequiresCurrentStream(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, MaxSelections: 1, MaxDocumentBytes: 100, UpdateInterval: time.Millisecond, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "tab", ParticipantID: "person", DisplayName: "Sam", HTTP: true}
+	sse, _, err := s.Connect(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := Update{ClientID: identity.ClientID, Sequence: 1}
+	notice, err := s.UpdateHTTP(identity.Room, update, 0, "", now)
+	if err != nil || notice.Type != "presence.updated" {
+		t.Fatalf("current SSE presence update: %v, %v", notice.Type, err)
+	}
+
+	identity.HTTP = false
+	ws, _, err := s.Connect(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Disconnect(sse); ok {
+		t.Fatal("old SSE disconnect removed replacement WS")
+	}
+	update.Sequence++
+	if _, err := s.UpdateHTTP(identity.Room, update, 0, "", now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("old SSE POST against WS: %v", err)
+	}
+	if !s.Current(ws) {
+		t.Fatal("late POST displaced current WS generation")
+	}
+	if _, ok := s.Disconnect(ws); !ok {
+		t.Fatal("current WS disconnect did not remove presence")
+	}
+	if _, err := s.UpdateHTTP(identity.Room, update, 0, "", now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("old SSE POST after disconnect: %v", err)
+	}
+}

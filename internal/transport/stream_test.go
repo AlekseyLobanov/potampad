@@ -146,3 +146,42 @@ func TestPresenceOnSSE(t *testing.T) {
 	}
 	t.Fatalf("presence notice missing: %v", lines.Err())
 }
+
+func TestPresenceHTTPWithoutStream(t *testing.T) {
+	router, db := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
+	client := editorClient(t, router, guest)
+	sync := browserCall(router, http.MethodGet, editRoom+"/sync?client_id="+client+"&after_event_seq=1", "", guest)
+	if sync.Code != http.StatusOK {
+		t.Fatalf("catch-up status: %d", sync.Code)
+	}
+	checkPresenceStatus := func(cookie *http.Cookie, clientID string, want int, code string) {
+		t.Helper()
+		update := `{"client_id":"` + clientID + `","presence_seq":1,"revision":0,"selections":[],"primary":0}`
+		reply := browserCall(router, http.MethodPost, editRoom+"/presence", update, cookie)
+		if reply.Code != want || !strings.Contains(reply.Body.String(), code) {
+			t.Errorf("presence status = %d, want %d with %q", reply.Code, want, code)
+		}
+	}
+	checkPresenceStatus(guest, client, http.StatusConflict, "stale_connection")
+	checkPresenceStatus(owner, client, http.StatusForbidden, "client_forbidden")
+
+	roster := browserCall(router, http.MethodGet, editRoom+"/presence", "", owner)
+	if roster.Code != http.StatusOK || !strings.Contains(roster.Body.String(), `"participant_count":0`) {
+		t.Fatalf("reviewer presence snapshot after catch-up: status %d, want 200 with no participants", roster.Code)
+	}
+	expired := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Casey"}`, nil))
+	expiredClient := editorClient(t, router, expired)
+	digest := access.Hash(expired.Value)
+	if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET expires_at=created_at WHERE token_hash=$1", digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	checkPresenceStatus(expired, expiredClient, http.StatusUnauthorized, "session_required")
+
+	closed := browserCall(router, http.MethodPost, editRoom+"/close", "", owner)
+	if closed.Code != http.StatusOK {
+		t.Fatalf("close status: %d", closed.Code)
+	}
+	checkPresenceStatus(guest, client, http.StatusGone, "room_closed")
+}
