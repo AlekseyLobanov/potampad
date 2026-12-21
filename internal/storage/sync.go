@@ -200,7 +200,7 @@ func (s *Rooms) RenameParticipant(ctx context.Context, actor collaboration.Actor
 		return collaboration.RenameResult{}, err
 	}
 	if state.Session.DisplayName == name {
-		return collaboration.RenameResult{DisplayName: name, EventSeq: state.Document.EventSeq}, nil
+		return collaboration.RenameResult{DisplayName: name, EventSeq: state.Document.EventSeq, ParticipantID: state.Session.ParticipantID}, nil
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE participants SET display_name=$3 WHERE room_id=$1 AND id=$2",
 		state.Room.ID, state.Session.ParticipantID, name); err != nil {
@@ -211,7 +211,7 @@ func (s *Rooms) RenameParticipant(ctx context.Context, actor collaboration.Actor
 	if err != nil {
 		return collaboration.RenameResult{}, err
 	}
-	return collaboration.RenameResult{DisplayName: name, EventSeq: seq}, nil
+	return collaboration.RenameResult{DisplayName: name, EventSeq: seq, ParticipantID: state.Session.ParticipantID}, nil
 }
 
 func (s *Rooms) commitMetadata(ctx context.Context, tx *sql.Tx, state RoomAccess, kind string, payload any) (int64, error) {

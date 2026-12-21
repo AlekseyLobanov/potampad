@@ -121,8 +121,9 @@ type Document struct {
 }
 
 type RenameResult struct {
-	DisplayName string `json:"display_name"`
-	EventSeq    int64  `json:"event_seq"`
+	DisplayName   string `json:"display_name"`
+	EventSeq      int64  `json:"event_seq"`
+	ParticipantID string `json:"-"`
 }
 
 type Repository interface {

@@ -42,6 +42,8 @@ func (h *roomHTTP) pushBatch(c *gin.Context) bool {
 	if !ok {
 		return false
 	}
+	names := h.presenceNames.forRoom(actor.Alias)
+	nameEpoch := names.epoch.Load()
 	state, ok := h.readAccount(c)
 	if !ok {
 		return false
@@ -50,8 +52,19 @@ func (h *roomHTTP) pushBatch(c *gin.Context) bool {
 	if !decodeRoomJSONLimit(c, &req, false, int64(state.Policy.Sync.MaxBatchBytes)) {
 		return false
 	}
+	// The first HTTP edit can create presence when it commits. Order that
+	// registration with rename without holding the lock during body reads.
 	started := time.Now()
+	names.Lock()
+	if names.epoch.Load() != nameEpoch {
+		state, ok = h.readAccount(c)
+		if !ok {
+			names.Unlock()
+			return false
+		}
+	}
 	result, err := h.service.Edits().PushBatchResult(c.Request.Context(), actor, req, h.admitEdit(state, req.ClientID, presence.Handle{}))
+	names.Unlock()
 	h.metrics.batch(transportHTTP, started, result, err)
 	if err != nil {
 		roomError(c, err)
@@ -154,7 +167,14 @@ func (h *roomHTTP) rename(c *gin.Context) {
 	if !decodeRoomJSON(c, &req, false) {
 		return
 	}
+	names := h.presenceNames.forRoom(actor.Alias)
+	names.Lock()
 	result, err := h.service.Edits().Rename(c.Request.Context(), actor, req.DisplayName)
+	if err == nil {
+		h.presence.Rename(actor.Alias, result.ParticipantID, result.DisplayName, result.EventSeq)
+		names.epoch.Add(1)
+	}
+	names.Unlock()
 	if err != nil {
 		roomError(c, err)
 		return

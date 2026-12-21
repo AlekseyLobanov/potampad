@@ -38,9 +38,10 @@ type Update struct {
 }
 
 type Entry struct {
-	ParticipantID string `json:"participant_id"`
-	DisplayName   string `json:"display_name"`
-	Client        Update `json:"client"`
+	ParticipantID       string `json:"participant_id"`
+	DisplayName         string `json:"display_name"`
+	DisplayNameEventSeq int64  `json:"display_name_event_seq,omitempty"`
+	Client              Update `json:"client"`
 }
 
 type Snapshot struct {
@@ -61,7 +62,7 @@ type Policy struct {
 
 type Identity struct {
 	Room, ClientID, ParticipantID, DisplayName string
-	Revision                                   int64
+	Revision, EventSeq                         int64
 	HTTP                                       bool
 }
 
@@ -146,7 +147,8 @@ func (s *Service) connect(identity Identity, policy Policy, now time.Time, polli
 	if existing == nil {
 		existing = &client{entry: Entry{
 			ParticipantID: identity.ParticipantID, DisplayName: identity.DisplayName,
-			Client: Update{ClientID: identity.ClientID, Revision: identity.Revision, Selections: []Selection{}},
+			DisplayNameEventSeq: identity.EventSeq,
+			Client:              Update{ClientID: identity.ClientID, Revision: identity.Revision, Selections: []Selection{}},
 		}}
 		clients[identity.ClientID] = existing
 	}

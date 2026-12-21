@@ -89,6 +89,8 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	names := h.presenceNames.forRoom(roomName)
+	nameEpoch := names.epoch.Load()
 	account, ok := h.readAccount(c)
 	if !ok {
 		return
@@ -110,7 +112,20 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	defer cancel()
 	conn.SetReadLimit(int64(account.Policy.Sync.MaxBatchBytes) + socketEnvelopeBytes)
 	stream := socketStream{conn: conn, logger: logger}
+	names.Lock()
+	if names.epoch.Load() != nameEpoch {
+		current, err := h.service.Account(ctx, roomName, credential.raw)
+		if err != nil {
+			names.Unlock()
+			status, code, message := roomOutcome(err)
+			sendSocketError(ctx, stream, "", status, code, message)
+			return
+		}
+		account.Session.DisplayName = current.Session.DisplayName
+		account.Document.EventSeq = current.Document.EventSeq
+	}
 	handle, err := h.connectPresence(account, clientID, false)
+	names.Unlock()
 	if err != nil {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
 		return

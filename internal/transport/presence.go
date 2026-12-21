@@ -28,7 +28,10 @@ func (h *roomHTTP) readPresence(c *gin.Context) {
 	}
 	now := time.Now()
 	h.sweepPresence(state.Room.Alias, now)
-	writeRoomJSON(c, http.StatusOK, h.presence.Snapshot(state.Room.Alias, now))
+	unlock := h.presenceNames.lock(state.Room.Alias)
+	snapshot := h.presence.Snapshot(state.Room.Alias, time.Now())
+	unlock()
+	writeRoomJSON(c, http.StatusOK, snapshot)
 }
 
 func (h *roomHTTP) editablePresence(c *gin.Context) (storage.RoomAccess, bool) {
@@ -66,11 +69,14 @@ func (h *roomHTTP) registerPollingPresence(c *gin.Context) {
 	if !decodeRoomJSON(c, &body, false) {
 		return
 	}
+	unlock := h.presenceNames.lock(c.Param("alias"))
 	state, ok := h.editablePresence(c)
 	if !ok || !h.verifyPresenceClient(c, state, body.ClientID, actor.raw) {
+		unlock()
 		return
 	}
 	id, notices, err := h.presence.RegisterPolling(presenceIdentity(state, body.ClientID), presenceRules(state), time.Now())
+	unlock()
 	for _, notice := range notices {
 		h.hub.Publish(state.Room.Alias, notice)
 	}
@@ -84,7 +90,7 @@ func (h *roomHTTP) registerPollingPresence(c *gin.Context) {
 func presenceIdentity(state storage.RoomAccess, clientID string) presence.Identity {
 	return presence.Identity{
 		Room: state.Room.Alias, ClientID: clientID, ParticipantID: state.Session.ParticipantID,
-		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision,
+		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision, EventSeq: state.Document.EventSeq,
 	}
 }
 
