@@ -22,16 +22,17 @@ import (
 )
 
 const (
-	scaffoldStage    = "scaffold"
-	stageKey         = "stage"
-	statusKey        = "status"
-	readinessTimeout = 2 * time.Second
-	requestIDHeader  = "X-Request-ID"
-	apiErrorCodeKey  = "apiErrorCode"
-	adminSessionPath = "/api/v1/admin/session"
-	roomPresencePath = "/api/v1/rooms/:alias/presence"
-	roomDocumentPath = "/api/v1/rooms/:alias/document"
-	roomSessionPath  = "/api/v1/rooms/:alias/session"
+	scaffoldStage           = "scaffold"
+	stageKey                = "stage"
+	statusKey               = "status"
+	readinessTimeout        = 2 * time.Second
+	requestIDHeader         = "X-Request-ID"
+	apiErrorCodeKey         = "apiErrorCode"
+	adminSessionPath        = "/api/v1/admin/session"
+	roomPresencePath        = "/api/v1/rooms/:alias/presence"
+	roomPollingPresencePath = "/api/v1/rooms/:alias/presence/polling"
+	roomDocumentPath        = "/api/v1/rooms/:alias/document"
+	roomSessionPath         = "/api/v1/rooms/:alias/session"
 )
 
 type Pinger interface{ PingContext(context.Context) error }
@@ -201,6 +202,7 @@ func plannedRoutes() []route {
 		{http.MethodGet, "/api/v1/rooms/:alias/events"},
 		{http.MethodGet, roomPresencePath},
 		{http.MethodPost, roomPresencePath},
+		{http.MethodPost, roomPollingPresencePath},
 		{http.MethodPost, "/api/v1/rooms/:alias/close"},
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"},

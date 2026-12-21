@@ -1308,6 +1308,7 @@
       "post": {
         "operationId": "updatePresence",
         "summary": "Publish selection or heartbeat for an owned client",
+        "description": "Include polling_id for HTTP polling. Omit it for an active SSE connection. This operation never registers a client. A wrong or expired polling generation returns stale_connection.",
         "security": [
           {
             "roomCookie": []
@@ -1328,6 +1329,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "410": {
             "$ref": "#/components/responses/Closed"
@@ -1355,7 +1359,101 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PresenceUpdate"
+                "$ref": "#/components/schemas/HTTPPresenceUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/presence/polling": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "registerPollingPresence",
+        "summary": "Register an owned client for temporary HTTP polling presence",
+        "description": "Use only after selecting HTTP polling. A retry during the current generation returns the same polling_id. A live WS or SSE connection takes priority and returns stale_connection. The room presence TTL applies from registration or the latest valid, increasing update. A replacement stream, expiry, or server restart invalidates the polling_id.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current temporary polling generation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "polling_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "polling_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "client_id"
+                ]
               }
             }
           }
@@ -4571,6 +4669,52 @@
         "required": [
           "anchor",
           "head"
+        ]
+      },
+      "HTTPPresenceUpdate": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "presence_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Selection"
+            }
+          },
+          "primary": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "polling_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Opaque generation from POST presence/polling. Send only in the HTTP request body."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client_id",
+          "presence_seq",
+          "revision",
+          "selections",
+          "primary"
         ]
       },
       "PresenceUpdate": {

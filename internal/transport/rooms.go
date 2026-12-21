@@ -68,6 +68,7 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPost, "/api/v1/rooms/:alias/close"}:                               h.closeRoom,
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"}:                    h.historyBoundary,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
+		{http.MethodPost, roomPollingPresencePath}:                                    h.registerPollingPresence,
 		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"}:                       h.historyView(history.GroupsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/feed"}:                         h.historyView(history.FeedView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/events"}:                       h.historyView(history.EventsView),

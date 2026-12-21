@@ -97,10 +97,9 @@ func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, ht
 	if state.Room.Status != access.OpenStatus {
 		return presence.Handle{}, nil
 	}
-	handle, notices, err := h.presence.Connect(presence.Identity{
-		Room: state.Room.Alias, ClientID: clientID, ParticipantID: state.Session.ParticipantID,
-		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision, HTTP: httpMode,
-	}, presenceRules(state), time.Now())
+	identity := presenceIdentity(state, clientID)
+	identity.HTTP = httpMode
+	handle, notices, err := h.presence.Connect(identity, presenceRules(state), time.Now())
 	for _, notice := range notices {
 		h.hub.Publish(state.Room.Alias, notice)
 	}

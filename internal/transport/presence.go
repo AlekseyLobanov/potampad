@@ -1,8 +1,10 @@
 package transport
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
@@ -29,30 +31,101 @@ func (h *roomHTTP) readPresence(c *gin.Context) {
 	writeRoomJSON(c, http.StatusOK, h.presence.Snapshot(state.Room.Alias, now))
 }
 
-func (h *roomHTTP) postPresence(c *gin.Context) {
-	credential := readCredential(c)
-	if !h.allowMutation(c, credential.bearer) {
-		return
-	}
+func (h *roomHTTP) editablePresence(c *gin.Context) (storage.RoomAccess, bool) {
 	state, ok := h.readAccount(c)
 	if !ok {
-		return
+		return storage.RoomAccess{}, false
+	}
+	if state.Room.Status != access.OpenStatus {
+		roomError(c, access.ErrRoomClosed)
+		return storage.RoomAccess{}, false
 	}
 	if !state.Session.Rights.CanEdit {
-		roomError(c, access.ErrRoomClosed)
-		return
+		roomError(c, access.ErrClientForbidden)
+		return storage.RoomAccess{}, false
 	}
-	var update presence.Update
-	if !decodeRoomJSON(c, &update, false) {
-		return
-	}
-	if _, err := h.service.CheckClient(c.Request.Context(), state.Room.Alias, update.ClientID, credential.raw); err != nil {
+	return state, true
+}
+
+func (h *roomHTTP) verifyPresenceClient(c *gin.Context, state storage.RoomAccess, clientID, token string) bool {
+	if _, err := h.service.CheckClient(c.Request.Context(), state.Room.Alias, strings.ToLower(clientID), token); err != nil {
 		roomError(c, err)
+		return false
+	}
+	return true
+}
+
+func (h *roomHTTP) registerPollingPresence(c *gin.Context) {
+	actor := readCredential(c)
+	if !h.allowMutation(c, actor.bearer) {
 		return
+	}
+	var body struct {
+		ClientID string `json:"client_id"`
+	}
+	if !decodeRoomJSON(c, &body, false) {
+		return
+	}
+	state, ok := h.editablePresence(c)
+	if !ok || !h.verifyPresenceClient(c, state, body.ClientID, actor.raw) {
+		return
+	}
+	id, notices, err := h.presence.RegisterPolling(presenceIdentity(state, body.ClientID), presenceRules(state), time.Now())
+	for _, notice := range notices {
+		h.hub.Publish(state.Room.Alias, notice)
+	}
+	if err != nil {
+		presenceError(c, err)
+		return
+	}
+	writeRoomJSON(c, http.StatusOK, gin.H{"polling_id": id})
+}
+
+func presenceIdentity(state storage.RoomAccess, clientID string) presence.Identity {
+	return presence.Identity{
+		Room: state.Room.Alias, ClientID: clientID, ParticipantID: state.Session.ParticipantID,
+		DisplayName: state.Session.DisplayName, Revision: state.Document.Revision,
+	}
+}
+
+func (h *roomHTTP) postPresence(c *gin.Context) {
+	actor := readCredential(c)
+	if !h.allowMutation(c, actor.bearer) {
+		return
+	}
+	var body struct {
+		presence.Update
+		PollingID json.RawMessage `json:"polling_id"`
+		Sequence  *int64          `json:"presence_seq"`
+	}
+	if !decodeRoomJSON(c, &body, false) {
+		return
+	}
+	state, ok := h.editablePresence(c)
+	if !ok || !h.verifyPresenceClient(c, state, body.ClientID, actor.raw) {
+		return
+	}
+	var id string
+	if body.PollingID != nil && (json.Unmarshal(body.PollingID, &id) != nil || id == "") {
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Invalid polling_id")
+		return
+	}
+	if id != "" && (body.Sequence == nil || body.Selections == nil) {
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Polling requires presence_seq and a selections array")
+		return
+	}
+	if body.Sequence != nil {
+		body.Update.Sequence = *body.Sequence
 	}
 	now := time.Now()
 	h.sweepPresence(state.Room.Alias, now)
-	notice, err := h.presence.UpdateHTTP(state.Room.Alias, update, state.Document.Revision, state.Document.Text, now)
+	var notice presence.Notice
+	var err error
+	if id != "" {
+		notice, err = h.presence.UpdatePolling(state.Room.Alias, id, body.Update, state.Document.Revision, state.Document.Text, now)
+	} else {
+		notice, err = h.presence.UpdateHTTP(state.Room.Alias, body.Update, state.Document.Revision, state.Document.Text, now)
+	}
 	if err != nil {
 		presenceError(c, err)
 		return

@@ -2,6 +2,7 @@ package presence
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,6 +94,10 @@ func TestHTTPPresenceRequiresCurrentStream(t *testing.T) {
 		t.Fatalf("current SSE presence update: %v, %v", notice.Type, err)
 	}
 
+	if got := s.Snapshot(identity.Room, now); got.Clients[0].Client.Selections == nil {
+		t.Fatal("presence with no selections must serialize as an empty array")
+	}
+
 	identity.HTTP = false
 	ws, _, err := s.Connect(identity, policy, now)
 	if err != nil {
@@ -113,5 +118,162 @@ func TestHTTPPresenceRequiresCurrentStream(t *testing.T) {
 	}
 	if _, err := s.UpdateHTTP(identity.Room, update, 0, "", now); !errors.Is(err, ErrExpired) {
 		t.Fatalf("old SSE POST after disconnect: %v", err)
+	}
+}
+
+func TestPollingLifetime(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, MaxSelections: 1, MaxDocumentBytes: 16, UpdateInterval: 100 * time.Millisecond, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "tab", ParticipantID: "person", DisplayName: "Alex"}
+	id, notices, err := s.RegisterPolling(identity, policy, now)
+	if err != nil || id == "" || len(notices) != 1 || notices[0].Type != "presence.joined" {
+		t.Fatalf("polling join: %v, %v", notices, err)
+	}
+	if retry, notices, err := s.RegisterPolling(identity, policy, now.Add(500*time.Millisecond)); err != nil || retry != id || len(notices) != 0 {
+		t.Fatalf("lost response retry should reuse the generation: %v, %v", notices, err)
+	}
+	update := Update{ClientID: identity.ClientID, Sequence: 1, Selections: []Selection{{Anchor: 1, Head: 1}}}
+	heartbeat := now.Add(600 * time.Millisecond)
+	if notice, err := s.UpdatePolling(identity.Room, id, update, 0, "x", heartbeat); err != nil || notice.Type != "presence.updated" {
+		t.Fatalf("valid polling update: %+v, %v", notice, err)
+	}
+	update.Sequence = 3
+	update.Selections = []Selection{{Anchor: 0, Head: 0}}
+	latest := heartbeat.Add(time.Millisecond)
+	if notice, err := s.UpdatePolling(identity.Room, id, update, 0, "x", latest); err != nil || notice.Type != "" {
+		t.Fatalf("within the publish interval: %+v, %v", notice, err)
+	}
+	update.Sequence = 2
+	stale := now.Add(time.Second)
+	if _, err := s.UpdatePolling(identity.Room, id, update, 0, "x", stale); err != nil {
+		t.Fatalf("out-of-order update should be ignored: %v", err)
+	}
+	if got := s.Snapshot(identity.Room, stale); got.ParticipantCount != 1 ||
+		got.Clients[0].Client.Sequence != 1 || got.Clients[0].Client.Selections[0].Head != 1 {
+		t.Fatalf("stale update changed the roster: %+v", got)
+	}
+	expiry := latest.Add(policy.TTL)
+	if got := s.Snapshot(identity.Room, expiry.Add(-time.Millisecond)); got.ParticipantCount != 1 {
+		t.Fatal("valid throttled heartbeat did not extend TTL")
+	}
+	if got := s.Snapshot(identity.Room, expiry); got.ParticipantCount != 0 {
+		t.Fatal("an out-of-order heartbeat extended TTL")
+	}
+}
+
+func TestPollingSweepDeletesEmptyRoom(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "tab", ParticipantID: "person"}
+	id, _, err := s.RegisterPolling(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiry := now.Add(policy.TTL)
+	var leaves int
+	publish := func(room string, notice Notice) {
+		if room != identity.Room || notice.Type != "presence.left" {
+			t.Errorf("unexpected expiry notice: %s %+v", room, notice)
+		}
+		leaves++
+	}
+	s.SweepAll(expiry, publish)
+	s.SweepAll(expiry, publish)
+	if leaves != 1 || len(s.rooms) != 0 {
+		t.Fatalf("expiry left %d rooms and emitted %d leaves", len(s.rooms), leaves)
+	}
+	fresh, _, err := s.RegisterPolling(identity, policy, expiry)
+	if err != nil || fresh == "" || fresh == id {
+		t.Fatalf("polling resume after expiry: %v", err)
+	}
+}
+
+func TestPollingRejectsUpdatesOutsideItsGeneration(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "tab", ParticipantID: "person"}
+	id, _, err := s.RegisterPolling(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := now.Add(500 * time.Millisecond)
+	update := Update{ClientID: identity.ClientID, Sequence: 1}
+	if _, err := s.UpdateHTTP(identity.Room, update, 0, "", stale); !errors.Is(err, ErrExpired) {
+		t.Fatalf("SSE POST changed polling: %v", err)
+	}
+	if _, err := s.UpdatePolling(identity.Room, "wrong", update, 0, "", stale); !errors.Is(err, ErrExpired) {
+		t.Fatalf("wrong generation changed polling: %v", err)
+	}
+	expiry := now.Add(policy.TTL)
+	if _, err := s.UpdatePolling(identity.Room, id, update, 0, "", expiry); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired heartbeat revived polling: %v", err)
+	}
+}
+
+func TestPollingAndStreamShareCanonicalClientID(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "0115cdbc-4c50-4ae3-8736-dd3948f00fcc", ParticipantID: "person"}
+	handle, _, err := s.Connect(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.ClientID = strings.ToUpper(identity.ClientID)
+	if _, _, err := s.RegisterPolling(identity, policy, now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("case variant bypassed stream priority: %v", err)
+	}
+	if _, err := s.Update(handle, Update{ClientID: identity.ClientID, Sequence: 1}, 0, "", now); err != nil {
+		t.Fatalf("canonical stream update rejected: %v", err)
+	}
+}
+
+func TestPollingYieldsToConcurrentStream(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, TTL: time.Second}
+	identity := Identity{Room: "room", ClientID: "tab", ParticipantID: "person"}
+	id, _, err := s.RegisterPolling(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func(polling Identity) {
+		defer close(done)
+		if _, _, err := s.RegisterPolling(polling, policy, now); err != nil && !errors.Is(err, ErrExpired) {
+			t.Errorf("racing polling registration: %v", err)
+		}
+	}(identity)
+	identity.HTTP = true
+	stream, _, err := s.Connect(identity, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if _, _, err := s.RegisterPolling(identity, policy, now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("polling replaced a stream: %v", err)
+	}
+	update := Update{ClientID: identity.ClientID, Sequence: 100}
+	if _, err := s.UpdatePolling(identity.Room, id, update, 0, "", now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("retired generation still updates presence: %v", err)
+	}
+	update.Sequence = 1
+	if notice, err := s.UpdateHTTP(identity.Room, update, 0, "", now); err != nil || notice.Type != "presence.updated" {
+		t.Fatalf("stream lost its active generation: %v, %v", notice, err)
+	}
+	expiry := now.Add(policy.TTL)
+	leaves := 0
+	s.SweepAll(expiry, func(string, Notice) { leaves++ })
+	if !s.Current(stream) || leaves != 1 {
+		t.Fatalf("sweep dropped active transport or lost its leave: %d", leaves)
+	}
+	if _, _, err := s.RegisterPolling(identity, policy, expiry); !errors.Is(err, ErrExpired) {
+		t.Fatalf("polling replaced an idle stream: %v", err)
+	}
+	if _, ok := s.Disconnect(stream); ok || len(s.rooms) != 0 {
+		t.Fatal("idle stream emitted a duplicate leave or retained an empty room")
 	}
 }

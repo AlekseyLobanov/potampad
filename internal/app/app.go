@@ -23,13 +23,14 @@ import (
 )
 
 const (
-	readHeaderTimeout    = 5 * time.Second
-	idleTimeout          = time.Minute
-	historySweepInterval = 100 * time.Millisecond
-	historySweepTimeout  = time.Second
-	historySweepLogEvery = time.Minute
-	retentionInterval    = time.Minute
-	retentionTimeout     = 30 * time.Second
+	readHeaderTimeout     = 5 * time.Second
+	idleTimeout           = time.Minute
+	historySweepInterval  = 100 * time.Millisecond
+	historySweepTimeout   = time.Second
+	historySweepLogEvery  = time.Minute
+	presenceSweepInterval = time.Second
+	retentionInterval     = time.Minute
+	retentionTimeout      = 30 * time.Second
 )
 
 func serverComponents() fx.Option {
@@ -125,7 +126,7 @@ func registerHTTP(p serverLifecycle) {
 			return fmt.Errorf("listen: %w", err)
 		}
 		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
-		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Logger.Named("retention"), retentionDone)
+		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Hub, p.Logger.Named("retention"), retentionDone)
 		go sweepArchive(retentionCtx, p.Store, p.Config.Archive, p.Logger.Named("archive"), archiveDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
@@ -194,14 +195,18 @@ func expireHistory(ctx context.Context, store *storage.Rooms, hub *realtime.Hub,
 	return errors.Join(store.ExpireHistory(ctx, now), executionErr)
 }
 
-func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Service, logger *zap.Logger, done chan<- struct{}) {
+func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, done chan<- struct{}) {
 	defer close(done)
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
+	presenceTicker := time.NewTicker(presenceSweepInterval)
+	defer presenceTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-presenceTicker.C:
+			live.SweepAll(now, hub.Publish)
 		case now := <-ticker.C:
 			run, cancel := context.WithTimeout(ctx, retentionTimeout)
 			count, err := store.PurgeExpired(run, now, func(alias string) bool {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -184,4 +185,164 @@ func TestPresenceHTTPWithoutStream(t *testing.T) {
 		t.Fatalf("close status: %d", closed.Code)
 	}
 	checkPresenceStatus(guest, client, http.StatusGone, "room_closed")
+}
+
+func TestPollingPresenceRegistration(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	cfg.RoomDefaults.MaxParticipants = 1
+	router := roomRouterForDatabase(t, cfg, db, false)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
+	clientID := editorClient(t, router, owner)
+	register := func(cookie *http.Cookie, id string) *httptest.ResponseRecorder {
+		return browserCall(router, http.MethodPost, editRoom+"/presence/polling", fmt.Sprintf(`{"client_id":%q}`, id), cookie)
+	}
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		status int
+		code   string
+	}{
+		{nil, http.StatusUnauthorized, "session_required"},
+		{guest, http.StatusForbidden, "client_forbidden"},
+	} {
+		got := register(tc.cookie, clientID)
+		if got.Code != tc.status || !strings.Contains(got.Body.String(), tc.code) {
+			t.Errorf("registration = %d, want %d %q", got.Code, tc.status, tc.code)
+		}
+	}
+	reply := register(owner, clientID)
+	if reply.Code != http.StatusOK {
+		t.Fatalf("registration status = %d, want 200", reply.Code)
+	}
+	var registered struct {
+		ID string `json:"polling_id"`
+	}
+	if err := json.Unmarshal(reply.Body.Bytes(), &registered); err != nil || registered.ID == "" {
+		t.Fatalf("missing polling generation: %v", err)
+	}
+	if got := register(owner, clientID); got.Code != http.StatusOK || got.Body.String() != reply.Body.String() {
+		t.Fatal("retry after a lost registration response changed the generation")
+	}
+	update := func(router http.Handler, pollingID string, anchor int) *httptest.ResponseRecorder {
+		payload := fmt.Sprintf(`{"client_id":%q,"presence_seq":1,"revision":0,"selections":[{"anchor":%d,"head":0}],"primary":0%s}`,
+			clientID, anchor, pollingID)
+		return browserCall(router, http.MethodPost, editRoom+"/presence", payload, owner)
+	}
+	if got := update(router, "", 0); got.Code != http.StatusConflict {
+		t.Errorf("SSE POST against polling status = %d, want 409", got.Code)
+	}
+	field := fmt.Sprintf(`,"polling_id":%q`, registered.ID)
+	if got := update(router, field, -1); got.Code != http.StatusBadRequest {
+		t.Errorf("invalid cursor status = %d, want 400", got.Code)
+	}
+	if got := update(router, field, 0); got.Code != http.StatusNoContent {
+		t.Errorf("polling update status = %d, want 204", got.Code)
+	}
+	if got := register(guest, editorClient(t, router, guest)); got.Code != http.StatusTooManyRequests || !strings.Contains(got.Body.String(), "room_full") {
+		t.Errorf("registration over limit = %d, want 429 room_full", got.Code)
+	}
+	restarted := roomRouterForDatabase(t, cfg, db, false)
+	if got := update(restarted, field, 0); got.Code != http.StatusConflict {
+		t.Errorf("old polling generation after restart = %d, want 409", got.Code)
+	}
+	afterRestart := browserCall(restarted, http.MethodPost, editRoom+"/presence/polling", fmt.Sprintf(`{"client_id":%q}`, clientID), owner)
+	if afterRestart.Code != http.StatusOK || strings.Contains(afterRestart.Body.String(), registered.ID) {
+		t.Fatal("restarting reused the previous polling generation")
+	}
+	if got := browserCall(router, http.MethodPost, editRoom+"/close", "", owner); got.Code != http.StatusOK {
+		t.Fatalf("close status = %d, want 200", got.Code)
+	}
+	if got := register(owner, clientID); got.Code != http.StatusGone {
+		t.Errorf("closed room registration = %d, want 410", got.Code)
+	}
+}
+
+func TestPollingPresenceValidatesUpdate(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	clientID := editorClient(t, router, owner)
+	payload := fmt.Sprintf(`{"client_id":%q}`, clientID)
+	registered := browserCall(router, http.MethodPost, editRoom+"/presence/polling", payload, owner)
+	var generation struct {
+		ID string `json:"polling_id"`
+	}
+	if err := json.Unmarshal(registered.Body.Bytes(), &generation); err != nil || generation.ID == "" {
+		t.Fatalf("failed to register polling: status %d, %v", registered.Code, err)
+	}
+	for _, fields := range []string{
+		`"selections":[]`,
+		`"selections":[],"presence_seq":null`,
+		`"selections":[],"presence_seq":-1`,
+		`"selections":[],"presence_seq":9007199254740992`,
+		`"presence_seq":1`,
+		`"presence_seq":1,"selections":null`,
+	} {
+		body := fmt.Sprintf(`{"client_id":%q,"polling_id":%q,"revision":0,"primary":0,%s}`, clientID, generation.ID, fields)
+		got := browserCall(router, http.MethodPost, editRoom+"/presence", body, owner)
+		if got.Code != http.StatusBadRequest {
+			t.Errorf("polling update with fields %q = %d, want 400", fields, got.Code)
+		}
+	}
+}
+
+func TestPollingRegistrationRequiresBrowserOriginAndCSRF(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	clientID := editorClient(t, router, owner)
+	body := fmt.Sprintf(`{"client_id":%q}`, clientID)
+	for _, tc := range []struct{ origin, csrf, code string }{
+		{"https://invalid.example", "1", "invalid_origin"},
+		{testOrigin, "", "csrf_required"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, editRoom+"/presence/polling", strings.NewReader(body))
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("X-PotamPad-CSRF", tc.csrf)
+		req.AddCookie(owner)
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		if reply.Code != http.StatusForbidden || !strings.Contains(reply.Body.String(), tc.code) {
+			t.Errorf("registration with bad browser proof = %d, want 403 %s", reply.Code, tc.code)
+		}
+	}
+}
+
+type presenceBody struct {
+	payload         []byte
+	beforeFirstRead func()
+}
+
+func (body *presenceBody) Read(buf []byte) (int, error) {
+	if body.beforeFirstRead != nil {
+		body.beforeFirstRead()
+		body.beforeFirstRead = nil
+	}
+	if len(body.payload) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(buf, body.payload)
+	body.payload = body.payload[n:]
+	return n, nil
+}
+
+func TestPollingRegistrationChecksRoomAfterReadingBody(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms", `{"alias":"updates-demo","display_name":"Alex"}`, nil))
+	clientID := editorClient(t, router, owner)
+	body := &presenceBody{
+		payload: []byte(fmt.Sprintf(`{"client_id":%q}`, clientID)),
+		beforeFirstRead: func() {
+			if got := browserCall(router, http.MethodPost, editRoom+"/close", "", owner); got.Code != http.StatusOK {
+				t.Fatalf("close while reading the request body: %d", got.Code)
+			}
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, editRoom+"/presence/polling", body)
+	req.AddCookie(owner)
+	req.Header.Set("Origin", testOrigin)
+	req.Header.Set("X-PotamPad-CSRF", "1")
+	reply := httptest.NewRecorder()
+	router.ServeHTTP(reply, req)
+	if reply.Code != http.StatusGone {
+		t.Fatalf("registration after closure = %d, want 410", reply.Code)
+	}
 }
