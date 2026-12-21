@@ -65,11 +65,14 @@ func (h *roomHTTP) events(c *gin.Context) {
 		}
 		return
 	}
+	unlock := h.presenceNames.lock(actor.Alias)
 	state, ok := h.readAccount(c)
 	if !ok {
+		unlock()
 		return
 	}
 	handle, err := h.connectPresence(state, clientID, true)
+	unlock()
 	if err != nil {
 		presenceError(c, err)
 		return

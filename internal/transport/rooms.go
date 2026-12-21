@@ -28,11 +28,12 @@ import (
 const maxRoomBody = 16 << 10
 
 type roomHTTP struct {
-	service  *room.Service
-	origin   *url.URL
-	presence *presence.Service
-	hub      *realtime.Hub
-	metrics  *serviceMetrics
+	service       *room.Service
+	origin        *url.URL
+	presence      *presence.Service
+	hub           *realtime.Hub
+	metrics       *serviceMetrics
+	presenceNames presenceNameLocks
 }
 
 func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {

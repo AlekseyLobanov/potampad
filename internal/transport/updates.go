@@ -153,7 +153,14 @@ func (h *roomHTTP) rename(c *gin.Context) {
 	if !decodeRoomJSON(c, &req, false) {
 		return
 	}
+	names := h.presenceNames.forRoom(actor.Alias)
+	names.Lock()
 	result, err := h.service.Edits().Rename(c.Request.Context(), actor, req.DisplayName)
+	if err == nil {
+		h.presence.Rename(actor.Alias, result.ParticipantID, result.DisplayName, result.EventSeq)
+		names.epoch.Add(1)
+	}
+	names.Unlock()
 	if err != nil {
 		roomError(c, err)
 		return

@@ -4780,6 +4780,12 @@
           },
           "display_name": {
             "type": "string"
+          },
+          "display_name_event_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Room event sequence at which the display name was observed."
           }
         },
         "additionalProperties": false,
