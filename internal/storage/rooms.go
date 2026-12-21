@@ -56,6 +56,14 @@ type Room struct {
 	Revision, EventSeq    int64
 }
 
+func (s *Rooms) AliasReserved(ctx context.Context, alias string) (bool, error) {
+	var reserved bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reserved_aliases WHERE alias=$1)", alias).Scan(&reserved); err != nil {
+		return false, fmt.Errorf("check whether room alias is reserved: %w", err)
+	}
+	return reserved, nil
+}
+
 // Create stores the alias reservation, complete policy snapshot, creator
 // access, initial head, and creation event atomically.
 func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {

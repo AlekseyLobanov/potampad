@@ -43,6 +43,7 @@ type repository interface {
 	StopRun(context.Context, collaboration.Actor, string, storage.StopRunRequest) (storage.RunTerminalReply, error)
 	collaboration.Repository
 	Create(context.Context, storage.CreateInput) (storage.Room, error)
+	AliasReserved(context.Context, string) (bool, error)
 	Overrides(context.Context) (settings.Overrides, error)
 	Account(context.Context, string, access.Digest) (storage.RoomAccess, error)
 	Join(context.Context, storage.JoinInput) (storage.Joined, error)
@@ -150,6 +151,22 @@ func (s *Service) PublicCreation(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("effective room defaults: %w", err)
 	}
 	return policy.Creation.PublicCreationEnabled, nil
+}
+
+// SuggestAlias returns an available candidate. Creation still claims the alias
+// atomically, so a concurrent creation can take the candidate before submission.
+func (s *Service) SuggestAlias(ctx context.Context) (string, error) {
+	for range s.cfg.Alias.GenerationAttempts {
+		candidate := s.generator.Generate()
+		reserved, err := s.repo.AliasReserved(ctx, candidate)
+		if err != nil {
+			return "", fmt.Errorf("check suggested alias: %w", err)
+		}
+		if !reserved {
+			return candidate, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Service) Create(ctx context.Context, req CreateRequest, address string) (Created, string, error) {

@@ -122,6 +122,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 	return func(c *gin.Context) {
 		public := cfg.Creation.PublicCreationEnabled
 		stage := scaffoldStage
+		suggestedAlias := ""
 		if service != nil {
 			var err error
 			public, err = service.PublicCreation(c.Request.Context())
@@ -130,11 +131,22 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 				return
 			}
 			stage = "v1"
+			if public && cfg.Alias.AllowCustom {
+				suggestedAlias, err = service.SuggestAlias(c.Request.Context())
+				if err != nil {
+					roomError(c, err)
+					return
+				}
+			}
 		}
-		c.JSON(http.StatusOK, gin.H{
+		response := gin.H{
 			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "room_operations_available": service != nil,
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
-		})
+		}
+		if suggestedAlias != "" {
+			response["suggested_room_alias"] = suggestedAlias
+		}
+		writeRoomJSON(c, http.StatusOK, response)
 	}
 }
 

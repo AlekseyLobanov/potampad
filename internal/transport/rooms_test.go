@@ -218,12 +218,59 @@ func TestAdminOnlyCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := browserCall(router, "GET", "/api/v1/capabilities", "", nil)
-	if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), `"public_creation_enabled":false`) {
+	if public.Code != http.StatusOK || !strings.Contains(public.Body.String(), `"public_creation_enabled":false`) ||
+		strings.Contains(public.Body.String(), "suggested_room_alias") {
 		t.Fatalf("capabilities ignored override: %d %s", public.Code, public.Body)
 	}
 	got := browserCall(router, "POST", "/api/v1/rooms", `{"display_name":"Alex"}`, nil)
 	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "public_creation_disabled") {
 		t.Fatalf("create ignored override: %d %s", got.Code, got.Body)
+	}
+}
+
+func TestSuggestedRoomAlias(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	cfg.Alias.WordCount = 4
+	cfg.Alias.AllowCustom = true
+	router := roomRouterForDatabase(t, cfg, db, false)
+	const capabilities = "/api/v1/capabilities"
+	const rooms = "/api/v1/rooms"
+	got := browserCall(router, http.MethodGet, capabilities, "", nil)
+	if got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("capabilities: %d %s", got.Code, got.Body)
+	}
+	var response struct {
+		Alias string `json:"suggested_room_alias"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.Split(response.Alias, "-")) != cfg.Alias.WordCount {
+		t.Fatalf("suggested alias %q does not use %d words", response.Alias, cfg.Alias.WordCount)
+	}
+
+	body := `{"alias":"` + response.Alias + `","display_name":"Alex"}`
+	created := browserCall(router, http.MethodPost, rooms, body, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create suggested alias: %d %s", created.Code, created.Body)
+	}
+	var result room.Created
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Room.Alias != response.Alias {
+		t.Fatalf("created alias %q differs from suggestion %q", result.Room.Alias, response.Alias)
+	}
+	conflict := browserCall(router, http.MethodPost, rooms, body, nil)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "alias_taken") {
+		t.Fatalf("taken suggestion: %d %s", conflict.Code, conflict.Body)
+	}
+
+	cfg.Alias.AllowCustom = false
+	router = roomRouterForDatabase(t, cfg, db, false)
+	got = browserCall(router, http.MethodGet, capabilities, "", nil)
+	if got.Code != http.StatusOK || strings.Contains(got.Body.String(), "suggested_room_alias") {
+		t.Fatalf("capabilities with custom aliases disabled: %d %s", got.Code, got.Body)
 	}
 }
 

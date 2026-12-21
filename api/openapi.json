@@ -14,6 +14,14 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3449,6 +3457,11 @@
           },
           "alias": {
             "$ref": "#/components/schemas/AliasRules"
+          },
+          "suggested_room_alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "An available candidate generated with the configured alias rules when public creation and custom aliases are enabled. Submit this exact string as alias to create the room. A candidate may be claimed by another creation before submission."
           },
           "languages": {
             "type": "array",

@@ -78,6 +78,9 @@ func roomInput(name string) CreateInput {
 func checkRoomCreate(t *testing.T, store *Rooms, db *sql.DB) {
 	t.Helper()
 	name := "race-" + newUUID(time.Now())
+	if reserved, err := store.AliasReserved(t.Context(), name); err != nil || reserved {
+		t.Fatalf("new alias reserved: %v, %v", reserved, err)
+	}
 	in := roomInput(name)
 	var race sync.WaitGroup
 	errs := make(chan error, 2)
@@ -108,6 +111,9 @@ func checkRoomCreate(t *testing.T, store *Rooms, db *sql.DB) {
 	}
 	if won != 1 || conflicts != 1 {
 		t.Fatalf("create successes = %d, conflicts = %d", won, conflicts)
+	}
+	if reserved, err := store.AliasReserved(t.Context(), name); err != nil || !reserved {
+		t.Fatalf("created alias reserved: %v, %v", reserved, err)
 	}
 	room := <-created
 	if room.Alias != name || room.EventSeq != 1 || room.Revision != 0 || !isV7(room.ID) || !isV7(room.ReviewerID) || !isV7(room.SessionID) {
