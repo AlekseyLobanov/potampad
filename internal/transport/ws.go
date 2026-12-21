@@ -15,6 +15,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -130,7 +131,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		heartbeat: account.Policy.Presence.HeartbeatInterval, commands: commands,
 		observations: observations, started: started, logger: logger,
 		respond: func(command socketCommand) bool {
-			return h.respondSocket(ctx, stream, actor, clientID, handle, account.Policy.Sync.MaxBatchBytes, command)
+			return h.respondSocket(ctx, stream, actor, clientID, handle, account, command)
 		},
 	}
 	through = h.runEvents(ctx, stream, watch, first)
@@ -193,13 +194,13 @@ func decodeCommand(raw []byte, target any) bool {
 	return errors.Is(decoder.Decode(&extra), io.EOF)
 }
 
-func (h *roomHTTP) respondSocket(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, handle presence.Handle, limit int, cmd socketCommand) bool {
+func (h *roomHTTP) respondSocket(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, handle presence.Handle, account storage.RoomAccess, cmd socketCommand) bool {
 	if cmd.RequestID == "" {
 		return sendSocketError(ctx, stream, "", http.StatusBadRequest, invalidRequestCode, "Expected a WebSocket command and request_id")
 	}
 	switch cmd.Type {
 	case "edit.push":
-		return h.socketPush(ctx, stream, actor, clientID, limit, cmd)
+		return h.socketPush(ctx, stream, actor, clientID, handle, account, cmd)
 	case "presence.update":
 		return h.socketPresence(ctx, stream, actor, clientID, handle, cmd)
 	default:
@@ -207,8 +208,8 @@ func (h *roomHTTP) respondSocket(ctx context.Context, stream socketStream, actor
 	}
 }
 
-func (h *roomHTTP) socketPush(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, limit int, cmd socketCommand) bool {
-	if len(cmd.Payload) > limit {
+func (h *roomHTTP) socketPush(ctx context.Context, stream socketStream, actor collaboration.Actor, clientID string, handle presence.Handle, account storage.RoomAccess, cmd socketCommand) bool {
+	if len(cmd.Payload) > account.Policy.Sync.MaxBatchBytes {
 		h.metrics.rejectBatch(transportWS, "batch_too_large")
 		return sendSocketError(ctx, stream, cmd.RequestID, http.StatusRequestEntityTooLarge, "batch_too_large", "Batch exceeds room policy")
 	}
@@ -222,7 +223,7 @@ func (h *roomHTTP) socketPush(ctx context.Context, stream socketStream, actor co
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, access.ErrClientForbidden)
 	}
 	started := time.Now()
-	result, err := h.service.Edits().PushBatchResult(ctx, actor, req)
+	result, err := h.service.Edits().PushBatchResult(ctx, actor, req, h.admitEdit(account, clientID, handle))
 	h.metrics.batch(transportWS, started, result, err)
 	if err != nil {
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, err)

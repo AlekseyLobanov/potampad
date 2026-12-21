@@ -896,6 +896,7 @@
       "post": {
         "operationId": "pushUpdates",
         "summary": "Commit one immutable batch for an owned client",
+        "description": "New batches require an active participant place. A standalone HTTP writer without an active stream or polling registration retains a place for one presence TTL after commit. A matching repeat returns its existing receipt without acquiring a place. A different payload for the same ID conflicts. Capacity refusal is 429 room_full. After admission, resume from the last applied cursor and resolve outstanding receipts before resending.",
         "security": [
           {
             "roomCookie": []
@@ -1099,6 +1100,7 @@
       "get": {
         "operationId": "openWebSocket",
         "summary": "Upgrade to an ordered connection. Browser Origin must match the public origin",
+        "description": "A successful upgrade can be followed by a connection-level room_full error before admission. Confirm presence for the client before enabling edits. Wait for a place and reconnect from the applied cursor.",
         "security": [
           {
             "roomCookie": []
@@ -1180,6 +1182,7 @@
       "get": {
         "operationId": "streamEvents",
         "summary": "Stream durable events with id equal to event_seq. Ephemeral events omit id",
+        "description": "A successful editable stream registers presence for its client. Capacity refusal is 429 room_full. EventSource clients can use polling registration to recover an admission error that the browser does not expose.",
         "security": [
           {
             "roomCookie": []
@@ -1375,7 +1378,7 @@
       "post": {
         "operationId": "registerPollingPresence",
         "summary": "Register an owned client for temporary HTTP polling presence",
-        "description": "Use only after selecting HTTP polling. A retry during the current generation returns the same polling_id. A live WS or SSE connection takes priority and returns stale_connection. The room presence TTL applies from registration or the latest valid, increasing update. A replacement stream, expiry, or server restart invalidates the polling_id.",
+        "description": "Use only after selecting HTTP polling. A retry during the current generation returns the same polling_id. A live WS or SSE connection takes priority and returns stale_connection. The room presence TTL applies from registration or the latest valid, increasing update. A replacement stream, expiry, or server restart invalidates the polling_id. Multiple clients of one participant share a place. Capacity refusal is 429 room_full.",
         "security": [
           {
             "roomCookie": []

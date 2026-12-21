@@ -86,11 +86,12 @@ type client struct {
 type Service struct {
 	mu         sync.Mutex
 	rooms      map[string]map[string]*client
+	holds      map[string]map[string]int
 	generation uint64
 }
 
 func NewService() *Service {
-	return &Service{rooms: make(map[string]map[string]*client)}
+	return &Service{rooms: make(map[string]map[string]*client), holds: make(map[string]map[string]int)}
 }
 
 func (s *Service) Connect(identity Identity, policy Policy, now time.Time) (Handle, []Notice, error) {
@@ -128,12 +129,14 @@ func (s *Service) connect(identity Identity, policy Policy, now time.Time, polli
 	clients := s.rooms[identity.Room]
 	existing := clients[identity.ClientID]
 	if polling && existing != nil {
-		if existing.pollingID == "" {
+		if existing.pollingID != "" {
+			return existing, notices, nil
+		}
+		if existing.generation != 0 {
 			return nil, notices, ErrExpired
 		}
-		return existing, notices, nil
 	}
-	if !canActivate(clients, identity.ParticipantID, policy.MaxParticipants, now) {
+	if !s.canActivate(identity.Room, identity.ParticipantID, policy.MaxParticipants, now) {
 		return nil, notices, ErrFull
 	}
 	if clients == nil {
@@ -195,7 +198,7 @@ func (s *Service) Update(handle Handle, update Update, currentRevision int64, do
 	if entry == nil || handle.Generation != entry.generation {
 		return Notice{}, ErrExpired
 	}
-	return refresh(clients, entry, update, currentRevision, document, now)
+	return s.refresh(handle.room, entry, update, currentRevision, document, now)
 }
 
 func (s *Service) UpdateHTTP(room string, update Update, revision int64, document string, now time.Time) (Notice, error) {
@@ -207,7 +210,7 @@ func (s *Service) UpdateHTTP(room string, update Update, revision int64, documen
 	if entry == nil || !entry.http || entry.pollingID != "" {
 		return Notice{}, ErrExpired
 	}
-	return refresh(clients, entry, update, revision, document, now)
+	return s.refresh(room, entry, update, revision, document, now)
 }
 
 func (s *Service) UpdatePolling(room, pollingID string, update Update, revision int64, document string, now time.Time) (Notice, error) {
@@ -219,17 +222,17 @@ func (s *Service) UpdatePolling(room, pollingID string, update Update, revision 
 	if entry == nil || pollingID == "" || entry.pollingID != pollingID || !live(entry, now) {
 		return Notice{}, ErrExpired
 	}
-	return refresh(clients, entry, update, revision, document, now)
+	return s.refresh(room, entry, update, revision, document, now)
 }
 
-func refresh(clients map[string]*client, entry *client, update Update, revision int64, document string, now time.Time) (Notice, error) {
+func (s *Service) refresh(room string, entry *client, update Update, revision int64, document string, now time.Time) (Notice, error) {
 	if update.Sequence > maxPresenceSequence || !validUpdate(update, entry.entry.Client.ClientID, revision, document, entry.policy) {
 		return Notice{}, ErrInvalid
 	}
 	if entry.updated && update.Sequence <= entry.sequence {
 		return Notice{}, nil
 	}
-	if !live(entry, now) && !canActivate(clients, entry.entry.ParticipantID, entry.policy.MaxParticipants, now) {
+	if !live(entry, now) && !s.canActivate(room, entry.entry.ParticipantID, entry.policy.MaxParticipants, now) {
 		return Notice{}, ErrFull
 	}
 	entry.sequence = update.Sequence
@@ -323,7 +326,7 @@ func (s *Service) expireRoom(room string, now time.Time) []Notice {
 		if client.active && !live(client, now) {
 			client.active = false
 			notices = append(notices, leave(client.entry))
-			if client.pollingID != "" {
+			if client.generation == 0 {
 				delete(clients, id)
 			}
 		}
@@ -334,9 +337,16 @@ func (s *Service) expireRoom(room string, now time.Time) []Notice {
 	return notices
 }
 
-func canActivate(clients map[string]*client, participant string, limit int, now time.Time) bool {
-	active := make(map[string]struct{})
-	for _, client := range clients {
+func (s *Service) canActivate(room, participant string, limit int, now time.Time) bool {
+	holds := s.holds[room]
+	if holds[participant] != 0 {
+		return true
+	}
+	active := make(map[string]struct{}, len(holds))
+	for id := range holds {
+		active[id] = struct{}{}
+	}
+	for _, client := range s.rooms[room] {
 		if live(client, now) {
 			if client.entry.ParticipantID == participant {
 				return true

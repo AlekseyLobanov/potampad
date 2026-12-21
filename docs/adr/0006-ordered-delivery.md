@@ -16,3 +16,11 @@ Presence is ephemeral and scoped by participant and editor client. A newer
 connection generation supersedes a prior generation for that editor client.
 The room counts distinct active participants. Selection updates and disconnect
 notices omit durable cursors.
+
+WS, SSE, polling and new edit batches share the participant limit. A new
+batch reserves presence capacity after validation and before its SQL commit.
+Presence holds no lock during the commit. The reservation keeps the place
+through a concurrent disconnect or TTL expiry. A successful standalone HTTP
+write creates or renews a presence entry for one TTL. A failed write leaves
+no new entry. Receipt reads and matching repeats of accepted batches do
+not reserve a place.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,7 +51,7 @@ func (h *roomHTTP) pushBatch(c *gin.Context) bool {
 		return false
 	}
 	started := time.Now()
-	result, err := h.service.Edits().PushBatchResult(c.Request.Context(), actor, req)
+	result, err := h.service.Edits().PushBatchResult(c.Request.Context(), actor, req, h.admitEdit(state, req.ClientID, presence.Handle{}))
 	h.metrics.batch(transportHTTP, started, result, err)
 	if err != nil {
 		roomError(c, err)

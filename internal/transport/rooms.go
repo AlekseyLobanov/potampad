@@ -274,6 +274,8 @@ func roomOutcome(err error) (int, string, string) {
 		return status, code, http.StatusText(status)
 	}
 	switch {
+	case errors.Is(err, presence.ErrFull), errors.Is(err, presence.ErrExpired):
+		return presenceOutcome(err)
 	case errors.Is(err, storage.ErrExecutionForbidden):
 		return http.StatusForbidden, "execution_unavailable", "Code execution is unavailable"
 	case errors.Is(err, storage.ErrExecutionOutput):

@@ -62,10 +62,15 @@ type BatchRequest struct {
 	DeliveryHint    string `json:"delivery_hint,omitempty"`
 }
 
+// EditAdmission holds a place through commit. The returned function releases it
+// and receives the outcome of the transaction.
+type EditAdmission func() (finish func(committed bool), err error)
+
 type Batch struct {
 	BatchRequest
 	Fingerprint [sha256.Size]byte
 	Size        int
+	Admit       EditAdmission
 }
 
 type Receipt struct {
@@ -134,15 +139,16 @@ type Service struct{ repo Repository }
 func NewService(repo Repository) *Service { return &Service{repo: repo} }
 
 func (s *Service) PushBatch(ctx context.Context, actor Actor, req BatchRequest) (Receipt, error) {
-	result, err := s.PushBatchResult(ctx, actor, req)
+	result, err := s.PushBatchResult(ctx, actor, req, nil)
 	return result.Receipt, err
 }
 
-func (s *Service) PushBatchResult(ctx context.Context, actor Actor, req BatchRequest) (BatchResult, error) {
+func (s *Service) PushBatchResult(ctx context.Context, actor Actor, req BatchRequest, admit EditAdmission) (BatchResult, error) {
 	batch, err := prepareBatch(req)
 	if err != nil {
 		return BatchResult{}, err
 	}
+	batch.Admit = admit
 	result, err := s.repo.CommitBatch(ctx, actor, batch)
 	if err != nil {
 		return BatchResult{}, fmt.Errorf("commit editor batch: %w", err)

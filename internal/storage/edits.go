@@ -62,10 +62,28 @@ func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batc
 	if err != nil {
 		return collaboration.BatchResult{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return collaboration.BatchResult{}, fmt.Errorf("commit accepted edit: %w", err)
+	// Validation and duplicate lookup precede admission. Until commit, no
+	// staged document, history or receipt changes are visible to other clients.
+	if err := commitAdmittedBatch(tx, batch.Admit); err != nil {
+		return collaboration.BatchResult{}, err
 	}
 	return collaboration.BatchResult{Receipt: receipt}, nil
+}
+
+func commitAdmittedBatch(tx *sql.Tx, admit collaboration.EditAdmission) error {
+	committed := false
+	if admit != nil {
+		finish, err := admit()
+		if err != nil {
+			return err
+		}
+		defer func() { finish(committed) }()
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit accepted edit: %w", err)
+	}
+	committed = true
+	return nil
 }
 
 func (s *Rooms) writeAccount(ctx context.Context, tx *sql.Tx, actor collaboration.Actor) (RoomAccess, error) {
