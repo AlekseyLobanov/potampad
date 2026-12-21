@@ -11,6 +11,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -138,7 +139,12 @@ func (h *adminHTTP) listRooms(c *gin.Context) {
 		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid page limit")
 		return
 	}
-	result, err := h.admin.Rooms(c.Request.Context(), c.Query("alias"), c.Query("cursor"), limit, h.presence, time.Now())
+	order, err := storage.ParseAdminRoomOrder(c.Query("sort"), c.Query("order"))
+	if err != nil {
+		adminError(c, err)
+		return
+	}
+	result, err := h.admin.Rooms(c.Request.Context(), c.Query("alias"), c.Query("cursor"), limit, order, h.presence, time.Now())
 	if err != nil {
 		adminError(c, err)
 		return

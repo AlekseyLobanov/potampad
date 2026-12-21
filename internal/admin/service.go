@@ -113,9 +113,11 @@ func (s *Service) Logout(token string) {
 }
 
 type Settings struct {
-	Version int64             `json:"version"`
-	Values  map[string]any    `json:"values"`
-	Sources map[string]string `json:"sources"`
+	Version     int64             `json:"version"`
+	Values      map[string]any    `json:"values"`
+	Sources     map[string]string `json:"sources"`
+	BaseValues  map[string]any    `json:"base_values"`
+	BaseSources map[string]string `json:"base_sources"`
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
@@ -147,10 +149,21 @@ func (s *Service) project(defaults storage.AdminDefaults) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	base, err := s.resolve(nil)
+	if err != nil {
+		return Settings{}, fmt.Errorf("resolve inherited settings: %w", err)
+	}
+	return Settings{
+		Version: defaults.Version, Values: editableValues(result), Sources: result.Sources,
+		BaseValues: editableValues(base), BaseSources: base.Sources,
+	}, nil
+}
+
+func editableValues(result config.EditableSettings) map[string]any {
 	values := settings.PolicyValues(result.RoomDefaults)
 	values["creation.public_creation_enabled"] = result.Creation.PublicCreationEnabled
 	values["reviewer.secret_length"] = result.Reviewer.SecretLength
-	return Settings{Version: defaults.Version, Values: values, Sources: result.Sources}, nil
+	return values
 }
 
 type RoomPage struct {
@@ -158,18 +171,19 @@ type RoomPage struct {
 	NextCursor *string               `json:"next_cursor"`
 }
 
-func (s *Service) Rooms(ctx context.Context, query, cursor string, limit int, live *presence.Service, now time.Time) (RoomPage, error) {
+func (s *Service) Rooms(ctx context.Context, query, cursor string, limit int, order storage.AdminRoomOrder, live *presence.Service, now time.Time) (RoomPage, error) {
 	if limit < 1 || limit > MaxPageSize || len(query) > 64 {
 		return RoomPage{}, collaboration.ErrInvalidRequest
 	}
-	rooms, err := s.repo.ListAdminRooms(ctx, strings.ToLower(query), cursor, limit+1)
+	rooms, err := s.repo.ListAdminRooms(ctx, strings.ToLower(query), cursor, limit+1, order)
 	if err != nil {
 		return RoomPage{}, fmt.Errorf("list administrator rooms: %w", err)
 	}
 	result := RoomPage{Rooms: rooms}
 	if len(rooms) > limit {
 		result.Rooms = rooms[:limit]
-		result.NextCursor = &rooms[limit-1].ID
+		next := order.Cursor(rooms[limit-1])
+		result.NextCursor = &next
 	}
 	for i := range result.Rooms {
 		room := &result.Rooms[i]

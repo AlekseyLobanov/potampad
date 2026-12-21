@@ -2188,7 +2188,7 @@
     "/api/v1/admin/rooms": {
       "get": {
         "operationId": "listAdminRooms",
-        "summary": "Search room summaries by alias using opaque cursor pagination",
+        "summary": "Search and sort room summaries using opaque cursor pagination",
         "security": [
           {
             "adminCookie": []
@@ -2230,6 +2230,24 @@
           },
           {
             "$ref": "#/components/parameters/limit"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Room sort field. Omit for descending room ID order. Keep the same field and direction on continuation requests.",
+            "schema": {
+              "type": "string",
+              "enum": ["alias", "created_at", "last_activity_at"]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "Direction for the selected sort field. Defaults to asc when sort is supplied.",
+            "schema": {
+              "type": "string",
+              "enum": ["asc", "desc"]
+            }
           }
         ]
       },
@@ -5947,6 +5965,17 @@
               "room_defaults.analytics.inactivity"
             ]
           },
+          "base_values": {
+            "$ref": "#/components/schemas/AdminSettings/properties/values",
+            "description": "Editable values resolved from the server configuration before applying stored overrides."
+          },
+          "base_sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": ["default", "environment", "toml"]
+            }
+          },
           "sources": {
             "type": "object",
             "additionalProperties": {
@@ -5964,7 +5993,9 @@
         "required": [
           "version",
           "values",
-          "sources"
+          "sources",
+          "base_values",
+          "base_sources"
         ]
       },
       "AdminSettingsPatch": {

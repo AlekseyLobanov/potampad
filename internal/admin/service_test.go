@@ -74,21 +74,30 @@ func TestRoomAndDefaults(t *testing.T) {
 func checkDefaults(t *testing.T, service *Service) {
 	t.Helper()
 	ctx := t.Context()
+	const interval = "room_defaults.sync.batch_interval"
+	const secretLength = "reviewer.secret_length"
 	actual, err := service.Settings(ctx)
-	if err != nil || actual.Values["room_defaults.sync.batch_interval"] != int64(250) {
+	if err != nil || actual.Values[interval] != int64(250) || actual.BaseValues[interval] != int64(250) || actual.BaseSources[interval] != "toml" {
 		t.Fatalf("read administrator settings: %+v %v", actual, err)
 	}
 	updated, err := service.PatchSettings(ctx, actual.Version, settings.Overrides{
-		"reviewer.secret_length": json.RawMessage("30"),
+		secretLength: json.RawMessage("30"),
+		interval:     json.RawMessage("250"),
 	})
-	if err != nil || updated.Values["reviewer.secret_length"] != 30 || updated.Sources["reviewer.secret_length"] != "admin" {
+	if err != nil || updated.Values[secretLength] != 30 || updated.Sources[secretLength] != "admin" ||
+		updated.BaseValues[secretLength] != actual.Values[secretLength] || updated.BaseSources[secretLength] != actual.Sources[secretLength] ||
+		updated.Values[interval] != updated.BaseValues[interval] || updated.Sources[interval] != "admin" {
 		t.Fatalf("patch administrator settings: %+v %v", updated, err)
 	}
 	if _, err := service.PatchSettings(ctx, actual.Version, settings.Overrides{}); !errors.Is(err, collaboration.ErrStateConflict) {
 		t.Fatalf("concurrent settings patch: %v", err)
 	}
-	if _, err := service.PatchSettings(ctx, updated.Version, settings.Overrides{"reviewer.secret_length": json.RawMessage("10")}); !errors.Is(err, ErrInvalidSettings) {
+	if _, err := service.PatchSettings(ctx, updated.Version, settings.Overrides{secretLength: json.RawMessage("10")}); !errors.Is(err, ErrInvalidSettings) {
 		t.Fatalf("invalid settings patch: %v", err)
+	}
+	reset, err := service.PatchSettings(ctx, updated.Version, settings.Overrides{secretLength: json.RawMessage("null")})
+	if err != nil || reset.Values[secretLength] != reset.BaseValues[secretLength] || reset.Sources[secretLength] != reset.BaseSources[secretLength] {
+		t.Fatalf("reset administrator settings: %+v %v", reset, err)
 	}
 }
 
@@ -105,11 +114,11 @@ func checkRoomAccess(t *testing.T, store *storage.Rooms, service *Service) {
 	}
 	now := time.Now()
 	live := presence.NewService()
-	page, err := service.Rooms(ctx, "demo-", "", 1, live, now)
+	page, err := service.Rooms(ctx, "demo-", "", 1, storage.AdminRoomOrder{}, live, now)
 	if err != nil || len(page.Rooms) != 1 || page.NextCursor == nil {
 		t.Fatalf("room listing: %+v %v", page, err)
 	}
-	second, err := service.Rooms(ctx, "", *page.NextCursor, 1, live, now)
+	second, err := service.Rooms(ctx, "", *page.NextCursor, 1, storage.AdminRoomOrder{}, live, now)
 	if err != nil || len(second.Rooms) != 1 || second.NextCursor != nil || page.Rooms[0].ID == second.Rooms[0].ID {
 		t.Fatalf("room listing next page: %+v %v", second, err)
 	}

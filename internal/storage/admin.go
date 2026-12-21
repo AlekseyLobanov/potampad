@@ -100,18 +100,14 @@ func (t *nullableTimestamp) Scan(src any) error {
 	return t.timestampValue.Scan(src)
 }
 
-func (s *Rooms) ListAdminRooms(ctx context.Context, search, cursor string, limit int) ([]RoomSummary, error) {
-	if cursor == "" {
-		cursor = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-	}
-	if !validID(cursor) {
-		return nil, collaboration.ErrInvalidCursor
+func (s *Rooms) ListAdminRooms(ctx context.Context, search, cursor string, limit int, order AdminRoomOrder) ([]RoomSummary, error) {
+	boundary, err := order.boundary(s, cursor)
+	if err != nil {
+		return nil, err
 	}
 	filter := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search)
-	rows, err := s.db.QueryContext(ctx, `
-SELECT r.id,r.alias,r.status,r.created_at,r.last_activity_at,r.closed_at,d.revision
-FROM rooms r JOIN document_heads d ON d.room_id=r.id
-WHERE r.id<$1 AND r.alias LIKE $2 ESCAPE '!' ORDER BY r.id DESC LIMIT $3`, cursor, "%"+filter+"%", limit)
+	args := append([]any{"%" + filter + "%", limit}, boundary...)
+	rows, err := s.db.QueryContext(ctx, order.query(len(boundary) != 0), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list administrator rooms: %w", err)
 	}

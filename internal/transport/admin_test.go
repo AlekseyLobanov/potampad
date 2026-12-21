@@ -51,6 +51,8 @@ func TestAdminScopes(t *testing.T) {
 	}
 	call(http.MethodGet, adminRoomsPath+"?limit=0", "", http.StatusBadRequest, sessionCookie)
 	call(http.MethodGet, adminRoomsPath+"?cursor=unknown", "", http.StatusBadRequest, sessionCookie)
+	call(http.MethodGet, adminRoomsPath+"?sort=unknown", "", http.StatusBadRequest, sessionCookie)
+	call(http.MethodGet, adminRoomsPath+"?sort=alias&order=desc", "", http.StatusOK, sessionCookie)
 	review := call(http.MethodPost, adminRoom+"/review", "", http.StatusCreated, sessionCookie)
 	delegated := responseCookie(t, review)
 	if delegated.Name != reviewCookie || delegated.Path != roomPath ||
