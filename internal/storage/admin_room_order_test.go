@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,22 +60,34 @@ func TestAdminRoomOrder(t *testing.T) {
 				}
 				checkRoomPages(t, store, prefix, order, check.want)
 			}
-			first := RoomSummary{ID: roomIDs["a"], Alias: prefix + "-a"}
-			asc, _ := ParseAdminRoomOrder(sortAlias, "")
-			desc, _ := ParseAdminRoomOrder(sortAlias, orderDesc)
-			cursor := asc.Cursor(first)
-			if _, err := store.ListAdminRooms(ctx, prefix, cursor, 1, desc); !errors.Is(err, collaboration.ErrInvalidCursor) {
-				t.Fatalf("accepted a cursor for a different order: %v", err)
-			}
-			if _, err := store.DeleteRoom(ctx, first.ID); err != nil {
-				t.Fatal(err)
-			}
-			page, err := store.ListAdminRooms(ctx, prefix, cursor, 1, asc)
-			if err != nil || len(page) != 1 || page[0].ID != roomIDs["m"] {
-				t.Fatalf("resume after deleted room: %+v, %v", page, err)
-			}
+			checkAliasBoundaries(t, store, prefix, roomIDs)
 		})
 	}
+}
+
+func checkAliasBoundaries(t *testing.T, store *Rooms, prefix string, roomIDs map[string]string) {
+	t.Helper()
+	ctx := t.Context()
+	first := RoomSummary{ID: roomIDs["a"], Alias: prefix + "-a"}
+	asc, _ := ParseAdminRoomOrder(sortAlias, "")
+	desc, _ := ParseAdminRoomOrder(sortAlias, orderDesc)
+	cursor := asc.Cursor(first)
+	if _, err := store.ListAdminRooms(ctx, prefix, cursor, 1, desc); !errors.Is(err, collaboration.ErrInvalidCursor) {
+		t.Fatalf("accepted a cursor for a different order: %v", err)
+	}
+	if _, err := store.DeleteRoom(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ListAdminRooms(ctx, prefix, cursor, 1, asc)
+	if err != nil || len(page) != 1 || page[0].ID != roomIDs["m"] {
+		t.Fatalf("resume after deleted room: %+v, %v", page, err)
+	}
+	longAlias := prefix + "-zz-" + strings.Repeat("x", 160)
+	longRoom, err := store.Create(ctx, roomInput(longAlias))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRoomPages(t, store, prefix, desc, []string{longRoom.ID, roomIDs["z"], roomIDs["m"]})
 }
 
 func checkRoomPages(t *testing.T, store *Rooms, filter string, order AdminRoomOrder, want []string) {

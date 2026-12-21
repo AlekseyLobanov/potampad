@@ -56,7 +56,6 @@ func (o AdminRoomOrder) Cursor(room RoomSummary) string {
 }
 
 func (o AdminRoomOrder) boundary(store *Rooms, cursor string) ([]any, error) {
-	const maxCursorLength = 256
 	if cursor == "" {
 		return nil, nil
 	}
@@ -66,12 +65,10 @@ func (o AdminRoomOrder) boundary(store *Rooms, cursor string) ([]any, error) {
 		}
 		return []any{cursor}, nil
 	}
-	if len(cursor) > maxCursorLength {
-		return nil, collaboration.ErrInvalidCursor
-	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	parts := strings.Split(string(raw), "|")
-	if err != nil || len(parts) != 4 || parts[0] != o.field || parts[1] != o.direction || !validID(parts[3]) {
+	const cursorParts = 4
+	parts := strings.SplitN(string(raw), "|", cursorParts)
+	if err != nil || len(parts) != cursorParts || parts[0] != o.field || parts[1] != o.direction || !validID(parts[3]) {
 		return nil, collaboration.ErrInvalidCursor
 	}
 	if o.field == sortAlias {

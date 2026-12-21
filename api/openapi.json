@@ -2234,7 +2234,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "Room sort field. Omit for descending room ID order. Keep the same field and direction on continuation requests.",
+            "description": "Room sort field. Omit for descending room ID order. Keep the same field and direction on continuation requests. Last activity can change between pages.",
             "schema": {
               "type": "string",
               "enum": ["alias", "created_at", "last_activity_at"]
