@@ -102,10 +102,20 @@ func executionState(ctx context.Context, tx *sql.Tx, id string) (ExecutionState,
 	case err == nil:
 		var changed bool
 		err := tx.QueryRowContext(ctx, `
-SELECT EXISTS(SELECT 1 FROM room_events WHERE room_id=$1 AND seq>$2 AND event_type='document.language_changed')`,
-			id, run.startSeq).Scan(&changed)
+SELECT EXISTS(SELECT 1 FROM room_events WHERE room_id=$1 AND seq>$2 AND event_type='document.language_changed'),
+       COALESCE(payload->>'author_display_name','')
+FROM room_events WHERE room_id=$1 AND seq=$2`,
+			id, run.startSeq).Scan(&changed, &run.AuthorDisplayName)
 		if err != nil {
 			return ExecutionState{}, fmt.Errorf("read active run language boundary: %w", err)
+		}
+		if run.AuthorDisplayName == "" {
+			point := authorPoint{event: run.startSeq}
+			names, err := readAuthorNames(ctx, tx, id, []authorPoint{point})
+			if err != nil {
+				return ExecutionState{}, err
+			}
+			run.AuthorDisplayName = names[point]
 		}
 		return ExecutionState{Enabled: true, ActiveRun: &run.RunStarted, ShowActive: !changed}, nil
 	case errors.Is(err, ErrRunNotFound):

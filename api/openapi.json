@@ -4135,6 +4135,10 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "author_display_name": {
+                    "type": "string",
+                    "description": "Server-verified display name when the run started."
+                  },
                   "client_id": {
                     "type": "string",
                     "format": "uuid"
@@ -4481,7 +4485,10 @@
               "document.language_changed",
               "participant.renamed",
               "room.closed",
-              "event.redacted"
+              "event.redacted",
+              "execution.changed",
+              "execution.started",
+              "execution.finished"
             ]
           },
           "recorded_at": {
@@ -4490,10 +4497,13 @@
             "description": "UTC RFC 3339"
           },
           "payload": {
-            "description": "Payload depends on type. Edit events use CanonicalEdit.",
+            "description": "Payload depends on type. Edit events use CanonicalEdit. execution.started uses ExecutionStarted.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CanonicalEdit"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionStarted"
               },
               {
                 "type": "object",
@@ -4750,6 +4760,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "author_display_name": {
+            "type": "string",
+            "description": "Server-verified display name at the first accepted edit in the group."
+          },
           "type": {
             "type": "string"
           },
@@ -4817,6 +4831,10 @@
           "author": {
             "type": "string",
             "format": "uuid"
+          },
+          "author_display_name": {
+            "type": "string",
+            "description": "Server-verified display name at the first accepted edit in the group."
           },
           "type": {
             "type": "string"
@@ -6495,6 +6513,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "author_display_name": {
+            "type": "string",
+            "description": "Server-verified display name when the run started."
+          },
           "client_id": {
             "type": "string",
             "format": "uuid"
@@ -6650,6 +6672,10 @@
           "participant_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "author_display_name": {
+            "type": "string",
+            "description": "Server-verified display name when the run started."
           },
           "started_at": {
             "type": "string",
