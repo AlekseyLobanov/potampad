@@ -92,12 +92,13 @@ type RunTerminalReply struct {
 }
 
 type RunStarted struct {
-	RunID         string    `json:"run_id"`
-	ParticipantID string    `json:"participant_id"`
-	ClientID      string    `json:"client_id"`
-	Revision      int64     `json:"revision"`
-	Language      string    `json:"language"`
-	Deadline      time.Time `json:"deadline"`
+	RunID             string    `json:"run_id"`
+	ParticipantID     string    `json:"participant_id"`
+	ClientID          string    `json:"client_id"`
+	Revision          int64     `json:"revision"`
+	Language          string    `json:"language"`
+	Deadline          time.Time `json:"deadline"`
+	AuthorDisplayName string    `json:"author_display_name,omitempty"`
 }
 
 type RunFinished struct {
@@ -266,7 +267,8 @@ func (s *Rooms) startRun(ctx context.Context, tx *sql.Tx, state RoomAccess, floo
 	}
 	started := RunStarted{
 		RunID: newUUID(now), ParticipantID: state.Session.ParticipantID, ClientID: req.ClientID,
-		Revision: req.Revision, Language: req.Language, Deadline: now.Add(policy.ExecutionTimeout).Add(deliveryAllowance),
+		AuthorDisplayName: state.Session.DisplayName,
+		Revision:          req.Revision, Language: req.Language, Deadline: now.Add(policy.ExecutionTimeout).Add(deliveryAllowance),
 	}
 	seq, err := s.appendExecution(ctx, tx, &state, executionStarted, started, now)
 	if err != nil {

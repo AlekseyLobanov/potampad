@@ -117,7 +117,7 @@ ORDER BY seq LIMIT $4`, state.Room.ID, after, state.Document.EventSeq, limit)
 		return collaboration.SyncPage{}, fmt.Errorf("iterate ordered events: %w", err)
 	}
 	page.HasMore = page.NextEventSeq < page.HeadEventSeq
-	return page, nil
+	return page, projectStartAuthors(ctx, tx, state.Room.ID, page.Events)
 }
 
 const acceptedEditEvent = "edit.accepted"

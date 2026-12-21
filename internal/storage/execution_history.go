@@ -19,14 +19,15 @@ type FeedCursor struct {
 }
 
 type HistoryRun struct {
-	RunID         string       `json:"run_id"`
-	StartSeq      int64        `json:"start_seq"`
-	Revision      int64        `json:"revision"`
-	Language      string       `json:"language"`
-	ParticipantID string       `json:"participant_id"`
-	StartedAt     time.Time    `json:"started_at"`
-	FinishedAt    *time.Time   `json:"finished_at"`
-	Result        *RunFinished `json:"result"`
+	RunID             string       `json:"run_id"`
+	StartSeq          int64        `json:"start_seq"`
+	Revision          int64        `json:"revision"`
+	Language          string       `json:"language"`
+	AuthorDisplayName string       `json:"author_display_name,omitempty"`
+	ParticipantID     string       `json:"participant_id"`
+	StartedAt         time.Time    `json:"started_at"`
+	FinishedAt        *time.Time   `json:"finished_at"`
+	Result            *RunFinished `json:"result"`
 }
 
 type FeedItem struct {
@@ -94,18 +95,31 @@ func reviewFeed(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 	if len(page.Items) > 0 {
 		page.Next = page.Items[len(page.Items)-1].cursor()
 	}
-	return page, nil
+	targets := make(authorNames)
+	for _, item := range page.Items {
+		switch {
+		case item.Run != nil && item.Run.AuthorDisplayName == "":
+			targets[authorPoint{event: item.Run.StartSeq}] = &item.Run.AuthorDisplayName
+		case item.Group != nil:
+			targets.addGroup(&item.Group.GroupSummary)
+		case item.Open != nil:
+			targets.addGroup(&item.Open.GroupSummary)
+		}
+	}
+	return page, targets.project(ctx, tx, cut.state.Room.ID)
 }
 
 func reviewRuns(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) ([]HistoryRun, error) {
 	const query = `
-SELECT run.id,run.start_seq,run.revision,run.language,run.participant_id,run.started_at,finish.recorded_at,finish.payload
+SELECT run.id,run.start_seq,run.revision,run.language,run.participant_id,run.started_at,finish.recorded_at,finish.payload,
+       COALESCE(start.payload->>'author_display_name','')
 FROM (
   SELECT room_id,id,start_seq,revision,language,participant_id,started_at,finish_seq
   FROM execution_runs
   WHERE room_id=$1 AND (revision,start_seq)>($2,$3) AND (revision,start_seq)<=($4,$5)
   ORDER BY revision,start_seq LIMIT $6
 ) run
+JOIN room_events start ON start.room_id=run.room_id AND start.seq=run.start_seq
 LEFT JOIN room_events finish ON finish.room_id=run.room_id AND finish.seq=run.finish_seq AND finish.seq<=$5
 ORDER BY run.revision,run.start_seq`
 	rows, err := tx.QueryContext(ctx, query, cut.state.Room.ID, q.After, q.AfterEvent, cut.revision, cut.event, q.Limit+1)
@@ -133,7 +147,7 @@ func scanHistoryRun(row *sql.Rows) (HistoryRun, error) {
 	var finished *timestampValue
 	var output []byte
 	if err := row.Scan(&run.RunID, &run.StartSeq, &run.Revision, &run.Language, &run.ParticipantID,
-		&started, &finished, &output); err != nil {
+		&started, &finished, &output, &run.AuthorDisplayName); err != nil {
 		return HistoryRun{}, fmt.Errorf("read historical run row: %w", err)
 	}
 	run.StartedAt = started.Time

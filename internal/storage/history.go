@@ -37,7 +37,18 @@ func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q 
 	case history.EventsView:
 		return reviewEvents(ctx, tx, cut, q)
 	case history.GroupsView:
-		return reviewGroups(ctx, tx, cut, q)
+		page, err := reviewGroups(ctx, tx, cut, q)
+		if err != nil {
+			return history.GroupsPage{}, err
+		}
+		targets := make(authorNames, len(page.Groups)+1)
+		for i := range page.Groups {
+			targets.addGroup(&page.Groups[i].GroupSummary)
+		}
+		if page.Pending != nil {
+			targets.addGroup(&page.Pending.GroupSummary)
+		}
+		return page, targets.project(ctx, tx, cut.state.Room.ID)
 	case history.RevisionsView:
 		return reviewRevisions(ctx, tx, cut, q)
 	case history.RevisionView:

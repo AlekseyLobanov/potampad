@@ -59,14 +59,15 @@ type RevisionsPage struct {
 }
 
 type GroupSummary struct {
-	FirstRevision int64     `json:"first_revision"`
-	LastRevision  int64     `json:"last_revision"`
-	Author        string    `json:"author"`
-	Type          string    `json:"type"`
-	StartedAt     time.Time `json:"started_at"`
-	Added         int       `json:"added"`
-	Deleted       int       `json:"deleted"`
-	OpCount       int       `json:"op_count"`
+	FirstRevision     int64     `json:"first_revision"`
+	LastRevision      int64     `json:"last_revision"`
+	Author            string    `json:"author"`
+	AuthorDisplayName string    `json:"author_display_name,omitempty"`
+	Type              string    `json:"type"`
+	StartedAt         time.Time `json:"started_at"`
+	Added             int       `json:"added"`
+	Deleted           int       `json:"deleted"`
+	OpCount           int       `json:"op_count"`
 }
 
 type SealedGroup struct {
