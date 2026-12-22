@@ -86,6 +86,9 @@ enabled = true
 path = "/metrics"
 
 [code_execution]
+preload_mode = "lazy"
+preload_timeout = "300s"
+preload_retries = 2
 enabled_by_default = false
 reviewer_can_toggle = true
 allowed_languages = ["go", "python"]

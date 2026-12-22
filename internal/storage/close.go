@@ -66,12 +66,14 @@ func (s *Rooms) CloseRoom(ctx context.Context, actor collaboration.Actor) (Close
 func readFinalRoom(ctx context.Context, tx *sql.Tx, id string) (CloseResult, error) {
 	result := CloseResult{RoomID: id, Status: access.ClosedStatus}
 	var closed timestampValue
+	var closedBy sql.NullString
 	err := tx.QueryRowContext(ctx, "SELECT closed_at,closed_by,final_revision,final_event_seq FROM rooms WHERE id=$1", id).
-		Scan(&closed, &result.ClosedBy, &result.FinalRevision, &result.FinalEventSeq)
+		Scan(&closed, &closedBy, &result.FinalRevision, &result.FinalEventSeq)
 	if err != nil {
 		return CloseResult{}, fmt.Errorf("read final room boundary: %w", err)
 	}
 	result.ClosedAt = closed.Time
+	result.ClosedBy = closedBy.String
 	return result, nil
 }
 

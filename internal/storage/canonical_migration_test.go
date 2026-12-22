@@ -125,38 +125,40 @@ WHERE b.room_id=$1 AND b.event_seq=$2`, roomID, seq).Scan(&restored, &canonical)
 	}
 }
 
-func openCanonicalMigrationDB(t *testing.T, driver string) *sql.DB {
-	t.Helper()
+func openCanonicalMigrationDB(tb testing.TB, driver string) *sql.DB {
+	tb.Helper()
 	if driver == "sqlite" {
-		return openRoomContractDB(t, driver)
+		return openRoomContractDB(tb, driver)
 	}
 	dsn := os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
+		tb.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	admin, err := Open(t.Context(), config.Database{Driver: driver, DSN: dsn})
+	admin, err := Open(tb.Context(), config.Database{Driver: driver, DSN: dsn})
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() { _ = admin.Close() })
+	tb.Cleanup(func() { _ = admin.Close() })
 	schema := pgx.Identifier{"migration_" + newUUID(time.Now())}.Sanitize()
-	if _, err := admin.ExecContext(t.Context(), "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
+	if _, err := admin.ExecContext(tb.Context(), "CREATE SCHEMA "+schema); err != nil {
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		if _, err := admin.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
+			tb.Error(err)
 		}
 	})
 	cfg.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { _ = db.Close() })
-	if err := Migrate(t.Context(), db, driver); err != nil {
-		t.Fatal(err)
+	tb.Cleanup(func() { _ = db.Close() })
+	for range 2 {
+		if err := Migrate(tb.Context(), db, driver); err != nil {
+			tb.Fatal(err)
+		}
 	}
 	return db
 }

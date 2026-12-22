@@ -1,0 +1,228 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"go.uber.org/zap"
+)
+
+func TestClassroomUpgrade(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openCanonicalMigrationDB(t, driver)
+			if err := MigrateTo(t.Context(), db, driver, 13, false); err != nil {
+				t.Fatal(err)
+			}
+			store := NewRooms(driver, zap.NewNop(), db)
+			actors := [2]collaboration.Actor{classroomLegacyRoom(t, store), classroomLegacyRoom(t, store)}
+			classroomEditBeforeClose(t, store, actors[1])
+			before, _, err := store.CloseRoom(t.Context(), actors[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Migrate(t.Context(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+			checkClassroomLegacyPolicies(t, store, actors)
+			after, _, err := store.CloseRoom(t.Context(), actors[1])
+			if err != nil || before != after {
+				t.Fatalf("final boundary changed: %+v %+v %v", before, after, err)
+			}
+			t.Run("classroom schema", func(t *testing.T) { checkClassroomTables(t, db) })
+			t.Run("nullable final boundary", func(t *testing.T) { checkClassroomFinal(t, store, before) })
+			t.Run("foreign keys", func(t *testing.T) { checkClassroomForeignKeys(t, store, before.RoomID) })
+		})
+		t.Run(driver+" empty rollback", func(t *testing.T) {
+			db := openCanonicalMigrationDB(t, driver)
+			if err := MigrateTo(t.Context(), db, driver, 0, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := Migrate(t.Context(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func classroomEditBeforeClose(t *testing.T, store *Rooms, actor collaboration.Actor) {
+	t.Helper()
+	_, client, err := store.Bootstrap(t.Context(), actor.Alias, actor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collaboration.NewService(store).PushBatch(t.Context(), actor, editRequest(client, `[[0,"Keep this solution"]]`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkClassroomLegacyPolicies(t *testing.T, store *Rooms, actors [2]collaboration.Actor) {
+	t.Helper()
+	for _, actor := range actors {
+		state, err := store.Account(t.Context(), actor.Alias, actor.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected, err := json.Marshal(settings.ProjectPolicy(state.Policy, true))
+		if err != nil || !strings.Contains(string(projected), `"preload_mode":"lazy"`) {
+			t.Fatalf("legacy room lost lazy mode: %s %v", projected, err)
+		}
+	}
+}
+
+func classroomLegacyRoom(t *testing.T, store *Rooms) collaboration.Actor {
+	t.Helper()
+	in := roomInput("classroom-" + newUUID(time.Now()))
+	execution := settings.DefaultExecutionPolicy()
+	in.Policy.CodeExecution = &execution
+	room, err := store.Create(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Persist an actual pre-00014 execution snapshot, with no preparation keys.
+	legacy, err := json.Marshal(in.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot map[string]any
+	if err := json.Unmarshal(legacy, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	executionJSON := snapshot["code_execution"].(map[string]any)
+	for _, key := range []string{"preload_mode", "preload_timeout", "preload_retries"} {
+		delete(executionJSON, key)
+	}
+	legacy, err = json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), "UPDATE room_settings SET policy_json=$1 WHERE room_id=$2", string(legacy), room.ID); err != nil {
+		t.Fatal(err)
+	}
+	return collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+}
+
+func checkClassroomTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, query := range []string{
+		"SELECT * FROM api_tokens WHERE 1=0", "SELECT * FROM room_groups WHERE 1=0",
+		"SELECT * FROM room_extensions WHERE 1=0", "SELECT * FROM room_admissions WHERE 1=0",
+		"SELECT * FROM file_blobs WHERE 1=0", "SELECT * FROM group_files WHERE 1=0",
+		"SELECT * FROM room_files WHERE 1=0", "SELECT * FROM management_audit WHERE 1=0",
+		"SELECT * FROM operations WHERE 1=0", "SELECT * FROM operation_items WHERE 1=0",
+	} {
+		rows, err := db.QueryContext(t.Context(), query)
+		if err != nil {
+			t.Fatalf("missing classroom table: %s: %v", query, err)
+		}
+		_ = rows.Close()
+	}
+}
+
+func checkClassroomFinal(t *testing.T, store *Rooms, before CloseResult) {
+	t.Helper()
+	if _, err := store.db.ExecContext(t.Context(), "UPDATE rooms SET closed_by=NULL WHERE id=$1", before.RoomID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := readFinalRoom(t.Context(), tx, before.RoomID)
+	_ = tx.Rollback()
+	if err != nil || final.ClosedBy != "" || final.FinalRevision != before.FinalRevision || final.FinalEventSeq != before.FinalEventSeq {
+		t.Fatalf("nullable final boundary: %+v %v", final, err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), "UPDATE rooms SET final_revision=NULL WHERE id=$1", before.RoomID); err == nil {
+		t.Fatal("closed room final boundary optional")
+	}
+}
+
+func checkClassroomForeignKeys(t *testing.T, store *Rooms, roomID string) {
+	t.Helper()
+	invalid := newUUID(time.Now())
+	if _, err := store.db.ExecContext(t.Context(), "UPDATE rooms SET closed_by=$1 WHERE id=$2", invalid, roomID); err == nil {
+		t.Fatal("reviewer foreign key disabled")
+	}
+	if _, err := store.db.ExecContext(t.Context(), "INSERT INTO room_extensions(room_id,title,notes,version) VALUES($1,'','',1)", invalid); err == nil {
+		t.Fatal("extension room foreign key disabled")
+	}
+	if store.driver != "sqlite" {
+		return
+	}
+	var fk int
+	if err := store.db.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("foreign key enforcement lost: %d %v", fk, err)
+	}
+	rows, err := store.db.QueryContext(t.Context(), "PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.Next() {
+		t.Error("upgrade left invalid foreign keys")
+	}
+	_ = rows.Close()
+}
+
+func TestClassroomUpgradeArchiveAndReview(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openCanonicalMigrationDB(t, driver)
+			if err := MigrateTo(t.Context(), db, driver, 13, false); err != nil {
+				t.Fatal(err)
+			}
+			store := NewRooms(driver, zap.NewNop(), db)
+			actor, id, client := archiveFixture(t, store, false)
+			note, err := store.CreateReviewNote(t.Context(), actor, history.NoteCreate{Text: "Keep this review"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// An open interval is another cascading child of rooms.
+			if _, err := db.ExecContext(t.Context(), `INSERT INTO review_intervals(room_id,id,client_id,participant_id,display_name,kind,source,observed_at) VALUES($1,$2,$3,$4,'Reviewer','focus','browser',$5)`, id, newUUID(time.Now()), client, note.Author, store.timestamp(time.Now())); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.CloseRoom(t.Context(), actor); err != nil {
+				t.Fatal(err)
+			}
+			drainArchive(t, store, config.Archive{Events: true, Snapshots: true, StepsPerSweep: 1, BlockBytes: 2048, BlockEvents: 4, SnapshotMinBytes: 64, MinSavingsPercent: 15})
+			before := archiveViews(t, store, actor, client)
+			if err := Migrate(t.Context(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+			assertArchiveViews(t, before, archiveViews(t, store, actor, client))
+			for _, query := range []string{"SELECT COUNT(*) FROM review_note_versions WHERE room_id=$1", "SELECT COUNT(*) FROM review_intervals WHERE room_id=$1", "SELECT COUNT(*) FROM room_archive_progress WHERE room_id=$1"} {
+				var count int
+				if err := db.QueryRowContext(t.Context(), query, id).Scan(&count); err != nil || count != 1 {
+					t.Fatalf("upgrade lost cascading child: %s = %d, %v", query, count, err)
+				}
+			}
+		})
+	}
+}
+
+func TestClassroomUpgradeContractIsolation(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			first := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			in := roomInput("isolated-" + newUUID(time.Now()))
+			if _, err := first.Create(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			second := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			reserved, err := second.AliasReserved(t.Context(), in.Alias)
+			if err != nil || reserved {
+				t.Fatalf("fresh contract database sees another fixture: reserved=%v err=%v", reserved, err)
+			}
+			if _, err := second.Create(t.Context(), in); err != nil {
+				t.Fatalf("fixtures cannot reuse an alias independently: %v", err)
+			}
+		})
+	}
+}

@@ -143,6 +143,11 @@ type Overrides map[string]json.RawMessage
 
 func Resolve(base Policy, overrides Overrides) (Policy, error) {
 	base.AllowedLanguages = slices.Clone(base.AllowedLanguages)
+	if base.CodeExecution != nil {
+		execution := *base.CodeExecution
+		execution.AllowedLanguages = slices.Clone(execution.AllowedLanguages)
+		base.CodeExecution = &execution
+	}
 	fields := base.fields()
 	for key, raw := range overrides {
 		field, ok := fields[key]

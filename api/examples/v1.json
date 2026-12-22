@@ -331,5 +331,59 @@
         ]
       }
     }
+  },
+  "preload_admin_patch": {
+    "request": {
+      "expected_version": 0,
+      "overrides": {
+        "code_execution.preload_mode": "parallel",
+        "code_execution.preload_timeout": 300000,
+        "code_execution.preload_retries": 0
+      }
+    }
+  },
+  "preload_admin_reset": {
+    "request": {
+      "expected_version": 1,
+      "overrides": {
+        "code_execution.preload_mode": null,
+        "code_execution.preload_timeout": null,
+        "code_execution.preload_retries": null
+      }
+    }
+  },
+  "invalid_preload_mode": {
+    "request": {
+      "expected_version": 0,
+      "overrides": {
+        "code_execution.preload_mode": "fast"
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid administrator settings",
+        "details": {}
+      },
+      "request_id": "example-invalid-preload-mode"
+    }
+  },
+  "invalid_preload_retries": {
+    "request": {
+      "expected_version": 0,
+      "overrides": {
+        "code_execution.preload_retries": 6
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid administrator settings",
+        "details": {}
+      },
+      "request_id": "example-invalid-preload-retries"
+    }
   }
 }

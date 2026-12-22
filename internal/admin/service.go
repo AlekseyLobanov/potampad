@@ -161,6 +161,9 @@ func (s *Service) project(defaults storage.AdminDefaults) (Settings, error) {
 
 func editableValues(result config.EditableSettings) map[string]any {
 	values := settings.PolicyValues(result.RoomDefaults)
+	values["code_execution.preload_mode"] = result.CodeExecution.PreloadMode
+	values["code_execution.preload_timeout"] = result.CodeExecution.PreloadTimeout.Milliseconds()
+	values["code_execution.preload_retries"] = result.CodeExecution.PreloadRetries
 	values["creation.public_creation_enabled"] = result.Creation.PublicCreationEnabled
 	values["reviewer.secret_length"] = result.Reviewer.SecretLength
 	return values

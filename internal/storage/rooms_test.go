@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -41,16 +40,11 @@ func TestRoomContract(t *testing.T) {
 
 func openRoomContractDB(tb testing.TB, driver string) *sql.DB {
 	tb.Helper()
-	var cfg config.Database
-	cfg.Driver = driver
 	if driver == "postgres" {
-		cfg.DSN = os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
-		if cfg.DSN == "" {
-			tb.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
-		}
-	} else {
-		cfg.SQLitePath = filepath.Join(tb.TempDir(), "contract.db")
+		return openCanonicalMigrationDB(tb, driver)
 	}
+	cfg := config.Database{Driver: driver, SQLitePath: filepath.Join(tb.TempDir(), "contract.db")}
+
 	db, err := Open(tb.Context(), cfg)
 	if err != nil {
 		tb.Fatal(err)

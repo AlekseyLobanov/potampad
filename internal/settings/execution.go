@@ -7,14 +7,22 @@ import (
 )
 
 const (
+	preloadLazy                 = "lazy"
 	pythonLanguage              = "python"
 	defaultExecutionTimeout     = 5 * time.Second
 	defaultExecutionOutputBytes = 65536
+	defaultPreloadTimeout       = 5 * time.Minute
+	defaultPreloadRetries       = 2
+	MaxPreloadTimeout           = 15 * time.Minute
+	maxPreloadRetries           = 5
 )
 
 // ExecutionPolicy contains deployment defaults or the immutable snapshot for a
 // room. The room's current enabled value is stored separately.
 type ExecutionPolicy struct {
+	PreloadMode        string        `json:"preload_mode"         mapstructure:"preload_mode"`
+	PreloadTimeout     time.Duration `json:"preload_timeout"      mapstructure:"preload_timeout"`
+	PreloadRetries     int           `json:"preload_retries"      mapstructure:"preload_retries"`
 	EnabledByDefault   bool          `json:"enabled_by_default"   mapstructure:"enabled_by_default"`
 	ReviewerCanToggle  bool          `json:"reviewer_can_toggle"  mapstructure:"reviewer_can_toggle"`
 	AllowedLanguages   []string      `json:"allowed_languages"    mapstructure:"allowed_languages"`
@@ -27,6 +35,7 @@ type ExecutionPolicy struct {
 
 func DefaultExecutionPolicy() ExecutionPolicy {
 	return ExecutionPolicy{
+		PreloadMode: preloadLazy, PreloadTimeout: defaultPreloadTimeout, PreloadRetries: defaultPreloadRetries,
 		ReviewerCanToggle:  true,
 		AllowedLanguages:   []string{"go", pythonLanguage},
 		ExecutionTimeout:   defaultExecutionTimeout,
@@ -38,6 +47,10 @@ func DefaultExecutionPolicy() ExecutionPolicy {
 }
 
 func (p ExecutionPolicy) Validate() error {
+	if (p.PreloadMode != preloadLazy && p.PreloadMode != "parallel" && p.PreloadMode != "before_join") ||
+		p.PreloadTimeout <= 0 || p.PreloadTimeout > MaxPreloadTimeout || p.PreloadRetries < 0 || p.PreloadRetries > maxPreloadRetries {
+		return fmt.Errorf("runtime preparation limits: %w", ErrInvalidPolicy)
+	}
 	if p.ExecutionTimeout <= 0 || p.RuntimeLoadTimeout <= 0 || p.MinRunInterval < 0 ||
 		p.MaxOutputBytes <= 0 || p.MaxConcurrentRuns != 1 {
 		return fmt.Errorf("code execution limits: %w", ErrInvalidPolicy)
@@ -65,6 +78,9 @@ func (p ExecutionPolicy) ForLanguages(allowed []string) ExecutionPolicy {
 }
 
 type executionProjection struct {
+	PreloadMode        string   `json:"preload_mode"`
+	PreloadTimeout     int64    `json:"preload_timeout_ms"`
+	PreloadRetries     int      `json:"preload_retries"`
 	EnabledByDefault   bool     `json:"enabled_by_default"`
 	ReviewerCanToggle  bool     `json:"reviewer_can_toggle"`
 	AllowedLanguages   []string `json:"allowed_languages"`
@@ -76,7 +92,14 @@ type executionProjection struct {
 }
 
 func (p ExecutionPolicy) project() executionProjection {
+	// Snapshots written before preparation policy always retain lazy behavior.
+	if p.PreloadMode == "" {
+		p.PreloadMode = preloadLazy
+		p.PreloadTimeout = defaultPreloadTimeout
+		p.PreloadRetries = defaultPreloadRetries
+	}
 	return executionProjection{
+		PreloadMode: p.PreloadMode, PreloadTimeout: p.PreloadTimeout.Milliseconds(), PreloadRetries: p.PreloadRetries,
 		EnabledByDefault:   p.EnabledByDefault,
 		ReviewerCanToggle:  p.ReviewerCanToggle,
 		AllowedLanguages:   append([]string{}, p.AllowedLanguages...),

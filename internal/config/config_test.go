@@ -33,7 +33,7 @@ func TestExecutionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const defaults = `{"enabled_by_default":false,"reviewer_can_toggle":true,"allowed_languages":["go","python"],"execution_timeout_ms":5000,"runtime_load_timeout_ms":60000,"max_output_bytes":65536,"min_run_interval_ms":1000,"max_concurrent_runs":1}`
+	const defaults = `{"preload_mode":"lazy","preload_timeout_ms":300000,"preload_retries":2,"enabled_by_default":false,"reviewer_can_toggle":true,"allowed_languages":["go","python"],"execution_timeout_ms":5000,"runtime_load_timeout_ms":60000,"max_output_bytes":65536,"min_run_interval_ms":1000,"max_concurrent_runs":1}`
 	if string(projection) != defaults {
 		t.Fatalf("unexpected defaults: %s", projection)
 	}

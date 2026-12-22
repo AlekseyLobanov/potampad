@@ -6467,6 +6467,30 @@
             "minimum": 1,
             "maximum": 9007199254740991,
             "nullable": true
+          },
+          "code_execution.preload_mode": {
+            "type": "string",
+            "enum": [
+              "lazy",
+              "parallel",
+              "before_join"
+            ],
+            "default": "lazy",
+            "nullable": true
+          },
+          "code_execution.preload_timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 900000,
+            "default": 300000,
+            "nullable": true
+          },
+          "code_execution.preload_retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 2,
+            "nullable": true
           }
         },
         "additionalProperties": false,
@@ -6655,6 +6679,27 @@
                 "format": "int64",
                 "minimum": 1,
                 "maximum": 9007199254740991
+              },
+              "code_execution.preload_mode": {
+                "type": "string",
+                "enum": [
+                  "lazy",
+                  "parallel",
+                  "before_join"
+                ],
+                "default": "lazy"
+              },
+              "code_execution.preload_timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 900000,
+                "default": 300000
+              },
+              "code_execution.preload_retries": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5,
+                "default": 2
               }
             },
             "additionalProperties": false,
@@ -6684,7 +6729,10 @@
               "room_defaults.analytics.rapid_input_window",
               "room_defaults.analytics.large_deletion_ratio",
               "room_defaults.analytics.inactivity",
-              "room_defaults.presence.cursor_idle_timeout"
+              "room_defaults.presence.cursor_idle_timeout",
+              "code_execution.preload_mode",
+              "code_execution.preload_timeout",
+              "code_execution.preload_retries"
             ]
           },
           "base_values": {
@@ -6987,6 +7035,27 @@
             "enum": [
               1
             ]
+          },
+          "preload_mode": {
+            "type": "string",
+            "enum": [
+              "lazy",
+              "parallel",
+              "before_join"
+            ],
+            "default": "lazy"
+          },
+          "preload_timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 900000,
+            "default": 300000
+          },
+          "preload_retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 2
           }
         },
         "required": [
@@ -6997,7 +7066,10 @@
           "runtime_load_timeout_ms",
           "max_output_bytes",
           "min_run_interval_ms",
-          "max_concurrent_runs"
+          "max_concurrent_runs",
+          "preload_mode",
+          "preload_timeout_ms",
+          "preload_retries"
         ],
         "additionalProperties": false
       },
