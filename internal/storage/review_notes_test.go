@@ -74,6 +74,30 @@ func checkNoteVersions(t *testing.T, driver string) {
 	if len(page.Items) != 1 || page.Items[0].Note.Text != "Initial" || page.Event != closed.FinalEventSeq {
 		t.Fatalf("pinned notes changed: %+v", page)
 	}
+	checkNoteHistoryPages(t, store, owner)
+}
+
+func checkNoteHistoryPages(t *testing.T, store *Rooms, owner collaboration.Actor) {
+	t.Helper()
+	ctx := t.Context()
+	query := history.Query{View: history.ReviewListView, Detail: "episodes", Filter: history.ReviewFilterNotes, Limit: 1}
+	historyPage, err := store.ReviewHistory(ctx, owner, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := historyPage.(ReviewPage)
+	if !latest.HasMore || len(latest.Items) != 1 || latest.Items[0].Kind != feedNoteChange {
+		t.Fatalf("first page of notes = %+v", latest)
+	}
+	query.After, query.Through, query.ThroughReview, query.Limit = latest.Next, &latest.Event, &latest.Review, 10
+	historyPage, err = store.ReviewHistory(ctx, owner, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := historyPage.(ReviewPage)
+	if rest.HasMore || len(rest.Items) != 2 || rest.Items[0].Kind != feedNoteChange || rest.Items[1].Kind != feedNote {
+		t.Fatalf("remaining note history = %+v", rest)
+	}
 }
 
 func checkConcurrentNoteVersions(t *testing.T, store *Rooms, editor collaboration.Actor, id string) {

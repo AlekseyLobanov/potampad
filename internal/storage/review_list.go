@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	feedEdit = "edit"
-	feedRun  = "run"
-	feedNote = "note"
+	feedEdit       = "edit"
+	feedRun        = "run"
+	feedNote       = "note"
+	feedNoteChange = "note_change"
 )
 
 type ReviewItem struct {
@@ -79,7 +80,9 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		if (q.Start != nil && item.At.Before(*q.Start)) || (q.End != nil && item.At.After(*q.End)) {
 			return true
 		}
-		return (q.Filter != "" && item.Kind != q.Filter) || (q.Author != "" && item.author != q.Author)
+		matchesKind := q.Filter == "" || q.Filter == item.Kind ||
+			(q.Filter == history.ReviewFilterNotes && (item.Kind == feedNote || item.Kind == feedNoteChange))
+		return !matchesKind || (q.Author != "" && item.author != q.Author)
 	})
 	if q.After > int64(len(items)) || q.After < 0 {
 		return page, collaboration.ErrInvalidCursor
@@ -132,7 +135,7 @@ func reviewListItems(ctx context.Context, tx *sql.Tx, cut historyCut, q history.
 		for _, note := range journal {
 			if note.Version > 1 {
 				items = append(items, ReviewItem{
-					Kind: "note_change", Note: &note,
+					Kind: feedNoteChange, Note: &note,
 					At: note.RecordedAt, Event: note.Event, number: note.Revision, reviewNum: note.Seq, author: note.Editor,
 				})
 			}

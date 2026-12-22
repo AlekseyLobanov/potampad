@@ -98,7 +98,7 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 	}
 	q.Filter, q.Author = c.Query("kind"), c.Query("author")
 	switch q.Filter {
-	case "", "run", "edit", "note", "note_change", "context":
+	case "", "run", "edit", "note", "note_change", history.ReviewFilterNotes, "context":
 		return nil
 	default:
 		return collaboration.ErrInvalidRequest

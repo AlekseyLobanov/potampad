@@ -34,6 +34,9 @@ const (
 	ReviewDataView
 )
 
+// ReviewFilterNotes selects notes and their edit history together.
+const ReviewFilterNotes = "notes"
+
 type Query struct {
 	AfterEvent                      int64
 	RunsOnly                        bool
