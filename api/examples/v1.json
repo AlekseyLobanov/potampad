@@ -154,7 +154,8 @@
       "presence": {
         "update_interval_ms": 100,
         "heartbeat_interval_ms": 15000,
-        "ttl_ms": 45000
+        "ttl_ms": 45000,
+        "cursor_idle_timeout_ms": 15000
       }
     },
     "rights": {
@@ -197,7 +198,8 @@
     "presence": {
       "update_interval_ms": 100,
       "heartbeat_interval_ms": 15000,
-      "ttl_ms": 45000
+      "ttl_ms": 45000,
+      "cursor_idle_timeout_ms": 15000
     },
     "history": {
       "snapshot_every_revisions": 256,

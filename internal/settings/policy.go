@@ -54,6 +54,7 @@ type Presence struct {
 	UpdateInterval    time.Duration `mapstructure:"update_interval"`
 	HeartbeatInterval time.Duration `mapstructure:"heartbeat_interval"`
 	TTL               time.Duration `mapstructure:"ttl"`
+	CursorIdleTimeout time.Duration `mapstructure:"cursor_idle_timeout" json:"cursor_idle_timeout,omitempty"`
 }
 
 type Analytics struct {
@@ -82,6 +83,7 @@ const (
 	defaultPresenceInterval   = 100 * time.Millisecond
 	defaultHeartbeatInterval  = 15 * time.Second
 	defaultPresenceTTL        = 45 * time.Second
+	defaultCursorIdleTimeout  = 15 * time.Second
 	defaultLargeAddition      = 200
 	defaultLargePaste         = 200
 	defaultRapidInput         = 80
@@ -118,6 +120,7 @@ func DefaultPolicy() Policy {
 			UpdateInterval:    defaultPresenceInterval,
 			HeartbeatInterval: defaultHeartbeatInterval,
 			TTL:               defaultPresenceTTL,
+			CursorIdleTimeout: defaultCursorIdleTimeout,
 		},
 		Analytics: Analytics{
 			Version:                  "heuristics.v1",
@@ -228,6 +231,7 @@ func (p *Policy) fields() map[string]any {
 		"room_defaults.presence.update_interval":              &p.Presence.UpdateInterval,
 		"room_defaults.presence.heartbeat_interval":           &p.Presence.HeartbeatInterval,
 		"room_defaults.presence.ttl":                          &p.Presence.TTL,
+		"room_defaults.presence.cursor_idle_timeout":          &p.Presence.CursorIdleTimeout,
 		"room_defaults.analytics.version":                     &p.Analytics.Version,
 		"room_defaults.analytics.large_addition_chars":        &p.Analytics.LargeAdditionChars,
 		"room_defaults.analytics.large_paste_chars":           &p.Analytics.LargePasteChars,
@@ -277,7 +281,8 @@ func (p Policy) validateTimings() error {
 		p.History.SnapshotEveryRevisions < 1 || p.History.GroupPause <= 0 || p.History.GroupMaxAge <= 0 {
 		return fmt.Errorf("sync or history limits: %w", ErrInvalidPolicy)
 	}
-	if p.Presence.UpdateInterval <= 0 || p.Presence.HeartbeatInterval <= 0 || p.Presence.TTL <= p.Presence.HeartbeatInterval {
+	if p.Presence.UpdateInterval <= 0 || p.Presence.HeartbeatInterval <= 0 || p.Presence.TTL <= p.Presence.HeartbeatInterval ||
+		p.Presence.CursorIdleTimeout < time.Millisecond {
 		return fmt.Errorf("presence limits: %w", ErrInvalidPolicy)
 	}
 	return nil

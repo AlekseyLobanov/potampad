@@ -1,6 +1,10 @@
 package settings
 
 func ProjectPolicy(p Policy, canReview bool) map[string]any {
+	cursorIdle := p.Presence.CursorIdleTimeout
+	if cursorIdle == 0 {
+		cursorIdle = defaultCursorIdleTimeout // Saved policies can predate cursor expiry.
+	}
 	result := map[string]any{
 		"settings_schema_version": p.SchemaVersion,
 		"settings_revision":       1,
@@ -18,8 +22,10 @@ func ProjectPolicy(p Policy, canReview bool) map[string]any {
 			"max_selections_per_client": p.MaxSelectionsPerClient,
 		},
 		"presence": map[string]int64{
-			"update_interval_ms":    p.Presence.UpdateInterval.Milliseconds(),
-			"heartbeat_interval_ms": p.Presence.HeartbeatInterval.Milliseconds(), "ttl_ms": p.Presence.TTL.Milliseconds(),
+			"update_interval_ms":     p.Presence.UpdateInterval.Milliseconds(),
+			"heartbeat_interval_ms":  p.Presence.HeartbeatInterval.Milliseconds(),
+			"ttl_ms":                 p.Presence.TTL.Milliseconds(),
+			"cursor_idle_timeout_ms": cursorIdle.Milliseconds(),
 		},
 	}
 	if p.CodeExecution != nil {

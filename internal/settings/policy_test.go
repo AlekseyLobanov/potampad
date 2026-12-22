@@ -63,6 +63,17 @@ func TestReviewPolicyProjection(t *testing.T) {
 	}
 }
 
+func TestCursorIdleProjection(t *testing.T) {
+	policy := settings.DefaultPolicy()
+	if got := settings.ProjectPolicy(policy, false)["presence"].(map[string]int64)["cursor_idle_timeout_ms"]; got != 15000 {
+		t.Fatalf("default cursor idle timeout: %d", got)
+	}
+	policy.Presence.CursorIdleTimeout = 0
+	if got := settings.ProjectPolicy(policy, false)["presence"].(map[string]int64)["cursor_idle_timeout_ms"]; got != 15000 {
+		t.Fatalf("cursor timeout for existing stored policies: %d", got)
+	}
+}
+
 func TestTimelineSettings(t *testing.T) {
 	base := settings.DefaultPolicy()
 	const bucket = "room_defaults.analytics.edits_bucket_seconds"

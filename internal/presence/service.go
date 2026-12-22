@@ -30,11 +30,12 @@ type Selection struct {
 }
 
 type Update struct {
-	ClientID   string      `json:"client_id"`
-	Sequence   int64       `json:"presence_seq"`
-	Revision   int64       `json:"revision"`
-	Selections []Selection `json:"selections"`
-	Primary    int         `json:"primary"`
+	ClientID     string      `json:"client_id"`
+	Sequence     int64       `json:"presence_seq"`
+	Revision     int64       `json:"revision"`
+	Selections   []Selection `json:"selections"`
+	Primary      int         `json:"primary"`
+	CursorIdleMS int64       `json:"cursor_idle_ms,omitempty"`
 }
 
 type Entry struct {
@@ -228,7 +229,8 @@ func (s *Service) UpdatePolling(room, pollingID string, update Update, revision 
 }
 
 func (s *Service) refresh(room string, entry *client, update Update, revision int64, document string, now time.Time) (Notice, error) {
-	if update.Sequence > maxPresenceSequence || !validUpdate(update, entry.entry.Client.ClientID, revision, document, entry.policy) {
+	if update.Sequence > maxPresenceSequence || update.CursorIdleMS < 0 || update.CursorIdleMS > maxPresenceSequence ||
+		!validUpdate(update, entry.entry.Client.ClientID, revision, document, entry.policy) {
 		return Notice{}, ErrInvalid
 	}
 	if entry.updated && update.Sequence <= entry.sequence {
@@ -294,7 +296,11 @@ func (s *Service) Snapshot(room string, now time.Time) Snapshot {
 	people := make(map[string]struct{})
 	for _, client := range clients {
 		if live(client, now) {
-			result.Clients = append(result.Clients, client.entry)
+			entry := client.entry
+			if client.updated {
+				entry.Client.CursorIdleMS = min(maxPresenceSequence, entry.Client.CursorIdleMS+max(0, now.Sub(client.lastPublish).Milliseconds()))
+			}
+			result.Clients = append(result.Clients, entry)
 			people[client.entry.ParticipantID] = struct{}{}
 		}
 	}

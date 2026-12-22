@@ -4402,13 +4402,20 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "cursor_idle_timeout_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "additionalProperties": false,
         "required": [
           "update_interval_ms",
           "heartbeat_interval_ms",
-          "ttl_ms"
+          "ttl_ms",
+          "cursor_idle_timeout_ms"
         ]
       },
       "HistorySettings": {
@@ -5140,6 +5147,13 @@
             "type": "string",
             "minLength": 1,
             "description": "Opaque generation from POST presence/polling. Send only in the HTTP request body."
+          },
+          "cursor_idle_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Elapsed milliseconds since the client last edited or moved a selection. On snapshots, includes time since the last presence update."
           }
         },
         "additionalProperties": false,
@@ -5181,6 +5195,13 @@
             "format": "int64",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "cursor_idle_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Elapsed milliseconds since the client last edited or moved a selection. On snapshots, includes time since the last presence update."
           }
         },
         "additionalProperties": false,
@@ -6412,6 +6433,13 @@
             "minimum": 1,
             "maximum": 9007199254740991,
             "nullable": true
+          },
+          "room_defaults.presence.cursor_idle_timeout": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true
           }
         },
         "additionalProperties": false,
@@ -6594,6 +6622,12 @@
                 "format": "int64",
                 "minimum": 1,
                 "maximum": 9007199254740991
+              },
+              "room_defaults.presence.cursor_idle_timeout": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 9007199254740991
               }
             },
             "additionalProperties": false,
@@ -6622,7 +6656,8 @@
               "room_defaults.analytics.rapid_input_chars",
               "room_defaults.analytics.rapid_input_window",
               "room_defaults.analytics.large_deletion_ratio",
-              "room_defaults.analytics.inactivity"
+              "room_defaults.analytics.inactivity",
+              "room_defaults.presence.cursor_idle_timeout"
             ]
           },
           "base_values": {

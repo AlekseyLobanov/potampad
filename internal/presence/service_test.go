@@ -45,6 +45,37 @@ func TestPresenceGeneration(t *testing.T) {
 	}
 }
 
+func TestCursorIdleAgeInPresenceSnapshot(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 1, MaxSelections: 1, MaxDocumentBytes: 100, UpdateInterval: time.Millisecond, TTL: time.Minute}
+	who := Identity{Room: "room", ClientID: "tab", ParticipantID: "person"}
+	handle, _, err := s.Connect(who, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := Update{ClientID: who.ClientID, Sequence: 1, CursorIdleMS: 2000, Selections: []Selection{{}}}
+	if _, err := s.Update(handle, update, 0, "", now); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := s.Snapshot("room", now.Add(14*time.Second))
+	if snapshot.ParticipantCount != 1 || snapshot.Clients[0].Client.CursorIdleMS != 16000 {
+		t.Fatalf("snapshot did not advance idle age independently of membership: %+v", snapshot)
+	}
+	update.Sequence++
+	update.CursorIdleMS = -1
+	if _, err := s.Update(handle, update, 0, "", now.Add(15*time.Second)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("negative idle age: %v", err)
+	}
+	update.CursorIdleMS = 0
+	if notice, err := s.Update(handle, update, 0, "", now.Add(16*time.Second)); err != nil || notice.Type != updated {
+		t.Fatalf("new cursor activity: %+v, %v", notice, err)
+	}
+	if got := s.Snapshot("room", now.Add(16*time.Second)).Clients[0].Client.CursorIdleMS; got != 0 {
+		t.Fatalf("cursor age after new activity: %d", got)
+	}
+}
+
 func TestPresenceLimits(t *testing.T) {
 	s := NewService()
 	now := time.Now()

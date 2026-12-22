@@ -83,6 +83,7 @@ func checkRoomCreate(t *testing.T, store *Rooms, db *sql.DB) {
 		t.Fatalf("new alias reserved: %v, %v", reserved, err)
 	}
 	in := roomInput(name)
+	in.Policy.Presence.CursorIdleTimeout = 3500 * time.Millisecond
 	var race sync.WaitGroup
 	errs := make(chan error, 2)
 	created := make(chan Room, 2)
@@ -137,6 +138,9 @@ func verifyInitialState(t *testing.T, db *sql.DB, room Room) {
 	}
 	if policy.AllowedLanguages[0] != "plaintext" || policy.SchemaVersion != settings.SchemaVersion {
 		t.Fatalf("wrong policy snapshot: %+v", policy)
+	}
+	if policy.Presence.CursorIdleTimeout != 3500*time.Millisecond {
+		t.Fatalf("cursor idle timeout wasn't saved with the room policy: %v", policy.Presence.CursorIdleTimeout)
 	}
 	var snapshots, head, creation int
 	err = db.QueryRowContext(t.Context(), `

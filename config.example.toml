@@ -67,6 +67,7 @@ group_max_age = "60s"
 update_interval = "100ms"
 heartbeat_interval = "15s"
 ttl = "45s"
+cursor_idle_timeout = "15s"
 
 [room_defaults.analytics]
 edits_bucket_seconds = 60

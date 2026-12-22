@@ -142,6 +142,24 @@ func TestSnapshotAndBatchDefaults(t *testing.T) {
 	}
 }
 
+func TestCursorIdleTimeoutSettings(t *testing.T) {
+	const key = "room_defaults.presence.cursor_idle_timeout"
+	cfg, err := Load(writeConfig(t, "[room_defaults.presence]\ncursor_idle_timeout = \"8s\""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.Presence.CursorIdleTimeout != 8*time.Second {
+		t.Fatalf("TOML cursor timeout: %v", cfg.RoomDefaults.Presence.CursorIdleTimeout)
+	}
+	override, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage("2500")})
+	if err != nil || override.RoomDefaults.Presence.CursorIdleTimeout != 2500*time.Millisecond || override.Sources[key] != sourceAdmin {
+		t.Fatalf("database cursor timeout override: %+v, %v", override, err)
+	}
+	if _, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage("0")}); err == nil {
+		t.Fatal("accepted a zero cursor idle timeout")
+	}
+}
+
 func TestTimelineAndSessionConfiguration(t *testing.T) {
 	isolateEnv(t)
 	t.Chdir(t.TempDir())
