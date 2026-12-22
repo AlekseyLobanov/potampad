@@ -1,7 +1,11 @@
 package storage
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -110,4 +114,114 @@ func getContextCut(t *testing.T, store *Rooms, actor collaboration.Actor, event,
 		t.Fatal(err)
 	}
 	return raw.(history.ReviewData)
+}
+
+func TestReviewContextConcurrentWrites(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			input := roomInput("context-" + newUUID(time.Now()))
+			input.Policy.ContextTrackingEnabled = true
+			if _, err := store.Create(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			reviewer := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+			client, at := startConcurrentContextGap(t, store, input.Alias)
+
+			writeWhileReading := func() {
+				t.Helper()
+				created := make(chan error, 1)
+				go func() {
+					_, err := store.Create(ctx, roomInput(input.Alias+"-writer"))
+					created <- err
+				}()
+				if err := store.ConfirmReviewDisconnects(ctx, at.Add(3*time.Second)); err != nil {
+					t.Error(err)
+				}
+				if err := <-created; err != nil {
+					t.Error(err)
+				}
+			}
+			if driver == "sqlite" {
+				cancelSQLiteContextRead(t, db, writeWhileReading)
+			} else {
+				writeWhileReading()
+			}
+			if err := store.ObserveRoomConnection(ctx, input.Alias, client, true, at.Add(4*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			intervals := getContextCut(t, store, reviewer, nil, nil).Intervals
+			if len(intervals) != 1 || !intervals[0].Finished {
+				t.Fatalf("expected one finished connection interval, got %+v", intervals)
+			}
+			for _, suffix := range []string{"a", "b", "c", "d", "e"} {
+				if _, err := store.Create(ctx, roomInput(input.Alias+"-"+suffix)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func startConcurrentContextGap(t *testing.T, store *Rooms, alias string) (string, time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	token := access.Hash("context-concurrent-guest-" + alias)
+	if _, err := store.Join(ctx, JoinInput{Alias: alias, DisplayName: "Sam", Token: token}); err != nil {
+		t.Fatal(err)
+	}
+	_, client, err := store.Bootstrap(ctx, alias, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if err := store.ObserveRoomConnection(ctx, alias, client, false, at); err != nil {
+		t.Fatal(err)
+	}
+	return client, at
+}
+
+func cancelSQLiteContextRead(t *testing.T, db *sql.DB, writeWhileReading func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lease, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+	ready, release := make(chan error, 1), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- lease.Raw(func(raw any) error {
+			conn := raw.(sqliteQueryConnection)
+			// Pause after SQLite opened its cursor but before handing it to database/sql.
+			_, err := sqliteQueryRows(ctx, func(stepCtx context.Context) (driver.Rows, error) {
+				rows, err := conn.sqliteConnection.QueryContext(stepCtx, "SELECT id FROM review_intervals", nil)
+				ready <- err
+				<-release
+				if err != nil {
+					return nil, fmt.Errorf("open context interval cursor: %w", err)
+				}
+				return rows, nil
+			})
+			return err
+		})
+	}()
+	if err := <-ready; err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	writeWhileReading()
+	cancel()
+	close(release)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancelled cursor handoff, got %v", err)
+	}
+	// Reuse the affected connection for the next writes and reads.
+	db.SetMaxIdleConns(0)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 }

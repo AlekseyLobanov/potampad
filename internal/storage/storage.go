@@ -14,7 +14,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	_ "github.com/jackc/pgx/v5/stdlib" // Register the PostgreSQL database/sql driver.
 	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite" // Register the SQLite database/sql driver.
+	"modernc.org/sqlite"
 )
 
 const (
@@ -38,29 +38,25 @@ func Open(ctx context.Context, cfg config.Database) (*sql.DB, error) {
 }
 
 func openDB(cfg config.Database, readOnly bool) (*sql.DB, error) {
-	driver, dsn := "pgx", cfg.DSN
 	if cfg.Driver == sqliteDriver {
-		driver = sqliteDriver
-		var err error
-		dsn, err = sqliteDSN(cfg.SQLitePath, readOnly)
+		dsn, err := sqliteDSN(cfg.SQLitePath, readOnly)
 		if err != nil {
 			return nil, err
 		}
+		db := sql.OpenDB(sqliteConnector{dsn: dsn, base: new(sqlite.Driver)})
+		db.SetMaxOpenConns(sqliteMaxConnections)
+		return db, nil
 	}
-	db, err := sql.Open(driver, dsn)
+	db, err := sql.Open("pgx", cfg.DSN)
 	if err != nil {
 		return nil, errDatabase
 	}
-	if cfg.Driver == sqliteDriver {
-		db.SetMaxOpenConns(sqliteMaxConnections)
-	} else {
-		limit := cfg.PostgresMaxConnections
-		if limit == 0 {
-			limit = config.DefaultPostgresMaxConnections
-		}
-		db.SetMaxOpenConns(limit)
-		db.SetMaxIdleConns(limit)
+	limit := cfg.PostgresMaxConnections
+	if limit == 0 {
+		limit = config.DefaultPostgresMaxConnections
 	}
+	db.SetMaxOpenConns(limit)
+	db.SetMaxIdleConns(limit)
 	return db, nil
 }
 
