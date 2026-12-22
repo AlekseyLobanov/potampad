@@ -36,6 +36,8 @@ const (
 	syncMetricsRate  = 30
 )
 
+const bearerSession = "bearer"
+
 type repository interface {
 	SetExecution(context.Context, collaboration.Actor, storage.SetExecutionRequest) (storage.SetExecutionReply, error)
 	StartRun(context.Context, collaboration.Actor, storage.StartRunRequest) (storage.StartRunReply, error)
@@ -48,11 +50,16 @@ type repository interface {
 	Account(context.Context, string, access.Digest) (storage.RoomAccess, error)
 	Join(context.Context, storage.JoinInput) (storage.Joined, error)
 	Logout(context.Context, string, access.Digest) error
+	SetAdmission(context.Context, collaboration.Actor, bool) error
+	RecordContext(context.Context, collaboration.Actor, history.ContextSignal) error
+	ObserveRoomConnection(context.Context, string, string, bool, time.Time) error
 	IssueReviewerGrant(context.Context, string, access.Digest, access.Digest) error
 	BootstrapVersion(context.Context, string, access.Digest, int) (storage.RoomAccess, string, error)
 	CheckClient(context.Context, string, string, access.Digest) (string, error)
 	ReadExport(context.Context, collaboration.Actor) (export.Cut, error)
 	ReviewHistory(context.Context, collaboration.Actor, history.Query) (any, error)
+	CreateReviewNote(context.Context, collaboration.Actor, history.NoteCreate) (history.ReviewNote, error)
+	UpdateReviewNote(context.Context, collaboration.Actor, string, history.NoteUpdate) (history.ReviewNote, error)
 	CloseRoom(context.Context, collaboration.Actor) (storage.CloseResult, bool, error)
 	MarkHistoryBoundary(context.Context, collaboration.Actor, storage.HistoryBoundary) error
 	DisconnectHistory(context.Context, collaboration.Actor, string, int64) error
@@ -95,10 +102,11 @@ func (s *Service) StopStreams() {
 }
 
 type Metadata struct {
-	ID        string    `json:"id"`
-	Alias     string    `json:"alias"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	Alias           string    `json:"alias"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"created_at"`
+	AdmissionLocked bool      `json:"admission_locked"`
 }
 
 type SessionResult struct {
@@ -131,6 +139,7 @@ type JoinRequest struct {
 }
 
 type Bootstrap struct {
+	ReportContext   bool                   `json:"report_context,omitempty"`
 	Execution       storage.ExecutionState `json:"execution"`
 	ClientID        string                 `json:"client_id"`
 	InitialRevision int64                  `json:"initial_revision"`
@@ -196,7 +205,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest, address string,
 	}
 	token := access.SessionToken()
 	input := storage.CreateInput{
-		Language: req.Language, DisplayName: name, SessionTTL: access.SessionLifetime,
+		Language: req.Language, DisplayName: name,
 		SessionDigest: access.Hash(token), ResolvePolicy: resolve,
 	}
 	stored, err := s.createAlias(ctx, input, req.Alias)
@@ -207,12 +216,12 @@ func (s *Service) create(ctx context.Context, req CreateRequest, address string,
 	result := Created{
 		Room: Info(stored), Session: access.Session{
 			ID: stored.SessionID, ParticipantID: stored.ReviewerID, DisplayName: name, Role: access.Reviewer,
-			ExpiresAt: stored.CreatedAt.Add(input.SessionTTL), Rights: access.Reviewer.Rights(true),
+			ExpiresAt: stored.SessionExpiresAt, Rights: access.Reviewer.Rights(true),
 		},
 		RoomURL:      roomURL(stored.Alias),
 		ReviewerLink: reviewerLink(stored.Alias, stored.ReviewerSecret),
 	}
-	if req.SessionMode == "bearer" {
+	if req.SessionMode == bearerSession {
 		result.Session.Token = token
 	}
 	return result, token, nil
@@ -292,16 +301,58 @@ func (s *Service) Enter(ctx context.Context, roomAlias, previous, address string
 		return SessionResult{}, "", fmt.Errorf("open room session: %w", err)
 	}
 	result := SessionResult{Room: Info(joined.Room), Session: joined.Session}
-	if req.SessionMode == "bearer" {
+	if req.SessionMode == bearerSession {
 		result.Session.Token = token
 		if !joined.Issued {
 			result.Session.Token = previous
 		}
 	}
-	if !joined.Issued {
+	if joined.Renewed && req.SessionMode != bearerSession {
+		token = previous
+	} else if !joined.Issued {
 		token = ""
 	}
 	return result, token, nil
+}
+
+func (s *Service) CreateReviewNote(ctx context.Context, actor collaboration.Actor, in history.NoteCreate) (history.ReviewNote, error) {
+	note, err := s.repo.CreateReviewNote(ctx, actor, in)
+	if err != nil {
+		return history.ReviewNote{}, fmt.Errorf("create review note: %w", err)
+	}
+	return note, nil
+}
+
+func (s *Service) UpdateReviewNote(ctx context.Context, actor collaboration.Actor, id string, in history.NoteUpdate) (history.ReviewNote, error) {
+	note, err := s.repo.UpdateReviewNote(ctx, actor, id, in)
+	if err != nil {
+		return history.ReviewNote{}, fmt.Errorf("edit review note: %w", err)
+	}
+	return note, nil
+}
+
+func (s *Service) SetAdmission(ctx context.Context, actor collaboration.Actor, locked bool) error {
+	if err := s.repo.SetAdmission(ctx, actor, locked); err != nil {
+		return fmt.Errorf("update room admission: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) RecordContext(ctx context.Context, actor collaboration.Actor, signal history.ContextSignal) error {
+	if !s.metricsRate.allow("context:"+signal.ClientID, time.Now(), syncMetricsRate) {
+		return ErrRateLimited
+	}
+	if err := s.repo.RecordContext(ctx, actor, signal); err != nil {
+		return fmt.Errorf("record browser context: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) ObserveRoomConnection(ctx context.Context, alias, client string, connected bool, now time.Time) error {
+	if err := s.repo.ObserveRoomConnection(ctx, alias, client, connected, now); err != nil {
+		return fmt.Errorf("record room connection: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) Account(ctx context.Context, roomAlias, credential string) (storage.RoomAccess, error) {
@@ -362,7 +413,8 @@ func (s *Service) BootstrapVersion(ctx context.Context, roomAlias, credential st
 	policy := settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview)
 	policy["protocol_version"] = version
 	return Bootstrap{
-		ClientID: id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
+		ReportContext: account.Policy.ContextTrackingEnabled && account.Session.Role == access.Participant && account.Room.Status == access.OpenStatus,
+		ClientID:      id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
 		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights, Execution: account.Execution,
 		Settings: policy,
 	}, nil
@@ -424,7 +476,7 @@ func (s *Service) DisconnectHistory(ctx context.Context, actor collaboration.Act
 }
 
 func Info(stored storage.Room) Metadata {
-	return Metadata{ID: stored.ID, Alias: stored.Alias, Status: stored.Status, CreatedAt: stored.CreatedAt}
+	return Metadata{ID: stored.ID, Alias: stored.Alias, Status: stored.Status, CreatedAt: stored.CreatedAt, AdmissionLocked: stored.AdmissionLocked}
 }
 
 func roomURL(roomAlias string) string { return "/r/" + roomAlias }

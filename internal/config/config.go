@@ -22,18 +22,19 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
-	Archive       Archive                  `mapstructure:"archive"`
-	CodeExecution settings.ExecutionPolicy `mapstructure:"code_execution"`
-	Server        Server                   `mapstructure:"server"`
-	Database      Database                 `mapstructure:"database"       json:"-"`
-	Logging       Logging                  `mapstructure:"logging"`
-	Admin         Admin                    `mapstructure:"admin"          json:"-"`
-	Creation      Creation                 `mapstructure:"creation"`
-	Alias         Alias                    `mapstructure:"alias"`
-	Reviewer      Reviewer                 `mapstructure:"reviewer"`
-	RoomDefaults  settings.Policy          `mapstructure:"room_defaults"`
-	Metrics       Metrics                  `mapstructure:"metrics"`
-	sources       map[string]string
+	ContextTrackingEnabled bool                     `mapstructure:"context_tracking_enabled" json:"-"`
+	Archive                Archive                  `mapstructure:"archive"`
+	CodeExecution          settings.ExecutionPolicy `mapstructure:"code_execution"`
+	Server                 Server                   `mapstructure:"server"`
+	Database               Database                 `mapstructure:"database"                 json:"-"`
+	Logging                Logging                  `mapstructure:"logging"`
+	Admin                  Admin                    `mapstructure:"admin"                    json:"-"`
+	Creation               Creation                 `mapstructure:"creation"`
+	Alias                  Alias                    `mapstructure:"alias"`
+	Reviewer               Reviewer                 `mapstructure:"reviewer"`
+	RoomDefaults           settings.Policy          `mapstructure:"room_defaults"`
+	Metrics                Metrics                  `mapstructure:"metrics"`
+	sources                map[string]string
 }
 
 // Archive controls snapshot encoding and bounded compaction of closed rooms.
@@ -167,6 +168,10 @@ func Load(path string) (Config, error) {
 	cfg.Database.DSN = dsn
 	cfg.Admin.Token = adminToken
 	cfg.sources = sources
+	if cfg.RoomDefaults.SessionTTL == 0 && sources["room_defaults.session_ttl"] != sourceDefault {
+		return Config{}, fmt.Errorf("session lifetime must be positive: %w", errInvalidConfig)
+	}
+	cfg.RoomDefaults.ContextTrackingEnabled = cfg.ContextTrackingEnabled
 	cfg.RoomDefaults.SchemaVersion = settings.SchemaVersion
 	cfg.RoomDefaults.ReviewerSecretLength = cfg.Reviewer.SecretLength
 	cfg.RoomDefaults.CodeExecution = &cfg.CodeExecution
@@ -331,6 +336,7 @@ const (
 
 func defaults() map[string]any {
 	values := settings.DefaultValues()
+	values["context_tracking_enabled"] = false
 	execution := settings.DefaultExecutionPolicy()
 	values["code_execution.enabled_by_default"] = execution.EnabledByDefault
 	values["code_execution.reviewer_can_toggle"] = execution.ReviewerCanToggle

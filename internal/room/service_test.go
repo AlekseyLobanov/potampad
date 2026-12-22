@@ -14,6 +14,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
@@ -236,5 +237,50 @@ func TestExecutionService(t *testing.T) {
 	})
 	if err != nil || finish.Status != storage.RunStopped {
 		t.Fatalf("unexpected run outcome: %+v %v", finish, err)
+	}
+}
+
+func TestReviewAndAdmissionService(t *testing.T) {
+	svc := testService(t)
+	ctx := t.Context()
+	created, token, err := svc.Create(ctx, room.CreateRequest{Alias: "room-review", DisplayName: "Owner"}, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := collaboration.Actor{Alias: created.Room.Alias, Token: access.Hash(token)}
+	if err := svc.SetAdmission(ctx, actor, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Enter(ctx, actor.Alias, "", "local", room.JoinRequest{DisplayName: "New"}, false); !errors.Is(err, access.ErrAdmissionLocked) {
+		t.Fatalf("newcomer admission: %v", err)
+	}
+	note, err := svc.CreateReviewNote(ctx, actor, history.NoteCreate{Text: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateReviewNote(ctx, actor, note.ID, history.NoteUpdate{Text: "Changed", ExpectedVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateReviewNote(ctx, actor, note.ID, history.NoteUpdate{Text: "Stale", ExpectedVersion: 1}); !errors.Is(err, storage.ErrNoteConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	if _, err := svc.CreateReviewNote(ctx, actor, history.NoteCreate{}); !errors.Is(err, collaboration.ErrInvalidRequest) {
+		t.Fatalf("empty note: %v", err)
+	}
+	if err := svc.RecordContext(ctx, actor, history.ContextSignal{}); !errors.Is(err, collaboration.ErrInvalidRequest) {
+		t.Fatalf("invalid context: %v", err)
+	}
+	if err := svc.ObserveRoomConnection(ctx, actor.Alias, "", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Close(ctx, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetAdmission(ctx, actor, false); !errors.Is(err, access.ErrRoomClosed) {
+		t.Fatalf("closed room admission: %v", err)
+	}
+	returning, _, err := svc.Enter(ctx, actor.Alias, token, "local", room.JoinRequest{}, false)
+	if err != nil || returning.Session.Role != access.Reviewer {
+		t.Fatalf("closed-room reviewer return: %+v %v", returning, err)
 	}
 }

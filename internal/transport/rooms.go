@@ -67,11 +67,17 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, "/api/v1/rooms/:alias/events"}:                               h.events,
 		{http.MethodGet, roomPresencePath}:                                            h.readPresence,
 		{http.MethodPost, "/api/v1/rooms/:alias/close"}:                               h.closeRoom,
+		{http.MethodPut, "/api/v1/rooms/:alias/admission"}:                            h.setAdmission,
 		{http.MethodPost, "/api/v1/rooms/:alias/history-boundary"}:                    h.historyBoundary,
 		{http.MethodPost, roomPresencePath}:                                           h.postPresence,
 		{http.MethodPost, roomPollingPresencePath}:                                    h.registerPollingPresence,
 		{http.MethodGet, "/api/v1/rooms/:alias/history/groups"}:                       h.historyView(history.GroupsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/feed"}:                         h.historyView(history.FeedView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/list"}:                         h.historyView(history.ReviewListView),
+		{http.MethodGet, "/api/v1/rooms/:alias/history/review"}:                       h.historyView(history.ReviewDataView),
+		{http.MethodPost, "/api/v1/rooms/:alias/review-context"}:                      h.postReviewContext,
+		{http.MethodPost, "/api/v1/rooms/:alias/history/notes"}:                       h.createReviewNote,
+		{http.MethodPatch, "/api/v1/rooms/:alias/history/notes/:id"}:                  h.updateReviewNote,
 		{http.MethodGet, "/api/v1/rooms/:alias/history/events"}:                       h.historyView(history.EventsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions"}:                    h.historyView(history.RevisionsView),
 		{http.MethodGet, "/api/v1/rooms/:alias/history/revisions/:revision"}:          h.historyView(history.RevisionView),
@@ -164,6 +170,28 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 	writeRoomJSON(c, http.StatusOK, result)
 }
 
+func (h *roomHTTP) setAdmission(c *gin.Context) {
+	actor, ok := h.editActor(c, true)
+	if !ok {
+		return
+	}
+	var input struct {
+		Locked *bool `json:"locked"`
+	}
+	if !decodeRoomJSON(c, &input, false) {
+		return
+	}
+	if input.Locked == nil {
+		roomError(c, collaboration.ErrInvalidRequest)
+		return
+	}
+	if err := h.service.SetAdmission(c.Request.Context(), actor, *input.Locked); err != nil {
+		roomError(c, err)
+		return
+	}
+	writeRoomJSON(c, http.StatusOK, input)
+}
+
 func (h *roomHTTP) reviewerLink(c *gin.Context) {
 	actor := readCredential(c)
 	if !h.allowMutation(c, actor.bearer) {
@@ -236,7 +264,8 @@ func (h *roomHTTP) bootstrap(c *gin.Context) {
 		return
 	}
 	request := struct {
-		Version int `json:"protocol_version"`
+		Version   int    `json:"protocol_version"`
+		BrowserID string `json:"browser_client_id"`
 	}{Version: collaboration.LegacyProtocol}
 	if !decodeRoomJSON(c, &request, true) {
 		return
@@ -245,6 +274,10 @@ func (h *roomHTTP) bootstrap(c *gin.Context) {
 	if err != nil {
 		roomError(c, err)
 		return
+	}
+	if request.BrowserID != "" && validBrowserID(request.BrowserID) {
+		requestLog(c).Named("room").Info("editor instance ready", zap.String("room_id", bootstrap.Room.ID),
+			zap.String("browser_client_id", request.BrowserID), zap.String("sync_client_id", bootstrap.ClientID))
 	}
 	writeRoomJSON(c, http.StatusCreated, struct {
 		room.Bootstrap
@@ -285,6 +318,10 @@ func roomOutcome(err error) (int, string, string) {
 		return http.StatusNotFound, "execution_run_not_found", "Run does not exist"
 	case errors.As(err, new(storage.ExecutionRateError)):
 		return http.StatusTooManyRequests, "execution_rate_limited", "Wait before starting another run"
+	case errors.Is(err, storage.ErrNoteNotFound):
+		return http.StatusNotFound, "note_not_found", "Review note does not exist"
+	case errors.Is(err, storage.ErrNoteConflict):
+		return http.StatusConflict, "note_version_conflict", "Review note has changed"
 	case errors.Is(err, storage.ErrRevisionNotFound):
 		return http.StatusNotFound, "revision_not_found", "Revision not found"
 	case errors.Is(err, storage.ErrRoomNotFound):
@@ -295,6 +332,8 @@ func roomOutcome(err error) (int, string, string) {
 		return http.StatusUnauthorized, "invalid_reviewer_secret", "Reviewer secret is invalid"
 	case errors.Is(err, access.ErrReviewerRequired):
 		return http.StatusForbidden, "reviewer_required", "A reviewer session is required"
+	case errors.Is(err, access.ErrAdmissionLocked):
+		return http.StatusForbidden, "room_admission_locked", "This room is closed to new participants"
 	case errors.Is(err, access.ErrRoomClosed):
 		return http.StatusGone, "room_closed", "Room is closed"
 	case errors.Is(err, access.ErrClientForbidden):

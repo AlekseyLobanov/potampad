@@ -334,3 +334,45 @@ func browserCall(router http.Handler, method, path, body string, cookie *http.Co
 	router.ServeHTTP(w, r)
 	return w
 }
+
+func TestReviewAndAdmissionEndpoints(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	base := "/api/v1/rooms/review-endpoints"
+	owner := responseCookie(t, browserCall(router, "POST", "/api/v1/rooms",
+		`{"alias":"review-endpoints","display_name":"Owner"}`, nil))
+	guest := responseCookie(t, browserCall(router, "POST", base+"/join", `{"display_name":"Guest"}`, nil))
+	for _, tc := range []struct {
+		method, path, body string
+		cookie             *http.Cookie
+		status             int
+	}{
+		{"PUT", "/admission", `{"locked":true}`, guest, 403},
+		{"PUT", "/admission", `{"locked":true}`, owner, 200},
+		{"POST", "/join", `{"display_name":"New"}`, nil, 403},
+		{"POST", "/join", `{}`, guest, 200},
+		{"POST", "/history/notes", `{"text":"First","revision":0}`, guest, 403},
+		{"GET", "/history/list", "", guest, 403},
+		{"GET", "/history/review", "", owner, 200},
+		{"POST", "/review-context", `{"client_id":"unknown","sequence":1}`, guest, 403},
+	} {
+		got := browserCall(router, tc.method, base+tc.path, tc.body, tc.cookie)
+		if got.Code != tc.status {
+			t.Fatalf("%s %s: got %d %s, want %d", tc.method, tc.path, got.Code, got.Body, tc.status)
+		}
+	}
+	created := browserCall(router, "POST", base+"/history/notes", `{"text":"First","revision":0}`, owner)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create note: %d %s", created.Code, created.Body)
+	}
+	var note struct{ ID string }
+	if err := json.Unmarshal(created.Body.Bytes(), &note); err != nil || note.ID == "" {
+		t.Fatalf("invalid note response: %s (%v)", created.Body, err)
+	}
+	path := base + "/history/notes/" + note.ID
+	for i, status := range []int{200, 409} {
+		got := browserCall(router, "PATCH", path, `{"text":"Edited","expected_version":1}`, owner)
+		if got.Code != status {
+			t.Fatalf("note edit %d: %d %s, want %d", i, got.Code, got.Body, status)
+		}
+	}
+}

@@ -1,0 +1,112 @@
+package storage
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/export"
+	"github.com/AlekseyLobanov/potampad/internal/history"
+	"go.uber.org/zap"
+)
+
+func TestNoteEditAfterClosePreservesPinnedVersion(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			checkNoteVersions(t, driver)
+		})
+	}
+}
+
+func checkNoteVersions(t *testing.T, driver string) {
+	t.Helper()
+	ctx := t.Context()
+	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+	input := roomInput("notes-" + newUUID(time.Now()))
+	if _, err := store.Create(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	owner := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+	digest := access.Digest(input.ReviewerDigest)
+	editor := collaboration.Actor{Alias: input.Alias, Token: access.Hash("second-reviewer-" + input.Alias)}
+	if _, err := store.Join(ctx, JoinInput{Alias: editor.Alias, Reviewer: &digest, DisplayName: "Second", Token: editor.Token}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateReviewNote(ctx, owner, history.NoteCreate{Text: "Initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, _, err := store.CloseRoom(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.ReadExport(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateReviewNote(ctx, editor, history.NoteCreate{Text: "Late"}); !errors.Is(err, access.ErrRoomClosed) {
+		t.Fatalf("create after close: %v", err)
+	}
+	updated, err := store.UpdateReviewNote(ctx, editor, first.ID, history.NoteUpdate{Text: "Updated", ExpectedVersion: 1})
+	if err != nil || updated.Author != first.Author || updated.Editor == first.Editor ||
+		updated.Before != "Initial" || updated.Version != 2 {
+		t.Fatalf("updated note = %+v, %v", updated, err)
+	}
+	if _, err := store.UpdateReviewNote(ctx, editor, first.ID, history.NoteUpdate{Text: "Stale", ExpectedVersion: 1}); !errors.Is(err, ErrNoteConflict) {
+		t.Fatalf("stale version: %v", err)
+	}
+	checkConcurrentNoteVersions(t, store, editor, first.ID)
+	after, err := store.ReadExport(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCanonicalNoteExport(t, before, after)
+	old, err := store.ReviewHistory(ctx, owner, history.Query{
+		View: history.ReviewListView, Detail: "groups", Filter: "note",
+		Limit: 10, Through: &closed.FinalEventSeq, ThroughReview: &first.Seq,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := old.(ReviewPage)
+	if len(page.Items) != 1 || page.Items[0].Note.Text != "Initial" || page.Event != closed.FinalEventSeq {
+		t.Fatalf("pinned notes changed: %+v", page)
+	}
+}
+
+func checkConcurrentNoteVersions(t *testing.T, store *Rooms, editor collaboration.Actor, id string) {
+	t.Helper()
+	ctx := t.Context()
+	outcomes := make(chan error, 2)
+	for _, text := range []string{"Concurrent first", "Concurrent second"} {
+		go func() {
+			_, err := store.UpdateReviewNote(ctx, editor, id, history.NoteUpdate{Text: text, ExpectedVersion: 2})
+			outcomes <- err
+		}()
+	}
+	var saved, conflicts int
+	for range 2 {
+		err := <-outcomes
+		switch {
+		case err == nil:
+			saved++
+		case errors.Is(err, ErrNoteConflict):
+			conflicts++
+		default:
+			t.Fatalf("concurrent edit failed: %v", err)
+		}
+	}
+	if saved != 1 || conflicts != 1 {
+		t.Fatalf("concurrent version writes: saved=%d conflicts=%d", saved, conflicts)
+	}
+}
+
+func checkCanonicalNoteExport(t *testing.T, before, after export.Cut) {
+	t.Helper()
+	if after.Initial != before.Initial || after.Final != before.Final || after.Boundary != before.Boundary ||
+		after.Review == nil || len(after.Review.Changes) != 2 {
+		t.Fatalf("note edit changed the canonical export: %+v", after.Boundary)
+	}
+}

@@ -32,6 +32,16 @@ func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (expo
 		return export.Cut{}, err
 	}
 	cut := makeExportCut(state, initial)
+	if err := setReviewCut(ctx, tx, &state, nil); err != nil {
+		return export.Cut{}, err
+	}
+	review, err := readReviewData(ctx, tx, state)
+	if err != nil {
+		return export.Cut{}, err
+	}
+	if len(review.Notes)+len(review.Intervals) > 0 {
+		cut.Review = &review
+	}
 	cut.Participants, err = exportRoster(ctx, tx, state)
 	if err != nil {
 		return export.Cut{}, err

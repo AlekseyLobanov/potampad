@@ -53,6 +53,8 @@ type Room struct {
 	ReviewerID, SessionID string
 	ReviewerSecret        string `json:"-"`
 	CreatedAt             time.Time
+	SessionExpiresAt      time.Time
+	AdmissionLocked       bool
 	Revision, EventSeq    int64
 }
 
@@ -98,13 +100,18 @@ func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
 	if in.Language == "" {
 		in.Language = policy.DefaultLanguage
 	}
-	if in.Alias == "" || in.DisplayName == "" || in.SessionTTL <= 0 || !slices.Contains(policy.AllowedLanguages, in.Language) {
+	if in.Alias == "" || in.DisplayName == "" || in.SessionTTL < 0 || !slices.Contains(policy.AllowedLanguages, in.Language) {
 		return Room{}, ErrInvalidRoom
 	}
 	if in.ReviewerDigest == ([sha256.Size]byte{}) {
 		room.ReviewerSecret = access.ReviewerSecret(policy.ReviewerSecretLength)
 		in.ReviewerDigest = access.Hash(room.ReviewerSecret)
 	}
+	ttl := policy.EffectiveSessionTTL()
+	if in.SessionTTL > 0 {
+		ttl = min(ttl, in.SessionTTL)
+	}
+	room.SessionExpiresAt = room.CreatedAt.Add(ttl)
 	policyJSON, err := json.Marshal(policy)
 	if err != nil {
 		return Room{}, fmt.Errorf("encode policy snapshot: %w", err)
@@ -183,7 +190,7 @@ VALUES($1,$2,'reviewer',$3,$3,$4)`, room.ReviewerID, room.ID, in.DisplayName, no
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO sessions(id,room_id,participant_id,token_hash,created_at,expires_at)
 VALUES($1,$2,$3,$4,$5,$6)`, room.SessionID, room.ID, room.ReviewerID, in.SessionDigest[:], now,
-		s.timestamp(room.CreatedAt.Add(in.SessionTTL))); err != nil {
+		s.timestamp(room.SessionExpiresAt)); err != nil {
 		return fmt.Errorf("insert creator session: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `

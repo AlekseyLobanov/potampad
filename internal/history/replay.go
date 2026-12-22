@@ -30,16 +30,19 @@ const (
 	DiffView
 	AnalyticsView
 	FeedView
+	ReviewListView
+	ReviewDataView
 )
 
 type Query struct {
-	AfterEvent                    int64
-	RunsOnly                      bool
-	View                          View
-	After, Revision, FromRevision int64
-	Through, AtEvent              *int64
-	Limit, MaxPoints              int
-	Start, End                    *time.Time
+	AfterEvent                      int64
+	RunsOnly                        bool
+	View                            View
+	After, Revision, FromRevision   int64
+	Through, AtEvent, ThroughReview *int64
+	Detail, Filter, Author          string
+	Limit, MaxPoints                int
+	Start, End                      *time.Time
 }
 
 type Revision struct {

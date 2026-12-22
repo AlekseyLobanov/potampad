@@ -31,8 +31,12 @@ func ProjectPolicy(p Policy, canReview bool) map[string]any {
 			"group_pause_ms":           p.History.GroupPause.Milliseconds(),
 			"group_max_age_ms":         p.History.GroupMaxAge.Milliseconds(),
 		}
+		a := p.Analytics.WithTimelineDefaults()
 		result["analytics"] = map[string]any{
-			"version": p.Analytics.Version, "large_addition_chars": p.Analytics.LargeAdditionChars,
+			"edits_bucket_seconds":        a.EditsBucketSeconds,
+			"timeline_minor_tick_seconds": a.TimelineMinorTickSeconds,
+			"timeline_major_tick_seconds": a.TimelineMajorTickSeconds,
+			"version":                     p.Analytics.Version, "large_addition_chars": p.Analytics.LargeAdditionChars,
 			"large_paste_chars": p.Analytics.LargePasteChars, "rapid_input_chars": p.Analytics.RapidInputChars,
 			"rapid_input_window_ms": p.Analytics.RapidInputWindow.Milliseconds(),
 			"large_deletion_ratio":  p.Analytics.LargeDeletionRatio, "inactivity_ms": p.Analytics.Inactivity.Milliseconds(),

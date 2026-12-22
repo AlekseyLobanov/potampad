@@ -68,10 +68,10 @@ func reviewFeed(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 			return FeedPage{}, err
 		}
 		for i := range groups.Groups {
-			page.Items = append(page.Items, FeedItem{Kind: "edit", Group: &groups.Groups[i]})
+			page.Items = append(page.Items, FeedItem{Kind: feedEdit, Group: &groups.Groups[i]})
 		}
 		if groups.Pending != nil && groups.Pending.FirstRevision > q.After {
-			page.Items = append(page.Items, FeedItem{Kind: "edit", Open: groups.Pending})
+			page.Items = append(page.Items, FeedItem{Kind: feedEdit, Open: groups.Pending})
 		}
 	}
 	runs, err := reviewRuns(ctx, tx, cut, q)
@@ -79,7 +79,7 @@ func reviewFeed(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		return FeedPage{}, err
 	}
 	for i := range runs {
-		page.Items = append(page.Items, FeedItem{Kind: "run", Run: &runs[i]})
+		page.Items = append(page.Items, FeedItem{Kind: feedRun, Run: &runs[i]})
 	}
 	slices.SortFunc(page.Items, func(a, b FeedItem) int {
 		left, right := a.cursor(), b.cursor()

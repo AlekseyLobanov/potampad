@@ -142,6 +142,31 @@ func TestSnapshotAndBatchDefaults(t *testing.T) {
 	}
 }
 
+func TestTimelineAndSessionConfiguration(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_ANALYTICS_EDITS_BUCKET_SECONDS", "30")
+	t.Setenv("POTAMPAD_CONTEXT_TRACKING_ENABLED", "true")
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_SESSION_TTL", "72h")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.Analytics.EditsBucketSeconds != 30 || !cfg.RoomDefaults.ContextTrackingEnabled ||
+		cfg.RoomDefaults.EffectiveSessionTTL() != 72*time.Hour {
+		t.Fatalf("configuration was not projected onto room policy: %+v", cfg.RoomDefaults)
+	}
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_ANALYTICS_TIMELINE_MAJOR_TICK_SECONDS", "601")
+	if _, err := Load(""); err == nil {
+		t.Fatal("nonmultiple timeline tick was accepted")
+	}
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_ANALYTICS_TIMELINE_MAJOR_TICK_SECONDS", "600")
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_SESSION_TTL", "0s")
+	if _, err := Load(""); err == nil {
+		t.Fatal("explicit zero session TTL was accepted")
+	}
+}
+
 func TestPublicURLRequiresHTTPSOutsideLoopback(t *testing.T) {
 	isolateEnv(t)
 	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://pad.example"} {

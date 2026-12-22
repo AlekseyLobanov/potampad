@@ -18,7 +18,9 @@
               "Cache-Control": {
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": [
+                    "no-store"
+                  ]
                 }
               }
             },
@@ -694,6 +696,10 @@
                       1,
                       2
                     ]
+                  },
+                  "browser_client_id": {
+                    "type": "string",
+                    "format": "uuid"
                   }
                 },
                 "additionalProperties": false
@@ -2338,7 +2344,11 @@
             "description": "Room sort field. Omit for descending room ID order. Keep the same field and direction on continuation requests. Last activity can change between pages.",
             "schema": {
               "type": "string",
-              "enum": ["alias", "created_at", "last_activity_at"]
+              "enum": [
+                "alias",
+                "created_at",
+                "last_activity_at"
+              ]
             }
           },
           {
@@ -2347,7 +2357,10 @@
             "description": "Direction for the selected sort field. Defaults to asc when sort is supplied.",
             "schema": {
               "type": "string",
-              "enum": ["asc", "desc"]
+              "enum": [
+                "asc",
+                "desc"
+              ]
             }
           }
         ]
@@ -3109,6 +3122,383 @@
           }
         }
       }
+    },
+    "/api/v1/rooms/{alias}/history/list": {
+      "get": {
+        "operationId": "reviewHistoryList",
+        "summary": "Read the newest items from a fixed reviewer cut",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "through_event_seq",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "through_review_seq",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after_item",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "episodes",
+                "groups",
+                "revisions"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "edit",
+                "run",
+                "note",
+                "note_change",
+                "context"
+              ]
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "end_at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the newest items from a fixed reviewer cut",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewListPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/history/review": {
+      "get": {
+        "operationId": "reviewHistoryData",
+        "summary": "Read notes and intervals at a fixed reviewer cut",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "through_event_seq",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "through_review_seq",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read notes and intervals at a fixed reviewer cut",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewData"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/history/notes": {
+      "post": {
+        "operationId": "createReviewNote",
+        "summary": "Add a review note to an open room",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "event_seq": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "text",
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Add a review note to an open room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewNote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/history/notes/{id}": {
+      "patch": {
+        "operationId": "editReviewNote",
+        "summary": "Edit a note using its current version",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "text",
+                  "expected_version"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Edit a note using its current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewNote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/admission": {
+      "put": {
+        "operationId": "setAdmission",
+        "summary": "Allow or block newly admitted ordinary participants",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "locked": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "locked"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Allow or block newly admitted ordinary participants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "locked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "locked"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/review-context": {
+      "post": {
+        "operationId": "reportReviewContext",
+        "summary": "Report context from an active ordinary editor",
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "sequence": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "initial": {
+                    "type": "boolean"
+                  },
+                  "page_hidden": {
+                    "type": "boolean"
+                  },
+                  "window_unfocused": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "client_id",
+                  "sequence",
+                  "initial",
+                  "page_hidden",
+                  "window_unfocused"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Report context from an active ordinary editor"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3658,6 +4048,9 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC RFC 3339"
+          },
+          "admission_locked": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -4074,6 +4467,18 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "edits_bucket_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeline_minor_tick_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeline_major_tick_seconds": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -4278,6 +4683,9 @@
               "show_active"
             ],
             "additionalProperties": false
+          },
+          "report_context": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5416,6 +5824,71 @@
             "items": {
               "$ref": "#/components/schemas/Marker"
             }
+          },
+          "range_start_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "range_end_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "ended_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "added": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "deleted": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "started_at",
+                "ended_at",
+                "added",
+                "deleted"
+              ]
+            }
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "char_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "at",
+                "revision",
+                "char_count"
+              ]
+            }
           }
         },
         "additionalProperties": false,
@@ -5685,6 +6158,9 @@
           },
           "final_document": {
             "$ref": "#/components/schemas/ExportDocument"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewData"
           }
         },
         "additionalProperties": false,
@@ -6144,7 +6620,11 @@
             "type": "object",
             "additionalProperties": {
               "type": "string",
-              "enum": ["default", "environment", "toml"]
+              "enum": [
+                "default",
+                "environment",
+                "toml"
+              ]
             }
           },
           "sources": {
@@ -6881,6 +7361,221 @@
             "nullable": true
           }
         }
+      },
+      "ReviewNote": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "review_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "anchor_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "author_id": {
+            "type": "string"
+          },
+          "author_name": {
+            "type": "string"
+          },
+          "editor_id": {
+            "type": "string"
+          },
+          "editor_name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "review_seq",
+          "revision",
+          "event_seq",
+          "anchor_at",
+          "recorded_at",
+          "author_id",
+          "author_name",
+          "editor_id",
+          "editor_name",
+          "text"
+        ]
+      },
+      "ContextInterval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "participant_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "review_seq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "participant_id",
+          "display_name",
+          "kind",
+          "source",
+          "observed_at",
+          "started_at",
+          "ended_at",
+          "finished",
+          "review_seq"
+        ]
+      },
+      "ReviewData": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "through_review_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewNote"
+            }
+          },
+          "note_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewNote"
+            }
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContextInterval"
+            }
+          }
+        },
+        "required": [
+          "through_event_seq",
+          "through_review_seq",
+          "notes",
+          "note_changes",
+          "intervals"
+        ]
+      },
+      "ReviewListPage": {
+        "type": "object",
+        "properties": {
+          "through_event_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "through_review_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "recorded_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "event_seq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "run": {
+                  "$ref": "#/components/schemas/HistoryRun"
+                },
+                "note": {
+                  "$ref": "#/components/schemas/ReviewNote"
+                },
+                "interval": {
+                  "$ref": "#/components/schemas/ContextInterval"
+                }
+              },
+              "required": [
+                "kind",
+                "recorded_at",
+                "event_seq"
+              ]
+            }
+          },
+          "next": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "through_event_seq",
+          "through_review_seq",
+          "items",
+          "next",
+          "has_more"
+        ]
       }
     }
   }

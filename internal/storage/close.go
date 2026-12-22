@@ -76,6 +76,11 @@ func readFinalRoom(ctx context.Context, tx *sql.Tx, id string) (CloseResult, err
 }
 
 func (s *Rooms) closeRoomData(ctx context.Context, tx *sql.Tx, state RoomAccess, result CloseResult) error {
+	if state.Policy.ContextTrackingEnabled {
+		if err := s.closeReviewIntervals(ctx, tx, result.RoomID, result.ClosedAt); err != nil {
+			return err
+		}
+	}
 	if err := s.sealGroup(ctx, tx, result.RoomID, "room_closed"); err != nil {
 		return err
 	}

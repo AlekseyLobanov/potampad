@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"go.uber.org/zap"
@@ -283,5 +284,49 @@ func checkSessionGrants(t *testing.T, store *Rooms, db *sql.DB, room Room, in Cr
 	}
 	if _, err := store.Account(ctx, room.Alias, in.SessionDigest); !errors.Is(err, access.ErrSessionRequired) {
 		t.Fatalf("expired session still resolves: %v", err)
+	}
+}
+
+func TestAdmissionKeepsPreviouslyAdmittedSession(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			input := roomInput("admission-" + newUUID(time.Now()))
+			if _, err := store.Create(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			known := JoinInput{Alias: input.Alias, DisplayName: "Known", Token: access.Hash("known-" + input.Alias)}
+			first, err := store.Join(ctx, known)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reviewer := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+			if err := store.SetAdmission(ctx, reviewer, true); err != nil {
+				t.Fatal(err)
+			}
+			previous := known.Token
+			known.Previous = &previous
+			known.Token = access.Hash("next-" + input.Alias)
+			next, err := store.Join(ctx, known)
+			if err != nil || next.Session.ParticipantID != first.Session.ParticipantID {
+				t.Fatalf("previously admitted participant could not return: %+v, %v", next, err)
+			}
+			newcomer := JoinInput{Alias: input.Alias, DisplayName: "New", Token: access.Hash("new-" + input.Alias)}
+			if _, err := store.Join(ctx, newcomer); !errors.Is(err, access.ErrAdmissionLocked) {
+				t.Fatalf("newcomer should be denied: %v", err)
+			}
+			digest := access.Digest(input.ReviewerDigest)
+			newcomer.Reviewer = &digest
+			if joined, err := store.Join(ctx, newcomer); err != nil || joined.Session.Role != access.Reviewer {
+				t.Fatalf("reviewer should be admitted: %+v, %v", joined, err)
+			}
+			if _, _, err := store.CloseRoom(ctx, reviewer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Join(ctx, known); !errors.Is(err, access.ErrRoomClosed) {
+				t.Fatalf("closed room should deny even known participant: %v", err)
+			}
+		})
 	}
 }

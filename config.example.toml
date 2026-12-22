@@ -1,3 +1,6 @@
+# Record visibility, focus and room connection intervals for newly created rooms.
+context_tracking_enabled = false
+
 [server]
 listen = "0.0.0.0:8080"
 # Use an HTTPS public origin outside localhost.
@@ -37,6 +40,8 @@ generation_attempts = 10
 secret_length = 20
 
 [room_defaults]
+# Optional. Defaults to min(30 days, ttl) and must not exceed ttl.
+# session_ttl = "168h"
 policy_id = "default-v1"
 default_language = "python"
 allowed_languages = ["plaintext", "python", "go", "cpp", "java", "javascript", "typescript", "sql", "json", "markdown"]
@@ -64,6 +69,9 @@ heartbeat_interval = "15s"
 ttl = "45s"
 
 [room_defaults.analytics]
+edits_bucket_seconds = 60
+timeline_minor_tick_seconds = 300
+timeline_major_tick_seconds = 600
 version = "heuristics.v1"
 large_addition_chars = 200
 large_paste_chars = 200

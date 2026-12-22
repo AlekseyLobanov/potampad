@@ -62,3 +62,54 @@ func TestReviewPolicyProjection(t *testing.T) {
 		t.Fatalf("wrong reviewer projection: %+v", reviewer)
 	}
 }
+
+func TestTimelineSettings(t *testing.T) {
+	base := settings.DefaultPolicy()
+	const bucket = "room_defaults.analytics.edits_bucket_seconds"
+	const minor = "room_defaults.analytics.timeline_minor_tick_seconds"
+	const major = "room_defaults.analytics.timeline_major_tick_seconds"
+	defaults := settings.PolicyValues(base)
+	if defaults[bucket] != 60 || defaults[minor] != 300 || defaults[major] != 600 {
+		t.Errorf("missing timeline defaults: %v, %v, %v", defaults[bucket], defaults[minor], defaults[major])
+	}
+
+	override, err := settings.Resolve(base, settings.Overrides{
+		bucket: json.RawMessage("30"), minor: json.RawMessage("200"), major: json.RawMessage("800"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := settings.ProjectPolicy(override, true)["analytics"].(map[string]any)
+	if projection["edits_bucket_seconds"] != 30 || projection["timeline_minor_tick_seconds"] != 200 ||
+		projection["timeline_major_tick_seconds"] != 800 {
+		t.Fatalf("wrong effective timeline policy: %v", projection)
+	}
+	for _, values := range []settings.Overrides{
+		{bucket: json.RawMessage("0")},
+		{minor: json.RawMessage("-1")},
+		{major: json.RawMessage("300")},
+		{major: json.RawMessage("601")},
+		{bucket: json.RawMessage("1.5")},
+	} {
+		if _, err := settings.Resolve(base, values); err == nil {
+			t.Errorf("accepted invalid overrides: %v", values)
+		}
+	}
+}
+
+func TestRoomSessionLifetimeIsBoundedByRoomPolicy(t *testing.T) {
+	base := settings.DefaultPolicy()
+	const key = "room_defaults.session_ttl"
+	configured, err := settings.Resolve(base, settings.Overrides{key: json.RawMessage("86400000")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := settings.PolicyValues(configured)[key]; v != int64(86400000) {
+		t.Fatalf("configured session ttl = %v", v)
+	}
+	for _, invalid := range []string{"0", "-1", "604800001"} {
+		if _, err := settings.Resolve(base, settings.Overrides{key: json.RawMessage(invalid)}); err == nil {
+			t.Errorf("accepted out-of-range session ttl %s", invalid)
+		}
+	}
+}

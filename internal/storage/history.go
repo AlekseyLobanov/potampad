@@ -19,8 +19,8 @@ import (
 var ErrRevisionNotFound = errors.New("revision not found")
 
 type historyCut struct {
-	event, revision int64
-	state           RoomAccess
+	event, revision, review int64
+	state                   RoomAccess
 }
 
 func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q history.Query) (any, error) {
@@ -56,9 +56,19 @@ func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q 
 	case history.DiffView:
 		return reviewDiff(ctx, tx, cut, q)
 	case history.AnalyticsView:
-		return reviewAnalytics(ctx, tx, cut, q)
+		return s.reviewAnalytics(ctx, tx, cut, q)
 	case history.FeedView:
 		return reviewFeed(ctx, tx, cut, q)
+	case history.ReviewListView:
+		if err := setReviewCut(ctx, tx, &cut, q.ThroughReview); err != nil {
+			return ReviewPage{}, err
+		}
+		return reviewList(ctx, tx, cut, q)
+	case history.ReviewDataView:
+		if err := setReviewCut(ctx, tx, &cut, q.ThroughReview); err != nil {
+			return history.ReviewData{}, err
+		}
+		return readReviewData(ctx, tx, cut)
 	default:
 		return nil, collaboration.ErrInvalidRequest
 	}
@@ -72,7 +82,7 @@ func (s *Rooms) reviewCut(ctx context.Context, tx *sql.Tx, actor collaboration.A
 	if !state.Session.Rights.CanReview {
 		return historyCut{}, access.ErrReviewerRequired
 	}
-	cut := historyCut{event: state.Document.EventSeq, revision: state.Document.Revision, state: state}
+	cut := historyCut{event: state.Document.EventSeq, revision: state.Document.Revision, review: collaboration.MaxSequence, state: state}
 	if through == nil || *through == cut.event {
 		return cut, nil
 	}
@@ -133,12 +143,14 @@ SELECT event_seq FROM edit_batches WHERE room_id=$1 AND base_revision<$2 AND las
 		if *at < event || *at > cut.event {
 			return collaboration.Document{}, collaboration.ErrInvalidCursor
 		}
-		found, err := revisionAt(ctx, tx, id, *at)
-		if err != nil {
-			return collaboration.Document{}, err
-		}
-		if found != rev {
-			return collaboration.Document{}, collaboration.ErrInvalidCursor
+		if *at != event {
+			found, err := revisionAt(ctx, tx, id, *at)
+			if err != nil {
+				return collaboration.Document{}, err
+			}
+			if found != rev {
+				return collaboration.Document{}, collaboration.ErrInvalidCursor
+			}
 		}
 		event = *at
 	}
@@ -333,12 +345,14 @@ func applyReviewBatch(batch revisionBatch, text string, after, through int64, fa
 	return text, facts, nil
 }
 
+const reviewGroupPreallocation = 128
+
 func reviewGroups(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (history.GroupsPage, error) {
-	page := history.GroupsPage{ThroughEventSeq: cut.event, Groups: make([]history.SealedGroup, 0, q.Limit), NextAfterRevision: q.After}
+	page := history.GroupsPage{ThroughEventSeq: cut.event, Groups: make([]history.SealedGroup, 0, min(q.Limit, reviewGroupPreallocation)), NextAfterRevision: q.After}
 	rows, err := tx.QueryContext(ctx, `
 SELECT first_revision,last_revision,participant_id,group_type,started_at,ended_at,end_reason,added_chars,deleted_chars,op_count
-FROM history_groups WHERE room_id=$1 AND first_revision>$2 AND last_revision<=$3 AND ended_at IS NOT NULL
-ORDER BY first_revision LIMIT $4`, cut.state.Room.ID, q.After, cut.revision, q.Limit+1)
+FROM history_groups WHERE room_id=$1 AND first_revision>$2 AND last_revision<=$3 AND ended_at IS NOT NULL AND COALESCE(sealed_review_seq,0)<=$5
+ORDER BY first_revision LIMIT $4`, cut.state.Room.ID, q.After, cut.revision, q.Limit+1, cut.review)
 	if err != nil {
 		return history.GroupsPage{}, fmt.Errorf("read sealed history groups: %w", err)
 	}
@@ -375,9 +389,9 @@ func reviewPending(ctx context.Context, tx *sql.Tx, cut historyCut) (*history.Pe
 	err := tx.QueryRowContext(ctx, `
 SELECT first_revision,last_revision,participant_id,group_type,started_at,last_edit_at,added_chars,deleted_chars,op_count
 FROM (
-  SELECT first_revision,last_revision,participant_id,group_type,started_at,last_edit_at,added_chars,deleted_chars,op_count,ended_at
+  SELECT first_revision,last_revision,participant_id,group_type,started_at,last_edit_at,added_chars,deleted_chars,op_count,ended_at,sealed_review_seq
   FROM history_groups WHERE room_id=$1 AND first_revision<=$2 ORDER BY first_revision DESC LIMIT 1
-) latest WHERE ended_at IS NULL OR last_revision>$2`, cut.state.Room.ID, cut.revision).
+) latest WHERE ended_at IS NULL OR last_revision>$2 OR COALESCE(sealed_review_seq,0)>$3`, cut.state.Room.ID, cut.revision, cut.review).
 		Scan(&group.FirstRevision, &group.LastRevision, &group.Author, &group.Type, &start, &last, &group.Added, &group.Deleted, &group.OpCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -400,37 +414,4 @@ FROM (
 		group.LastRevision = cut.revision
 	}
 	return &group, nil
-}
-
-type analyticsResponse struct {
-	ThroughEventSeq  int64              `json:"through_event_seq"`
-	AlgorithmVersion string             `json:"algorithm_version"`
-	TimeBasis        string             `json:"time_basis"`
-	Thresholds       map[string]any     `json:"thresholds"`
-	Buckets          []analytics.Bucket `json:"buckets"`
-	Markers          []analytics.Marker `json:"markers"`
-}
-
-func reviewAnalytics(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (analyticsResponse, error) {
-	revisions, err := reviewFacts(ctx, tx, cut, 0, cut.revision)
-	if err != nil {
-		return analyticsResponse{}, err
-	}
-	facts := make([]analytics.Fact, 0, len(revisions))
-	for _, revision := range revisions {
-		f := revision.fact
-		if (q.Start == nil || !f.At.Before(*q.Start)) && (q.End == nil || !f.At.After(*q.End)) {
-			facts = append(facts, f)
-		}
-	}
-	p := cut.state.Policy.Analytics
-	return analyticsResponse{
-		ThroughEventSeq: cut.event, AlgorithmVersion: p.Version, TimeBasis: "recorded_at and client_elapsed_ms",
-		Thresholds: map[string]any{
-			"version": p.Version, "large_addition_chars": p.LargeAdditionChars, "large_paste_chars": p.LargePasteChars,
-			"rapid_input_chars": p.RapidInputChars, "rapid_input_window_ms": p.RapidInputWindow.Milliseconds(),
-			"large_deletion_ratio": p.LargeDeletionRatio, "inactivity_ms": p.Inactivity.Milliseconds(),
-		},
-		Buckets: analytics.Buckets(facts, q.MaxPoints), Markers: analytics.Markers(facts, p),
-	}, nil
 }

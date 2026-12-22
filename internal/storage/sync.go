@@ -87,7 +87,8 @@ func (s *Rooms) ReadSync(ctx context.Context, actor collaboration.Actor, clientI
 
 func readSyncEvents(ctx context.Context, tx *sql.Tx, state RoomAccess, after int64, limit int) (collaboration.SyncPage, error) {
 	page := collaboration.SyncPage{
-		HeadRevision: state.Document.Revision, HeadEventSeq: state.Document.EventSeq,
+		TrackConnection: state.Policy.ContextTrackingEnabled && state.Session.Role == access.Participant && state.Room.Status == access.OpenStatus,
+		HeadRevision:    state.Document.Revision, HeadEventSeq: state.Document.EventSeq,
 		NextEventSeq: after, Events: make([]collaboration.Event, 0, limit),
 	}
 	archive, err := loadEventArchive(ctx, tx, state.Room.Status == access.ClosedStatus,

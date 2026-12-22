@@ -124,7 +124,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		account.Session.DisplayName = current.Session.DisplayName
 		account.Document.EventSeq = current.Document.EventSeq
 	}
-	handle, err := h.connectPresence(account, clientID, false)
+	handle, err := h.connectPresence(ctx, account, clientID, false, logger)
 	names.Unlock()
 	if err != nil {
 		sendSocketError(ctx, stream, "", http.StatusTooManyRequests, "room_full", "Room participant limit reached")
@@ -260,7 +260,7 @@ func (h *roomHTTP) socketPresence(ctx context.Context, stream socketStream, acto
 		return sendSocketRoomError(ctx, stream, cmd.RequestID, err)
 	}
 	now := time.Now()
-	h.sweepPresence(actor.Alias, now)
+	h.sweepPresence(ctx, actor.Alias, now, stream.logger)
 	notice, err := h.presence.Update(handle, update, doc.Revision, doc.Text, now)
 	if err != nil {
 		status, code, message := presenceOutcome(err)

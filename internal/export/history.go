@@ -47,6 +47,7 @@ type Event struct {
 }
 
 type Cut struct {
+	Review         *history.ReviewData
 	ExportedAt     time.Time
 	RoomID         string `json:"-"`
 	Alias          string
@@ -60,6 +61,7 @@ type Cut struct {
 }
 
 type header struct {
+	Review           *history.ReviewData   `json:"review,omitempty"`
 	Format           string                `json:"format"`
 	FormatVersion    int                   `json:"format_version"`
 	PositionEncoding string                `json:"position_encoding"`
@@ -78,6 +80,7 @@ func Write(ctx context.Context, dst io.Writer, cut Cut) error {
 		return fmt.Errorf("start history export: %w", err)
 	}
 	h := header{
+		Review: cut.Review,
 		Format: "potampad-history", FormatVersion: 1, PositionEncoding: "utf-16", LineEnding: "LF",
 		ExportedAt: cut.ExportedAt, Cut: cut.Boundary, Room: map[string]string{"alias": cut.Alias},
 		Metadata: cut.Metadata, Initial: cut.Initial, Final: cut.Final, Pending: cut.Pending,

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"go.uber.org/zap"
 )
 
@@ -60,6 +62,10 @@ func checkReplay(t *testing.T, store *Rooms, actor collaboration.Actor) {
 	if _, err := store.ReviewHistory(ctx, actor, history.Query{View: history.RevisionView, Revision: 2, AtEvent: new(int64(3))}); !errors.Is(err, collaboration.ErrInvalidCursor) {
 		t.Fatalf("unrelated metadata cut accepted: %v", err)
 	}
+	batch, err := store.ReviewHistory(ctx, actor, history.Query{View: history.RevisionView, Revision: 2, AtEvent: new(int64(2))})
+	if err != nil || batch.(collaboration.Document).Text != "a😀" {
+		t.Fatalf("in-batch anchor: %+v %v", batch, err)
+	}
 	checkReviewPages(t, store, actor)
 }
 
@@ -96,5 +102,197 @@ func checkReviewPages(t *testing.T, store *Rooms, actor collaboration.Actor) {
 	}
 	if _, err := store.ReviewHistory(ctx, guest, history.Query{View: history.GroupsView, Limit: 20}); !errors.Is(err, access.ErrReviewerRequired) {
 		t.Fatalf("guest history access: %v", err)
+	}
+}
+
+func TestFixedTimelineBuckets(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			for _, seconds := range []int{60, 30} {
+				in := roomInput("timeline-" + newUUID(time.Now()))
+				key := "room_defaults.analytics.edits_bucket_seconds"
+				override, _ := json.Marshal(seconds)
+				var err error
+				in.Policy, err = settings.Resolve(in.Policy, settings.Overrides{key: override})
+				if err != nil {
+					t.Fatal(err)
+				}
+				room, err := store.Create(t.Context(), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				actor := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+				_, client, err := store.Bootstrap(t.Context(), actor.Alias, actor.Token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+				svc := collaboration.NewService(store)
+				for i, changes := range []string{`[[0,"a"]]`, `[1,[0,"b"]]`, `[2,[0,"c"]]`} {
+					request := editRequest(client, changes)
+					request.BaseRevision = int64(i)
+					if _, err := svc.PushBatch(t.Context(), actor, request); err != nil {
+						t.Fatal(err)
+					}
+					stamp := start.Add(time.Duration(i) * time.Minute)
+					if _, err := db.ExecContext(t.Context(), "UPDATE room_events SET recorded_at=$1 WHERE room_id=$2 AND seq=$3",
+						store.timestamp(stamp), room.ID, int64(i+2)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				checkFixedTimeline(t, store, actor, start, 120/seconds)
+			}
+		})
+	}
+}
+
+func checkFixedTimeline(t *testing.T, store *Rooms, actor collaboration.Actor, start time.Time, wantBuckets int) {
+	t.Helper()
+	raw, err := store.ReviewHistory(t.Context(), actor, history.Query{View: history.AnalyticsView, MaxPoints: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var timeline struct {
+		Start time.Time             `json:"range_start_at"`
+		End   time.Time             `json:"range_end_at"`
+		Edits []struct{ Added int } `json:"edits"`
+		Size  []struct {
+			CharCount int `json:"char_count"`
+		} `json:"size"`
+	}
+	if err := json.Unmarshal(data, &timeline); err != nil {
+		t.Fatal(err)
+	}
+	if !timeline.Start.Equal(start) || !timeline.End.Equal(start.Add(2*time.Minute)) || len(timeline.Edits) != wantBuckets {
+		t.Fatalf("wrong fixed range or buckets: %s", data)
+	}
+	wantEdits := []int{1, 2}
+	if wantBuckets == 4 {
+		wantEdits = []int{1, 0, 1, 1}
+	}
+	for i, bucket := range timeline.Edits {
+		if bucket.Added != wantEdits[i] {
+			t.Fatalf("boundary edit placed in wrong bucket: %s", data)
+		}
+	}
+	if len(timeline.Size) != 4 {
+		t.Fatalf("missing size points: %s", data)
+	}
+	for i, point := range timeline.Size {
+		if point.CharCount != i {
+			t.Fatalf("size point %d: %+v", i, point)
+		}
+	}
+}
+
+func TestReviewListKeepsPendingGroupAtPinnedCut(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			in := roomInput("review-cut-" + newUUID(time.Now()))
+			if _, err := store.Create(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			actor := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+			_, client, err := store.Bootstrap(t.Context(), actor.Alias, actor.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := collaboration.NewService(store).PushBatch(t.Context(), actor, editRequest(client, `[[0,"a"]]`)); err != nil {
+				t.Fatal(err)
+			}
+			query := history.Query{View: history.ReviewListView, Detail: "groups", Limit: 1}
+			first := readListCut(t, store, actor, query)
+			if _, _, err := store.CloseRoom(t.Context(), actor); err != nil {
+				t.Fatal(err)
+			}
+			query.Through, query.ThroughReview = &first.Event, &first.Review
+			pinned := readListCut(t, store, actor, query)
+			if first.Item != pinned.Item || !strings.Contains(pinned.Item, `"pending_group"`) {
+				t.Fatalf("pinned item changed from %s to %s", first.Item, pinned.Item)
+			}
+			query.Through, query.ThroughReview = nil, nil
+			fresh := readListCut(t, store, actor, query)
+			if strings.Contains(fresh.Item, `"pending_group"`) || fresh.Review <= pinned.Review {
+				t.Fatalf("fresh cut has wrong group: %+v", fresh)
+			}
+		})
+	}
+}
+
+type listCut struct {
+	Event  int64  `json:"through_event_seq"`
+	Review int64  `json:"through_review_seq"`
+	Item   string `json:"-"`
+}
+
+func readListCut(t *testing.T, store *Rooms, actor collaboration.Actor, q history.Query) listCut {
+	t.Helper()
+	raw, err := store.ReviewHistory(t.Context(), actor, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		listCut
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Event == 0 {
+		t.Fatalf("unexpected page: %s", data)
+	}
+	list.Item = string(list.Items[0])
+	return list.listCut
+}
+
+func TestTimelineWithoutSubstantiveEdits(t *testing.T) {
+	store := NewRooms("sqlite", zap.NewNop(), openRoomContractDB(t, "sqlite"))
+	ctx := t.Context()
+	in := roomInput("empty-timeline")
+	if _, err := store.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	actor := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+	_, client, err := store.Bootstrap(ctx, actor.Alias, actor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := history.Query{View: history.AnalyticsView, MaxPoints: 20}
+	read := func() analyticsResponse {
+		t.Helper()
+		value, err := store.ReviewHistory(ctx, actor, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(analyticsResponse)
+	}
+	if data := read(); data.RangeStart != nil || len(data.Edits) != 0 {
+		t.Fatalf("new room has edits: %+v", data)
+	}
+	service := collaboration.NewService(store)
+	if _, err := service.PushBatch(ctx, actor, editRequest(client, `[]`)); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(); data.RangeStart != nil || len(data.Edits) != 0 {
+		t.Fatalf("no-op batch started timeline: %+v", data)
+	}
+	edit := editRequest(client, `[[0,"a"]]`)
+	edit.BaseRevision = 1
+	if _, err := service.PushBatch(ctx, actor, edit); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(); len(data.Edits) != 1 || data.Edits[0].Added != 1 || !data.RangeStart.Equal(*data.RangeEnd) {
+		t.Fatalf("first substantive edit: %+v", data)
 	}
 }

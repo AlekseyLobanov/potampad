@@ -30,7 +30,7 @@ func TestAdminScopes(t *testing.T) {
 	call(http.MethodGet, adminSessionPath, "", http.StatusOK, sessionCookie)
 	call(http.MethodGet, adminSettingsPath, "", http.StatusOK, sessionCookie)
 	call(http.MethodPatch, adminSettingsPath, `{"overrides":{}}`, http.StatusBadRequest, sessionCookie)
-	patch := `{"expected_version":0,"overrides":{"creation.public_creation_enabled":false,"reviewer.secret_length":24}}`
+	patch := `{"expected_version":0,"overrides":{"creation.public_creation_enabled":false,"reviewer.secret_length":24,"room_defaults.analytics.edits_bucket_seconds":30}}`
 	call(http.MethodPatch, adminSettingsPath, patch, http.StatusOK, sessionCookie)
 	call(http.MethodPatch, adminSettingsPath, patch, http.StatusConflict, sessionCookie)
 	call(http.MethodPost, "/api/v1/rooms", `{"display_name":"Alex"}`, http.StatusForbidden, nil)
@@ -44,6 +44,10 @@ func TestAdminScopes(t *testing.T) {
 	}
 	creator := responseCookie(t, response)
 	roomPath := "/api/v1/rooms/admin-demo"
+	timeline := call(http.MethodGet, roomPath+"/history/analytics", "", http.StatusOK, creator)
+	if !strings.Contains(timeline.Body.String(), `"edits_bucket_seconds":30`) {
+		t.Fatal("administrator timeline override was not saved in the room policy")
+	}
 	adminRoom := adminRoomsPath + "/" + created.Room.ID
 	list := call(http.MethodGet, adminRoomsPath+"?alias=ADMIN-", "", http.StatusOK, sessionCookie)
 	if !strings.Contains(list.Body.String(), created.Room.ID) || strings.Contains(list.Body.String(), created.ReviewerSecret) {
@@ -89,6 +93,8 @@ func checkDelegatedReview(t *testing.T, router http.Handler, path string, creato
 		want                 int
 	}{
 		{http.MethodGet, "/history/export", "", http.StatusOK},
+		{http.MethodGet, "/history/review", "", http.StatusOK},
+		{http.MethodPost, "/history/notes", `{"text":"Read-only"}`, http.StatusForbidden},
 		{http.MethodPatch, "/document", `{"language":"go","expected_event_seq":1}`, http.StatusForbidden},
 		{http.MethodPatch, "/participant", `{"display_name":"Changed"}`, http.StatusForbidden},
 		{http.MethodPost, "/close", "", http.StatusForbidden},

@@ -206,7 +206,23 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 		case <-ctx.Done():
 			return
 		case now := <-presenceTicker.C:
-			live.SweepAll(now, hub.Publish)
+			var losses []struct{ alias, client string }
+			live.SweepAll(now, func(alias string, notice presence.Notice) {
+				hub.Publish(alias, notice)
+				if notice.Type == "presence.left" {
+					if ids, ok := notice.Payload.(map[string]string); ok {
+						losses = append(losses, struct{ alias, client string }{alias, ids["client_id"]})
+					}
+				}
+			})
+			for _, loss := range losses {
+				if err := store.ObserveRoomConnection(ctx, loss.alias, loss.client, false, now); err != nil {
+					logger.Warn("observe expired room connection", zap.String("room_alias", loss.alias), zap.Error(err))
+				}
+			}
+			if err := store.ConfirmReviewDisconnects(ctx, now); err != nil {
+				logger.Warn("confirm room disconnections", zap.Error(err))
+			}
 		case now := <-ticker.C:
 			run, cancel := context.WithTimeout(ctx, retentionTimeout)
 			count, err := store.PurgeExpired(run, now, func(alias string) bool {

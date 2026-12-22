@@ -288,7 +288,7 @@ func withExecutionHistory(t *testing.T, store *Rooms, actor collaboration.Actor,
 	a := start(1)
 	finish(a)
 	b := start(3)
-	finish(b)
+	checkReverseRunCut(t, store, actor, a, b, func() { finish(b) })
 	assertExecutionCut(t, store, actor, 2, []string{a.RunID}, 0)
 	assertExecutionCut(t, store, actor, 4, []string{a.RunID, b.RunID}, 1)
 	assertExecutionCut(t, store, actor, 5, []string{a.RunID, b.RunID}, 2)
@@ -303,6 +303,40 @@ func withExecutionHistory(t *testing.T, store *Rooms, actor collaboration.Actor,
 	if err != nil || strings.Contains(string(encoded), a.FinishToken) ||
 		!strings.Contains(string(encoded), "execution.started") || !strings.Contains(string(encoded), "execution.finished") {
 		t.Fatal("execution data missing from export or secret present", err)
+	}
+}
+
+func checkReverseRunCut(t *testing.T, store *Rooms, actor collaboration.Actor, earlier, later StartRunReply, betweenPages func()) {
+	t.Helper()
+	ctx := t.Context()
+	at := store.timestamp(time.Now().UTC().Truncate(time.Microsecond))
+	if _, err := store.db.ExecContext(ctx, "UPDATE execution_runs SET started_at=$1 WHERE id IN ($2,$3)",
+		at, earlier.RunID, later.RunID); err != nil {
+		t.Fatal(err)
+	}
+	query := history.Query{View: history.ReviewListView, Filter: feedRun, Detail: "revisions", Limit: 1}
+	value, err := store.ReviewHistory(ctx, actor, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := value.(ReviewPage)
+	if len(page.Items) != 1 || !page.HasMore || page.Items[0].Run.RunID != later.RunID || page.Items[0].Run.Result != nil {
+		t.Fatalf("wrong initial reverse page: %+v", page)
+	}
+	betweenPages()
+	query.Through, query.ThroughReview, query.After = &page.Event, &page.Review, page.Next
+	value, err = store.ReviewHistory(ctx, actor, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := value.(ReviewPage)
+	if len(last.Items) != 1 || last.HasMore || last.Items[0].Run.RunID != earlier.RunID || last.Event != page.Event {
+		t.Fatalf("wrong final reverse page: %+v", last)
+	}
+	query.After = 0
+	value, err = store.ReviewHistory(ctx, actor, query)
+	if err != nil || value.(ReviewPage).Items[0].Run.Result != nil {
+		t.Fatalf("late result leaked into old page: %+v %v", value, err)
 	}
 }
 

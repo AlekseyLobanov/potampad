@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 func presenceRules(state storage.RoomAccess) presence.Policy {
@@ -27,7 +29,7 @@ func (h *roomHTTP) readPresence(c *gin.Context) {
 		return
 	}
 	now := time.Now()
-	h.sweepPresence(state.Room.Alias, now)
+	h.sweepPresence(c.Request.Context(), state.Room.Alias, now, requestLog(c))
 	unlock := h.presenceNames.lock(state.Room.Alias)
 	snapshot := h.presence.Snapshot(state.Room.Alias, time.Now())
 	unlock()
@@ -75,10 +77,11 @@ func (h *roomHTTP) registerPollingPresence(c *gin.Context) {
 		unlock()
 		return
 	}
-	id, notices, err := h.presence.RegisterPolling(presenceIdentity(state, body.ClientID), presenceRules(state), time.Now())
+	now := time.Now()
+	id, notices, err := h.presence.RegisterPolling(presenceIdentity(state, body.ClientID), presenceRules(state), now)
 	unlock()
 	for _, notice := range notices {
-		h.hub.Publish(state.Room.Alias, notice)
+		h.publishPresenceObservation(c.Request.Context(), state.Room.Alias, notice, now, requestLog(c))
 	}
 	if err != nil {
 		presenceError(c, err)
@@ -124,7 +127,7 @@ func (h *roomHTTP) postPresence(c *gin.Context) {
 		body.Update.Sequence = *body.Sequence
 	}
 	now := time.Now()
-	h.sweepPresence(state.Room.Alias, now)
+	h.sweepPresence(c.Request.Context(), state.Room.Alias, now, requestLog(c))
 	var notice presence.Notice
 	var err error
 	if id != "" {
@@ -142,9 +145,18 @@ func (h *roomHTTP) postPresence(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (h *roomHTTP) sweepPresence(alias string, now time.Time) {
+func (h *roomHTTP) sweepPresence(ctx context.Context, alias string, now time.Time, logger *zap.Logger) {
 	for _, notice := range h.presence.Sweep(alias, now) {
-		h.hub.Publish(alias, notice)
+		h.publishPresenceObservation(ctx, alias, notice, now, logger)
+	}
+}
+
+func (h *roomHTTP) publishPresenceObservation(ctx context.Context, alias string, notice presence.Notice, now time.Time, logger *zap.Logger) {
+	h.hub.Publish(alias, notice)
+	if notice.Type == "presence.left" {
+		if ids, ok := notice.Payload.(map[string]string); ok {
+			h.observeConnection(ctx, alias, ids["client_id"], false, now, logger)
+		}
 	}
 }
 

@@ -59,8 +59,50 @@ func parseHistoryQuery(c *gin.Context, view history.View) (history.Query, error)
 		err = parseAnalyticsQuery(c, &q)
 	case history.FeedView:
 		err = parseFeedQuery(c, &q)
+	case history.ReviewDataView:
+		q.ThroughReview, err = optionalHistoryNumber(c, "through_review_seq")
+	case history.ReviewListView:
+		err = parseReviewListQuery(c, &q)
 	}
 	return q, err
+}
+
+func parseReviewListQuery(c *gin.Context, q *history.Query) error {
+	if err := parseHistoryPage(c, "after_item", q); err != nil {
+		return err
+	}
+	var err error
+	q.ThroughReview, err = optionalHistoryNumber(c, "through_review_seq")
+	if err != nil {
+		return err
+	}
+	if q.After != 0 && (q.Through == nil || q.ThroughReview == nil) {
+		return collaboration.ErrInvalidCursor
+	}
+	q.Detail = c.DefaultQuery("detail", "episodes")
+	switch q.Detail {
+	case "episodes", "groups", "revisions":
+	default:
+		return collaboration.ErrInvalidRequest
+	}
+	q.Start, err = historyTime(c, "start_at")
+	if err != nil {
+		return err
+	}
+	q.End, err = historyTime(c, "end_at")
+	if err != nil {
+		return err
+	}
+	if q.Start != nil && q.End != nil && q.Start.After(*q.End) {
+		return collaboration.ErrInvalidRequest
+	}
+	q.Filter, q.Author = c.Query("kind"), c.Query("author")
+	switch q.Filter {
+	case "", "run", "edit", "note", "note_change", "context":
+		return nil
+	default:
+		return collaboration.ErrInvalidRequest
+	}
 }
 
 func parseFeedQuery(c *gin.Context, q *history.Query) error {

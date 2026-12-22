@@ -71,7 +71,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 		unlock()
 		return
 	}
-	handle, err := h.connectPresence(state, clientID, true)
+	handle, err := h.connectPresence(c.Request.Context(), state, clientID, true, requestLog(c))
 	unlock()
 	if err != nil {
 		presenceError(c, err)
@@ -96,15 +96,16 @@ func (h *roomHTTP) events(c *gin.Context) {
 	through = h.runEvents(c.Request.Context(), stream, watch, first)
 }
 
-func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, httpMode bool) (presence.Handle, error) {
+func (h *roomHTTP) connectPresence(ctx context.Context, state storage.RoomAccess, clientID string, httpMode bool, logger *zap.Logger) (presence.Handle, error) {
 	if state.Room.Status != access.OpenStatus {
 		return presence.Handle{}, nil
 	}
 	identity := presenceIdentity(state, clientID)
 	identity.HTTP = httpMode
-	handle, notices, err := h.presence.Connect(identity, presenceRules(state), time.Now())
+	now := time.Now()
+	handle, notices, err := h.presence.Connect(identity, presenceRules(state), now)
 	for _, notice := range notices {
-		h.hub.Publish(state.Room.Alias, notice)
+		h.publishPresenceObservation(ctx, state.Room.Alias, notice, now, logger)
 	}
 	if err != nil {
 		return presence.Handle{}, fmt.Errorf("attach stream presence: %w", err)
@@ -114,8 +115,12 @@ func (h *roomHTTP) connectPresence(state storage.RoomAccess, clientID string, ht
 }
 
 func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, handle presence.Handle, clientID string, through int64, logger *zap.Logger) {
+	observedAt := time.Now()
 	if notice, ok := h.presence.Disconnect(handle); ok {
 		h.hub.Publish(actor.Alias, notice)
+		observationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamPollInterval)
+		defer cancel()
+		h.observeConnection(observationCtx, actor.Alias, clientID, false, observedAt, logger)
 	}
 	// A replacement connection supersedes a disconnect from the old stream.
 	if handle.Generation != 0 && !h.presence.Replaced(handle) {
@@ -151,16 +156,22 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 	nextHeartbeat := time.Now().Add(watch.heartbeat)
 	replayThrough := page.HeadEventSeq
 	replaying := watch.observations != nil && len(page.Events) != 0
+	trackRecovery := page.TrackConnection && watch.handle.Generation != 0
 	for {
 		if replaying && page.NextEventSeq >= replayThrough {
 			watch.observations.replay.observe(watch.started)
 			replaying = false
 		}
+		observedAt := time.Now()
 		if watch.handle.Generation != 0 && !h.presence.Current(watch.handle) {
 			return page.HeadRevision
 		}
 		var notice presence.Notice
 		if !page.HasMore {
+			if trackRecovery {
+				h.observeConnection(ctx, watch.actor.Alias, watch.clientID, true, observedAt, watch.logger)
+				trackRecovery = false
+			}
 			var ok bool
 			notice, ok = h.waitForStream(ctx, stream, watch, poll.C, &nextHeartbeat)
 			if !ok {
@@ -169,22 +180,26 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
 		if err != nil {
-			switch {
-			case errors.Is(err, collaboration.ErrUpgradeRequired):
-				stream.send(ctx, "client.upgrade_required", "", map[string]string{"type": "client.upgrade_required"})
-			case errors.Is(err, access.ErrRoomClosed):
-				stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
-			default:
-				if status, _, _ := roomOutcome(err); status >= http.StatusInternalServerError && ctx.Err() == nil {
-					logStreamFailure(watch.logger, "sync", err)
-				}
-			}
+			sendStreamSyncError(ctx, stream, watch.logger, err)
 			return page.HeadRevision
 		}
 		if !sendPage(ctx, stream, next) || (notice.Type != "" && !stream.send(ctx, notice.Type, "", notice)) {
 			return page.HeadRevision
 		}
 		page = next
+	}
+}
+
+func sendStreamSyncError(ctx context.Context, stream streamWriter, logger *zap.Logger, err error) {
+	switch {
+	case errors.Is(err, collaboration.ErrUpgradeRequired):
+		stream.send(ctx, "client.upgrade_required", "", map[string]string{"type": "client.upgrade_required"})
+	case errors.Is(err, access.ErrRoomClosed):
+		stream.send(ctx, "access.closed", "", presence.Notice{ProtocolVersion: 1, Type: "access.closed", Payload: struct{}{}})
+	default:
+		if status, _, _ := roomOutcome(err); status >= http.StatusInternalServerError && ctx.Err() == nil {
+			logStreamFailure(logger, "sync", err)
+		}
 	}
 }
 
@@ -210,7 +225,7 @@ func (h *roomHTTP) waitForStream(ctx context.Context, stream streamWriter, watch
 	case <-watch.subscription.Wake:
 		return presence.Notice{}, true
 	case now := <-poll:
-		h.sweepPresence(watch.actor.Alias, now)
+		h.sweepPresence(ctx, watch.actor.Alias, now, watch.logger)
 		if now.Before(*nextHeartbeat) {
 			return presence.Notice{}, true
 		}

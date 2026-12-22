@@ -23,6 +23,7 @@ var (
 	ErrSessionRequired     = errors.New("room session required")
 	ErrInvalidReviewer     = errors.New("invalid reviewer secret")
 	ErrReviewerRequired    = errors.New("reviewer required")
+	ErrAdmissionLocked     = errors.New("room is closed to new participants")
 	ErrRoomClosed          = errors.New("room is closed")
 	ErrClientForbidden     = errors.New("client does not belong to session participant")
 )

@@ -42,22 +42,27 @@ FROM history_groups WHERE room_id=$1 AND ended_at IS NULL`
 }
 
 func (s *Rooms) persistGroup(ctx context.Context, tx *sql.Tx, roomID string, g history.Group, p history.Policy) error {
-	var ended, reason, cutoff, cutoffReason any
+	var ended, reason, cutoff, cutoffReason, sealedReview any
 	if g.Open() {
 		deadline, cause := g.Deadline(p)
 		cutoff, cutoffReason = s.timestamp(deadline), cause
 	} else {
-		ended, reason = s.timestamp(g.EndedAt), g.EndReason
+		seq, err := nextReviewSeq(ctx, tx, roomID)
+		if err != nil {
+			return err
+		}
+		ended, reason, sealedReview = s.timestamp(g.EndedAt), g.EndReason, seq
 	}
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO history_groups(room_id,first_revision,last_revision,participant_id,client_id,group_type,started_at,
-last_edit_at,ended_at,end_reason,added_chars,deleted_chars,op_count,anchor,direction,cutoff_at,cutoff_reason)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+last_edit_at,ended_at,end_reason,added_chars,deleted_chars,op_count,anchor,direction,cutoff_at,cutoff_reason,sealed_review_seq)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 ON CONFLICT(room_id,first_revision) DO UPDATE SET last_revision=excluded.last_revision,last_edit_at=excluded.last_edit_at,
 ended_at=excluded.ended_at,end_reason=excluded.end_reason,added_chars=excluded.added_chars,deleted_chars=excluded.deleted_chars,
-op_count=excluded.op_count,anchor=excluded.anchor,direction=excluded.direction,cutoff_at=excluded.cutoff_at,cutoff_reason=excluded.cutoff_reason`,
+op_count=excluded.op_count,anchor=excluded.anchor,direction=excluded.direction,cutoff_at=excluded.cutoff_at,cutoff_reason=excluded.cutoff_reason,
+sealed_review_seq=excluded.sealed_review_seq`,
 		roomID, g.FirstRevision, g.LastRevision, g.Author, g.Client, g.Type, s.timestamp(g.StartedAt),
-		s.timestamp(g.LastEditAt), ended, reason, g.Added, g.Deleted, g.Count, g.Anchor, g.Direction, cutoff, cutoffReason)
+		s.timestamp(g.LastEditAt), ended, reason, g.Added, g.Deleted, g.Count, g.Anchor, g.Direction, cutoff, cutoffReason, sealedReview)
 	if err != nil {
 		return fmt.Errorf("persist history group: %w", err)
 	}

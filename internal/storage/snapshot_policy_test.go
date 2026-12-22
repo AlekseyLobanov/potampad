@@ -49,6 +49,11 @@ func TestActiveSnapshotCompression(t *testing.T) {
 			if err := CheckArchiveRestoreReady(t.Context(), db, driver); err != nil {
 				t.Fatal(err)
 			}
+			// A refused downgrade can roll back all later migrations. Bring the
+			// schema back to the running binary before using the room API.
+			if err := Migrate(t.Context(), db, driver); err != nil {
+				t.Fatal(err)
+			}
 			assertActiveSnapshotRevision(t, restarted, owner, 2, prefix+"a")
 			if err := restarted.RestoreArchive(t.Context()); err != nil {
 				t.Fatal(err)

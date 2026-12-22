@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"strings"
@@ -100,4 +101,12 @@ func writeCookie(c *gin.Context, name, path, value string, expiry time.Time, rem
 		cookie.MaxAge = -1
 	}
 	http.SetCookie(c.Writer, cookie)
+}
+
+func validBrowserID(value string) bool {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+		return false
+	}
+	decoded, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
+	return err == nil && len(decoded) == 16
 }

@@ -113,6 +113,17 @@ func (h *roomHTTP) sync(c *gin.Context) {
 		return
 	}
 	writeRoomJSON(c, http.StatusOK, page)
+	if page.TrackConnection && !page.HasMore {
+		now := time.Now()
+		clientID := c.Query("client_id")
+		snapshot := h.presence.Snapshot(actor.Alias, now)
+		for _, peer := range snapshot.Clients {
+			if peer.Client.ClientID == clientID {
+				h.observeConnection(c.Request.Context(), actor.Alias, clientID, true, now, requestLog(c))
+				break
+			}
+		}
+	}
 	if h.metrics != nil && len(page.Events) != 0 {
 		h.metrics.httpReplay.observe(started)
 	}

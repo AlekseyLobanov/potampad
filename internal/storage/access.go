@@ -55,6 +55,7 @@ type Joined struct {
 	Room    Room
 	Session access.Session
 	Issued  bool
+	Renewed bool
 }
 
 func (s *Rooms) Overrides(ctx context.Context) (settings.Overrides, error) {
@@ -78,14 +79,14 @@ func (s *Rooms) loadOverrides(ctx context.Context, db queryer, lock bool) (setti
 }
 
 func (s *Rooms) roomForWrite(ctx context.Context, tx *sql.Tx, alias string) (Room, error) {
-	const selectRoom = "SELECT id,alias,status,created_at FROM rooms WHERE alias=$1"
+	const selectRoom = "SELECT id,alias,status,created_at,admission_locked FROM rooms WHERE alias=$1"
 	query := selectRoom + " FOR UPDATE"
 	if s.driver == sqliteDriver {
 		query = selectRoom
 	}
 	var room Room
 	var created timestampValue
-	if err := tx.QueryRowContext(ctx, query, alias).Scan(&room.ID, &room.Alias, &room.Status, &created); err != nil {
+	if err := tx.QueryRowContext(ctx, query, alias).Scan(&room.ID, &room.Alias, &room.Status, &created, &room.AdmissionLocked); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Room{}, ErrRoomNotFound
 		}
@@ -104,7 +105,7 @@ func (s *Rooms) account(ctx context.Context, db queryer, alias string, token acc
 	var created, expiry timestampValue
 	var policy []byte
 	const query = `
-SELECT r.id,r.alias,r.status,r.created_at,s.id,p.id,p.display_name,CASE WHEN s.delegated THEN 'delegated_reviewer' ELSE p.role END,s.expires_at,d.content,
+SELECT r.id,r.alias,r.status,r.created_at,r.admission_locked,s.id,p.id,p.display_name,CASE WHEN s.delegated THEN 'delegated_reviewer' ELSE p.role END,s.expires_at,d.content,
        d.language,d.revision,d.event_seq,policy.policy_json
 FROM rooms r JOIN sessions s ON s.room_id=r.id
 JOIN participants p ON p.room_id=r.id AND p.id=s.participant_id
@@ -112,7 +113,7 @@ JOIN document_heads d ON d.room_id=r.id
 JOIN room_settings policy ON policy.room_id=r.id
 WHERE r.alias=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>$3`
 	err := db.QueryRowContext(ctx, query, alias, token[:], s.timestamp(time.Now())).Scan(
-		&result.Room.ID, &result.Room.Alias, &result.Room.Status, &created, &result.Session.ID,
+		&result.Room.ID, &result.Room.Alias, &result.Room.Status, &created, &result.Room.AdmissionLocked, &result.Session.ID,
 		&result.Session.ParticipantID, &result.Session.DisplayName, &result.Session.Role, &expiry,
 		&result.Document.Text, &result.Document.Language, &result.Document.Revision, &result.Document.EventSeq, &policy)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -148,10 +149,8 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 		if err := checkGrant(ctx, tx, room.ID, *in.Reviewer); err != nil {
 			return Joined{}, err
 		}
-	} else if !open {
-		return Joined{}, access.ErrRoomClosed
 	}
-	session, issued, err := s.joinSession(ctx, tx, room, in, role)
+	session, issued, renewed, err := s.joinSession(ctx, tx, room, in, role)
 	if err != nil {
 		return Joined{}, err
 	}
@@ -163,7 +162,7 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 	if err := tx.Commit(); err != nil {
 		return Joined{}, fmt.Errorf("commit room entry: %w", err)
 	}
-	return Joined{Room: room, Session: session, Issued: issued}, nil
+	return Joined{Room: room, Session: session, Issued: issued, Renewed: renewed}, nil
 }
 
 func checkGrant(ctx context.Context, tx *sql.Tx, roomID string, digest access.Digest) error {
@@ -178,36 +177,65 @@ func checkGrant(ctx context.Context, tx *sql.Tx, roomID string, digest access.Di
 	return nil
 }
 
-func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role) (access.Session, bool, error) {
+func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role) (access.Session, bool, bool, error) {
 	if in.Previous != nil {
 		account, err := s.account(ctx, tx, room.Alias, *in.Previous)
 		switch {
 		case err == nil:
-			session := account.Session
-			if role == access.Reviewer && session.Role == access.Participant {
-				if _, err := tx.ExecContext(ctx, "UPDATE participants SET role='reviewer' WHERE room_id=$1 AND id=$2", room.ID, session.ParticipantID); err != nil {
-					return access.Session{}, false, fmt.Errorf("promote participant: %w", err)
-				}
-				session.Role = role
-				session.Rights = role.Rights(room.Status == access.OpenStatus)
+			if role == access.Participant && room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
+				return access.Session{}, false, false, access.ErrRoomClosed
 			}
-			return session, false, nil
+			if role != access.Reviewer || account.Session.Role != access.Participant {
+				return account.Session, false, false, nil
+			}
+			session, err := s.promoteSession(ctx, tx, account)
+			return session, false, true, err
 		case !errors.Is(err, access.ErrSessionRequired):
-			return access.Session{}, false, err
+			return access.Session{}, false, false, err
+		}
+	}
+	if role == access.Participant {
+		if room.Status == access.ClosedStatus {
+			return access.Session{}, false, false, access.ErrRoomClosed
+		}
+		if room.AdmissionLocked {
+			return access.Session{}, false, false, access.ErrAdmissionLocked
 		}
 	}
 	if in.DisplayName == "" {
-		return access.Session{}, false, access.ErrDisplayNameRequired
+		return access.Session{}, false, false, access.ErrDisplayNameRequired
 	}
 	session, err := s.insertSession(ctx, tx, room, in, role)
-	return session, true, err
+	return session, true, false, err
+}
+
+func (s *Rooms) promoteSession(ctx context.Context, tx *sql.Tx, account RoomAccess) (access.Session, error) {
+	session := account.Session
+	if _, err := tx.ExecContext(ctx, "UPDATE participants SET role='reviewer' WHERE room_id=$1 AND id=$2", account.Room.ID, session.ParticipantID); err != nil {
+		return access.Session{}, fmt.Errorf("promote participant: %w", err)
+	}
+	session.ExpiresAt = time.Now().UTC().Truncate(time.Microsecond).Add(account.Policy.EffectiveSessionTTL())
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET expires_at=$1 WHERE id=$2", s.timestamp(session.ExpiresAt), session.ID); err != nil {
+		return access.Session{}, fmt.Errorf("renew reviewer session: %w", err)
+	}
+	session.Role = access.Reviewer
+	session.Rights = session.Role.Rights(account.Room.Status == access.OpenStatus)
+	return session, nil
 }
 
 func (s *Rooms) insertSession(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role) (access.Session, error) {
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, "SELECT policy_json FROM room_settings WHERE room_id=$1", room.ID).Scan(&raw); err != nil {
+		return access.Session{}, fmt.Errorf("read session lifetime policy: %w", err)
+	}
+	var policy settings.Policy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return access.Session{}, fmt.Errorf("decode session lifetime policy: %w", err)
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	session := access.Session{
 		ID: newUUID(now), ParticipantID: newUUID(now), DisplayName: in.DisplayName, Role: role,
-		ExpiresAt: now.Add(access.SessionLifetime), Rights: role.Rights(room.Status == access.OpenStatus),
+		ExpiresAt: now.Add(policy.EffectiveSessionTTL()), Rights: role.Rights(room.Status == access.OpenStatus),
 	}
 	created := s.timestamp(now)
 	if _, err := tx.ExecContext(ctx, `
@@ -222,6 +250,28 @@ VALUES($1,$2,$3,$4,$5,$6)`, session.ID, room.ID, session.ParticipantID, in.Token
 		return access.Session{}, fmt.Errorf("insert room session: %w", err)
 	}
 	return session, nil
+}
+
+func (s *Rooms) SetAdmission(ctx context.Context, actor collaboration.Actor, locked bool) error {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	account, err := s.writeAccount(ctx, tx, actor)
+	if err != nil {
+		return err
+	}
+	if account.Session.Role != access.Reviewer {
+		return access.ErrReviewerRequired
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE rooms SET admission_locked=$1 WHERE id=$2", locked, account.Room.ID); err != nil {
+		return fmt.Errorf("set room admission: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit room admission: %w", err)
+	}
+	return nil
 }
 
 func (s *Rooms) touchRoom(ctx context.Context, tx *sql.Tx, id string) error {

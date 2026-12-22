@@ -106,11 +106,12 @@ type Event struct {
 }
 
 type SyncPage struct {
-	Events       []Event `json:"events"`
-	NextEventSeq int64   `json:"next_event_seq"`
-	HeadRevision int64   `json:"head_revision"`
-	HeadEventSeq int64   `json:"head_event_seq"`
-	HasMore      bool    `json:"has_more"`
+	TrackConnection bool    `json:"-"`
+	Events          []Event `json:"events"`
+	NextEventSeq    int64   `json:"next_event_seq"`
+	HeadRevision    int64   `json:"head_revision"`
+	HeadEventSeq    int64   `json:"head_event_seq"`
+	HasMore         bool    `json:"has_more"`
 }
 
 type Document struct {
