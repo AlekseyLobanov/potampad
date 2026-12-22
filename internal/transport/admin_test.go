@@ -23,7 +23,7 @@ func TestAdminScopes(t *testing.T) {
 	call(http.MethodPost, adminSessionPath, `{"token":"wrong"}`, http.StatusUnauthorized, nil)
 	session := call(http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, http.StatusOK, nil)
 	sessionCookie := responseCookie(t, session)
-	if sessionCookie.Name != adminCookie || sessionCookie.Path != adminPath || !sessionCookie.HttpOnly ||
+	if sessionCookie.Name != adminCookie || sessionCookie.Path != adminCookiePath || !sessionCookie.HttpOnly ||
 		!sessionCookie.Secure || strings.Contains(session.Body.String(), cfg.Admin.Token) {
 		t.Fatal("administrator session leaked its token or had the wrong cookie scope")
 	}

@@ -95,6 +95,9 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 		if administrator != nil {
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
 			maps.Copy(handlers, adminHandlers.handlers())
+			management := &managementHTTP{adminHTTP: &adminHandlers}
+			maps.Copy(handlers, management.handlers())
+			r.Use(management.middleware)
 		}
 	}
 	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
@@ -219,6 +222,12 @@ func plannedRoutes() []route {
 		{http.MethodGet, "/api/v1/rooms/:alias/history/diff"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/analytics"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/export"},
+		{http.MethodGet, apiTokensPath},
+		{http.MethodPost, apiTokensPath},
+		{http.MethodPatch, apiTokensPath + "/:id"},
+		{http.MethodDelete, apiTokensPath + "/:id"},
+		{http.MethodGet, managementSettingsPath},
+		{http.MethodPost, managementReviewerPath},
 		{http.MethodPost, adminSessionPath},
 		{http.MethodGet, adminSessionPath},
 		{http.MethodDelete, adminSessionPath},

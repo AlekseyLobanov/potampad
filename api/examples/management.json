@@ -1,0 +1,54 @@
+{
+  "create_api_token_request": {
+    "label": "Classroom operator",
+    "expires_at": null
+  },
+  "create_api_token_response": {
+    "id": "019b46f0-0000-7000-8000-000000000001",
+    "label": "Classroom operator",
+    "created_at": "2026-12-22T12:00:00Z",
+    "last_used_at": null,
+    "expires_at": null,
+    "disabled_at": null,
+    "secret": "api_AAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "list_api_tokens_response": {
+    "items": [
+      {
+        "id": "019b46f0-0000-7000-8000-000000000001",
+        "label": "Classroom operator",
+        "created_at": "2026-12-22T12:00:00Z",
+        "last_used_at": "2026-12-22T12:05:00Z",
+        "expires_at": null,
+        "disabled_at": null
+      }
+    ],
+    "next_cursor": null
+  },
+  "disable_api_token_request": {
+    "disabled": true
+  },
+  "disable_api_token_response": {
+    "id": "019b46f0-0000-7000-8000-000000000001",
+    "disabled": true
+  },
+  "management_settings_response": {
+    "values": {
+      "code_execution.preload_mode": "lazy",
+      "code_execution.preload_timeout": 30000,
+      "code_execution.preload_retries": 1
+    }
+  },
+  "reviewer_link_response": {
+    "reviewer_secret": "23456789abcdefghijkmn",
+    "reviewer_url": "/r/classroom-example#reviewer=23456789abcdefghijkmn"
+  },
+  "invalid_api_token_response": {
+    "error": {
+      "code": "invalid_token",
+      "message": "A valid API token is required",
+      "details": {}
+    },
+    "request_id": "synthetic-management-request"
+  }
+}
