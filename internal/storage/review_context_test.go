@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"testing"
@@ -117,6 +116,7 @@ func getContextCut(t *testing.T, store *Rooms, actor collaboration.Actor, event,
 }
 
 func TestReviewContextConcurrentWrites(t *testing.T) {
+	requireSQLiteTestGate(t)
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			ctx := t.Context()
@@ -185,41 +185,19 @@ func startConcurrentContextGap(t *testing.T, store *Rooms, alias string) (string
 
 func cancelSQLiteContextRead(t *testing.T, db *sql.DB, writeWhileReading func()) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	lease, err := db.Conn(ctx)
+	lease, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = lease.Close() }()
-	ready, release := make(chan error, 1), make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- lease.Raw(func(raw any) error {
-			conn := raw.(sqliteQueryConnection)
-			// Pause after SQLite opened its cursor but before handing it to database/sql.
-			_, err := sqliteQueryRows(ctx, func(stepCtx context.Context) (driver.Rows, error) {
-				rows, err := conn.sqliteConnection.QueryContext(stepCtx, "SELECT id FROM review_intervals", nil)
-				ready <- err
-				<-release
-				if err != nil {
-					return nil, fmt.Errorf("open context interval cursor: %w", err)
-				}
-				return rows, nil
-			})
-			return err
-		})
-	}()
-	if err := <-ready; err != nil {
-		close(release)
-		t.Fatal(err)
-	}
-	writeWhileReading()
-	cancel()
-	close(release)
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected cancelled cursor handoff, got %v", err)
-	}
+	cancelSQLiteAtGate(t, func(ctx context.Context, gate string) error {
+		var id string
+		if err := lease.QueryRowContext(ctx, `
+SELECT id FROM review_intervals WHERE potampad_query_gate($1) = 0`, gate).Scan(&id); err != nil {
+			return fmt.Errorf("scan cancelled interval read: %w", err)
+		}
+		return nil
+	}, writeWhileReading, true)
 	// Reuse the affected connection for the next writes and reads.
 	db.SetMaxIdleConns(0)
 	db.SetMaxOpenConns(1)

@@ -14,7 +14,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	_ "github.com/jackc/pgx/v5/stdlib" // Register the PostgreSQL database/sql driver.
 	"github.com/pressly/goose/v3"
-	"modernc.org/sqlite"
+	_ "modernc.org/sqlite" // Register the SQLite database/sql driver.
 )
 
 const (
@@ -43,7 +43,10 @@ func openDB(cfg config.Database, readOnly bool) (*sql.DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		db := sql.OpenDB(sqliteConnector{dsn: dsn, base: new(sqlite.Driver)})
+		db, err := sql.Open(sqliteDriver, dsn)
+		if err != nil {
+			return nil, errDatabase
+		}
 		db.SetMaxOpenConns(sqliteMaxConnections)
 		return db, nil
 	}
