@@ -76,8 +76,8 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 	if err != nil {
 		return err
 	}
-	if q.After != 0 && (q.Through == nil || q.ThroughReview == nil) {
-		return collaboration.ErrInvalidCursor
+	if err := parseReviewAnchor(c, q); err != nil {
+		return err
 	}
 	q.Detail = c.DefaultQuery("detail", "episodes")
 	switch q.Detail {
@@ -110,6 +110,17 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 	default:
 		return collaboration.ErrInvalidRequest
 	}
+}
+
+func parseReviewAnchor(c *gin.Context, q *history.Query) error {
+	q.AnchorItem = c.Query("anchor_item")
+	if (q.After != 0 || q.AnchorItem != "") && (q.Through == nil || q.ThroughReview == nil) {
+		return collaboration.ErrInvalidCursor
+	}
+	if len(q.AnchorItem) > 128 || (q.After != 0 && q.AnchorItem != "") {
+		return collaboration.ErrInvalidCursor
+	}
+	return nil
 }
 
 func parseFeedQuery(c *gin.Context, q *history.Query) error {

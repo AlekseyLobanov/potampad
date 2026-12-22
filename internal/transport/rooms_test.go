@@ -352,6 +352,9 @@ func TestReviewAndAdmissionEndpoints(t *testing.T) {
 		{"POST", "/join", `{}`, guest, 200},
 		{"POST", "/history/notes", `{"text":"First","revision":0}`, guest, 403},
 		{"GET", "/history/list", "", guest, 403},
+		{"GET", "/history/list?anchor_item=1", "", owner, 400},
+		{"GET", "/history/list?anchor_item=1&after_item=1&through_event_seq=0&through_review_seq=0", "", owner, 400},
+		{"GET", "/history/list?anchor_item=1&through_event_seq=1&through_review_seq=0", "", owner, 200},
 		{"GET", "/history/review", "", owner, 200},
 		{"POST", "/review-context", `{"client_id":"unknown","sequence":1}`, guest, 403},
 	} {

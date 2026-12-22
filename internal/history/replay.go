@@ -44,6 +44,7 @@ type Query struct {
 	After, Revision, FromRevision   int64
 	Through, AtEvent, ThroughReview *int64
 	Detail, Filter, Author          string
+	AnchorItem                      string
 	Limit, MaxPoints                int
 	Start, End                      *time.Time
 }

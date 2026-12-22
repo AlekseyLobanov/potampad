@@ -3126,7 +3126,7 @@
     "/api/v1/rooms/{alias}/history/list": {
       "get": {
         "operationId": "reviewHistoryList",
-        "summary": "Read the newest items from a fixed reviewer cut",
+        "summary": "Read the newest items or a window around an item from a fixed reviewer cut",
         "parameters": [
           {
             "name": "alias",
@@ -3159,6 +3159,12 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "anchor_item",
+            "in": "query",
+            "description": "Locate an item on the pinned, filtered list and return a window around it. Use the first revision for edits, the ID for runs and intervals, note-<id> for notes, or note_change-<review_seq> for edited notes. Requires both sequence bounds and cannot be combined with a nonzero after_item.",
+            "schema": { "type": "string", "maxLength": 128 }
           },
           {
             "name": "limit",
@@ -3227,7 +3233,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Read the newest items from a fixed reviewer cut",
+            "description": "Read the newest items or a window around an item from a fixed reviewer cut",
             "content": {
               "application/json": {
                 "schema": {
@@ -7587,6 +7593,10 @@
       "ReviewListPage": {
         "type": "object",
         "properties": {
+          "anchor_found": {
+            "type": "boolean",
+            "description": "True when the requested item or its regrouped edit was located. A missing anchor returns an empty page."
+          },
           "through_event_seq": {
             "type": "integer",
             "minimum": 0

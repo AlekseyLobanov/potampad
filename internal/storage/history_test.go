@@ -296,3 +296,63 @@ func TestTimelineWithoutSubstantiveEdits(t *testing.T) {
 		t.Fatalf("first substantive edit: %+v", data)
 	}
 }
+
+func TestReviewListWindowAtPinnedCut(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			in := roomInput("review-window-" + newUUID(time.Now()))
+			if _, err := store.Create(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			actor := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+			_, client, err := store.Bootstrap(t.Context(), actor.Alias, actor.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := editRequest(client, `[[0,"a"]]`)
+			for range 12 {
+				input.Updates = append(input.Updates, collaboration.Edit{Changes: []byte(`[[1,"a"]]`), InputKind: "typing"})
+			}
+			if _, err := collaboration.NewService(store).PushBatch(t.Context(), actor, input); err != nil {
+				t.Fatal(err)
+			}
+			read := func(query history.Query) ReviewPage {
+				t.Helper()
+				raw, err := store.ReviewHistory(t.Context(), actor, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw.(ReviewPage)
+			}
+			checkReviewListWindow(t, read)
+		})
+	}
+}
+
+func checkReviewListWindow(t *testing.T, read func(history.Query) ReviewPage) {
+	t.Helper()
+	query := history.Query{View: history.ReviewListView, Detail: "revisions", Limit: 5}
+	first := read(query)
+	query.Through, query.ThroughReview = &first.Event, &first.Review
+	query.AnchorItem = "4"
+	window := read(query)
+	if !window.AnchorFound || window.Next != 12 || !window.HasMore || len(window.Items) != 5 || window.Items[2].Revision.Number != 4 {
+		t.Fatalf("unexpected anchored page: %+v", window)
+	}
+	query.AnchorItem, query.After = "", window.Next
+	older := read(query)
+	if older.HasMore || len(older.Items) != 1 || older.Items[0].Revision.Number != 1 {
+		t.Fatalf("unexpected older page: %+v", older)
+	}
+	query.AnchorItem, query.After = "4", 0
+	query.Author = "another-author"
+	if missing := read(query); missing.AnchorFound || len(missing.Items) != 0 {
+		t.Fatalf("anchor should respect the author filter: %+v", missing)
+	}
+	query.Author, query.Detail = "", "episodes"
+	grouped := read(query)
+	if !grouped.AnchorFound || len(grouped.Items) != 1 || grouped.Items[0].Episode.FirstRevision != 1 {
+		t.Fatalf("anchor should follow the containing episode: %+v", grouped)
+	}
+}

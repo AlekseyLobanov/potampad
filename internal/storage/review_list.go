@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
@@ -36,11 +37,12 @@ type ReviewItem struct {
 }
 
 type ReviewPage struct {
-	Event   int64        `json:"through_event_seq"`
-	Review  int64        `json:"through_review_seq"`
-	Items   []ReviewItem `json:"items"`
-	Next    int64        `json:"next"`
-	HasMore bool         `json:"has_more"`
+	Event       int64        `json:"through_event_seq"`
+	Review      int64        `json:"through_review_seq"`
+	Items       []ReviewItem `json:"items"`
+	Next        int64        `json:"next"`
+	HasMore     bool         `json:"has_more"`
+	AnchorFound bool         `json:"anchor_found,omitempty"`
 }
 
 func nextReviewSeq(ctx context.Context, tx *sql.Tx, roomID string) (int64, error) {
@@ -84,6 +86,14 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 			(q.Filter == history.ReviewFilterNotes && (item.Kind == feedNote || item.Kind == feedNoteChange))
 		return !matchesKind || (q.Author != "" && item.author != q.Author)
 	})
+	if q.AnchorItem != "" {
+		index := reviewAnchorIndex(items, q.AnchorItem)
+		if index < 0 {
+			return page, nil
+		}
+		page.AnchorFound = true
+		q.After = int64(max(0, len(items)-1-index-q.Limit/2))
+	}
 	if q.After > int64(len(items)) || q.After < 0 {
 		return page, collaboration.ErrInvalidCursor
 	}
@@ -97,6 +107,42 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		return page, err
 	}
 	return page, projectListAuthors(ctx, tx, cut.state.Room.ID, page.Items)
+}
+
+func reviewAnchorIndex(items []ReviewItem, key string) int {
+	index := slices.IndexFunc(items, func(item ReviewItem) bool {
+		switch {
+		case item.Run != nil:
+			return item.Run.RunID == key
+		case item.Interval != nil:
+			return item.Interval.ID == key
+		case item.Note != nil && item.Kind == feedNote:
+			return "note-"+item.Note.ID == key
+		case item.Note != nil:
+			return "note_change-"+strconv.FormatInt(item.Note.Seq, 10) == key
+		}
+		return false
+	})
+	if index >= 0 {
+		return index
+	}
+	revision, err := strconv.ParseInt(key, 10, 64)
+	if err != nil || revision <= 0 {
+		return -1
+	}
+	return slices.IndexFunc(items, func(item ReviewItem) bool {
+		switch {
+		case item.Revision != nil:
+			return item.Revision.Number == revision
+		case item.Group != nil:
+			return item.Group.FirstRevision <= revision && revision <= item.Group.LastRevision
+		case item.Open != nil:
+			return item.Open.FirstRevision <= revision && revision <= item.Open.LastRevision
+		case item.Episode != nil:
+			return item.Episode.FirstRevision <= revision && revision <= item.Episode.LastRevision
+		}
+		return false
+	})
 }
 
 func reviewListItems(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) ([]ReviewItem, error) {
