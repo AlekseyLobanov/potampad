@@ -39,6 +39,8 @@ const (
 const bearerSession = "bearer"
 
 type repository interface {
+	ReviewerMetadata(context.Context, collaboration.Actor) (storage.RoomMetadata, error)
+	PatchReviewerMetadata(context.Context, collaboration.Actor, storage.MetadataPatch) (storage.RoomMetadata, error)
 	SetExecution(context.Context, collaboration.Actor, storage.SetExecutionRequest) (storage.SetExecutionReply, error)
 	StartRun(context.Context, collaboration.Actor, storage.StartRunRequest) (storage.StartRunReply, error)
 	FinishRun(context.Context, collaboration.Actor, string, storage.FinishRunRequest) (storage.RunTerminalReply, error)

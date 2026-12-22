@@ -14,6 +14,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
 func TestRouteParity(t *testing.T) {
@@ -198,6 +199,34 @@ func checkNestedOpenAPI30Schemas(t *testing.T, path string, schema map[string]an
 		children, _ := schema[key].([]any)
 		for i, child := range children {
 			checkOpenAPI30Schema(t, path+"/"+key+"/"+strconv.Itoa(i), child)
+		}
+	}
+}
+
+func TestClassroomExamples(t *testing.T) {
+	var examples struct {
+		Group      storage.GroupInput       `json:"group_create"`
+		Room       storage.ManagedRoomInput `json:"room_create"`
+		Metadata   storage.RoomMetadata     `json:"metadata"`
+		Patch      storage.MetadataPatch    `json:"metadata_patch"`
+		GroupPatch storage.GroupPatch       `json:"group_patch"`
+		Summary    storage.GroupSummary     `json:"group_summary"`
+		Key        string                   `json:"idempotency_key"`
+	}
+	loadJSON(t, "../../api/examples/classroom.json", &examples)
+	if examples.Group.Title == "" || examples.Room.GroupID == nil || examples.Room.Content != "print('😀')\n" || examples.Room.BeginAt == nil || examples.Room.EndAt == nil || !examples.Room.BeginAt.Before(*examples.Room.EndAt) {
+		t.Fatal("invalid classroom creation examples")
+	}
+	if examples.Metadata.Version != 1 || examples.Patch.ExpectedVersion != 1 || examples.Patch.Notes == nil || !examples.GroupPatch.ExpiresAt.Set || examples.GroupPatch.ExpiresAt.Value != nil || examples.Summary.Total != 1 || !validBrowserID(examples.Key) {
+		t.Fatal("invalid classroom metadata examples")
+	}
+	var schema struct {
+		Components struct{ Schemas map[string]json.RawMessage }
+	}
+	loadJSON(t, "../../api/openapi.json", &schema)
+	for _, name := range []string{"ClassroomMetadata", "ClassroomMetadataPatch", "ClassroomGroup", "ClassroomGroupCreate", "ClassroomGroupPatch", "ClassroomGroupPage", "ClassroomGroupSummary", "ManagedRoom", "ManagedRoomCreate", "ManagedRoomPage", "ManagedRoomSummary"} {
+		if len(schema.Components.Schemas[name]) == 0 {
+			t.Errorf("missing classroom schema %s", name)
 		}
 	}
 }

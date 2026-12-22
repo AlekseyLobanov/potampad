@@ -3969,6 +3969,1317 @@
           }
         ]
       }
+    },
+    "/api/v1/manage/groups": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomGroupPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listClassroomGroups",
+        "summary": "listClassroomGroups",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/apiTokenLimit"
+          },
+          {
+            "$ref": "#/components/parameters/apiTokenCursor"
+          }
+        ]
+      },
+      "post": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomGroup"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createClassroomGroup",
+        "summary": "createClassroomGroup",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Scoped to authenticated principal, method, and path. Same key with changed canonical body returns 409 idempotency_conflict."
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassroomGroupCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/groups/{id}": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomGroup"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getClassroomGroup",
+        "summary": "getClassroomGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomGroup"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "patchClassroomGroup",
+        "summary": "patchClassroomGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassroomGroupPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/groups/{id}/rooms": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedRoomPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listClassroomGroupRooms",
+        "summary": "listClassroomGroupRooms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/apiTokenLimit"
+          },
+          {
+            "$ref": "#/components/parameters/apiTokenCursor"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "waiting",
+                "running",
+                "closed"
+              ]
+            }
+          },
+          {
+            "name": "alias",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/manage/groups/{id}/summary": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomGroupSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getClassroomGroupSummary",
+        "summary": "getClassroomGroupSummary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/manage/rooms": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedRoomPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listManagedRooms",
+        "summary": "listManagedRooms",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/apiTokenLimit"
+          },
+          {
+            "$ref": "#/components/parameters/apiTokenCursor"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "waiting",
+                "running",
+                "closed"
+              ]
+            }
+          },
+          {
+            "name": "alias",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "post": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "201": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedRoom"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createManagedRoom",
+        "summary": "createManagedRoom",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Scoped to authenticated principal, method, and path. Same key with changed canonical body returns 409 idempotency_conflict."
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManagedRoomCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/rooms/{id}": {
+      "get": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedRoom"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getManagedRoom",
+        "summary": "getManagedRoom",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "patchManagedRoomMetadata",
+        "summary": "patchManagedRoomMetadata",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassroomMetadataPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/metadata": {
+      "get": {
+        "description": "Reviewer-only private metadata; delegates can read but cannot patch. Available after close. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. No-store. Ordinary rooms start with empty title/notes and version 0.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getPrivateRoomMetadata",
+        "summary": "getPrivateRoomMetadata",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/alias"
+          }
+        ]
+      },
+      "patch": {
+        "description": "Reviewer-only private metadata; delegates can read but cannot patch. Available after close. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. No-store. Ordinary rooms start with empty title/notes and version 0.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassroomMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "patchPrivateRoomMetadata",
+        "summary": "patchPrivateRoomMetadata",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/alias"
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassroomMetadataPatch"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8407,6 +9718,436 @@
             "description": "Effective editable defaults only. No configuration credentials, network settings or source metadata."
           }
         }
+      },
+      "ClassroomMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "title",
+          "notes",
+          "version"
+        ]
+      },
+      "ClassroomMetadataPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "description": "At least title or notes is required. Metadata is independent of the event journal, including after closure."
+      },
+      "ClassroomGroupCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "ClassroomGroupPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "description": "Omitted expires_at is unchanged; null removes expiry. Requires current version >=1."
+      },
+      "ClassroomGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "title",
+          "notes",
+          "version",
+          "id",
+          "created_at",
+          "expires_at"
+        ]
+      },
+      "ManagedRoomCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "begin_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "time_limit_ms": {
+            "type": "integer",
+            "nullable": true,
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 31536000000
+          },
+          "max_users": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1
+          },
+          "language": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string",
+            "description": "Canonical LF UTF-8, no NUL or CR; effective max_document_bytes limit applies"
+          },
+          "runtime": {
+            "type": "string"
+          },
+          "prelude": {
+            "type": "string"
+          },
+          "postlude": {
+            "type": "string"
+          }
+        },
+        "description": "Create one room. Window edges must both be null/omitted or begin_at < end_at. max_users cannot exceed effective max_participants. Nonempty runtime/prelude/postlude currently return 409 runtime_unavailable until runtime assignment support is enabled. Content is stored at revision 0 without attributing an insertion."
+      },
+      "ManagedRoomSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "first_join_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "last_edit_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "deadline_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "closed_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "close_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "active_seats": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "run_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "first_join_at",
+          "last_edit_at",
+          "deadline_at",
+          "closed_at",
+          "close_reason",
+          "participant_count",
+          "active_seats",
+          "revision",
+          "run_count",
+          "size_bytes"
+        ]
+      },
+      "ManagedRoom": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "description": "Private UTF-8 text, at most 16384 bytes"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "room_url": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "waiting",
+              "running",
+              "closed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "begin_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "time_limit_ms": {
+            "type": "integer",
+            "nullable": true,
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 31536000000
+          },
+          "max_users": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1
+          },
+          "effective_policy": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ManagedRoomSummary"
+          }
+        },
+        "required": [
+          "title",
+          "notes",
+          "version",
+          "id",
+          "alias",
+          "room_url",
+          "group_id",
+          "status",
+          "created_at",
+          "begin_at",
+          "end_at",
+          "time_limit_ms",
+          "max_users",
+          "effective_policy",
+          "summary"
+        ]
+      },
+      "ClassroomGroupSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "statuses": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "close_reasons": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "total",
+          "statuses",
+          "close_reasons"
+        ]
+      },
+      "ClassroomGroupPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassroomGroup"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
+      "ManagedRoomPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManagedRoom"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
       }
     }
   }

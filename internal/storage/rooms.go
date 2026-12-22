@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
@@ -201,20 +203,40 @@ INSERT INTO reviewer_grants(room_id,secret_hash,created_at) VALUES($1,$2,$3)`, r
 }
 
 func (s *Rooms) initializeDocument(ctx context.Context, tx *sql.Tx, room Room, language string) error {
+	return s.initializeRoomDocument(ctx, tx, room, language, "")
+}
+
+func documentTotals(text string) editTotals {
+	var totals editTotals
+	for _, r := range text {
+		totals.units += utf16.RuneLen(r)
+	}
+	totals.chars = utf8.RuneCountInString(text)
+	totals.bytes = len(text)
+	totals.lines = strings.Count(text, "\n") + 1
+	return totals
+}
+
+func (s *Rooms) initializeRoomDocument(ctx context.Context, tx *sql.Tx, room Room, language, content string) error {
 	now := s.timestamp(room.CreatedAt)
+	totals := documentTotals(content)
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO document_heads(room_id,revision,event_seq,content,language,length_utf16,char_count,size_bytes,line_count)
-VALUES($1,0,1,'',$2,0,0,0,1)`, room.ID, language); err != nil {
+VALUES($1,0,1,$3,$2,$4,$5,$6,$7)`, room.ID, language, content, totals.units, totals.chars, totals.bytes, totals.lines); err != nil {
 		return fmt.Errorf("insert document head: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,0,'',$2)`, room.ID, now); err != nil {
+INSERT INTO snapshots(room_id,revision,content,created_at) VALUES($1,0,$3,$2)`, room.ID, now, content); err != nil {
 		return fmt.Errorf("insert initial snapshot: %w", err)
 	}
 	event, _ := json.Marshal(map[string]string{"initial_language": language})
+	var participant, role any
+	if room.ReviewerID != "" {
+		participant, role = room.ReviewerID, "reviewer"
+	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO room_events(room_id,seq,event_type,participant_id,actor_role_at_event,recorded_at,payload)
-VALUES($1,1,'room.created',$2,'reviewer',$3,$4)`, room.ID, room.ReviewerID, now, string(event)); err != nil {
+VALUES($1,1,'room.created',$2,$5,$3,$4)`, room.ID, participant, now, string(event), role); err != nil {
 		return fmt.Errorf("insert room creation event: %w", err)
 	}
 	return nil

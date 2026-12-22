@@ -97,6 +97,7 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 			maps.Copy(handlers, adminHandlers.handlers())
 			management := &managementHTTP{adminHTTP: &adminHandlers}
 			maps.Copy(handlers, management.handlers())
+			maps.Copy(handlers, management.classroomHandlers())
 			r.Use(management.middleware)
 		}
 	}
@@ -228,6 +229,18 @@ func plannedRoutes() []route {
 		{http.MethodDelete, apiTokensPath + "/:id"},
 		{http.MethodGet, managementSettingsPath},
 		{http.MethodPost, managementReviewerPath},
+		{http.MethodGet, managementGroupsPath},
+		{http.MethodPost, managementGroupsPath},
+		{http.MethodGet, managementGroupsPath + "/:id"},
+		{http.MethodPatch, managementGroupsPath + "/:id"},
+		{http.MethodGet, managementGroupsPath + "/:id/rooms"},
+		{http.MethodGet, managementGroupsPath + "/:id/summary"},
+		{http.MethodGet, managementRoomsPath},
+		{http.MethodPost, managementRoomsPath},
+		{http.MethodGet, managementRoomsPath + "/:id"},
+		{http.MethodPatch, managementRoomsPath + "/:id"},
+		{http.MethodGet, reviewerMetadataPath},
+		{http.MethodPatch, reviewerMetadataPath},
 		{http.MethodPost, adminSessionPath},
 		{http.MethodGet, adminSessionPath},
 		{http.MethodDelete, adminSessionPath},

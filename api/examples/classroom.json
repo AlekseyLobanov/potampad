@@ -1,0 +1,20 @@
+{
+  "group_create": {"title":"Synthetic exam","notes":"Private operator notes","expires_at":null},
+  "room_create": {
+    "group_id":"019b3f00-0000-7000-8000-000000000001",
+    "title":"Variant 😀",
+    "notes":"Private reviewer notes",
+    "begin_at":"2027-01-15T07:00:00Z",
+    "end_at":"2027-01-15T08:00:00Z",
+    "time_limit_ms":1800000,
+    "max_users":1,
+    "language":"python",
+    "content":"print('😀')\n"
+  },
+  "metadata":{"title":"Variant 😀","notes":"Private reviewer notes","version":1},
+  "metadata_patch":{"expected_version":1,"notes":"Updated after close"},
+  "group_patch":{"expected_version":1,"expires_at":null},
+  "group_summary":{"total":1,"statuses":{"scheduled":1,"waiting":0,"running":0,"closed":0},"close_reasons":{}},
+  "idempotency_key":"019b3f00-0000-7000-8000-000000000002",
+  "runtime_unavailable":{"error":{"code":"runtime_unavailable","message":"Conflict","details":{}}}
+}

@@ -1,0 +1,88 @@
+package admin
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
+)
+
+func (s *Service) CreateManagedRoom(ctx context.Context, p storage.Principal, key string, in storage.ManagedRoomInput) (storage.ManagedRoom, error) {
+	in.ResolvePolicy = func(overrides settings.Overrides) (settings.Policy, error) {
+		cfg, err := s.resolve(overrides)
+		if err != nil {
+			return settings.Policy{}, fmt.Errorf("resolve managed defaults: %w", err)
+		}
+		return cfg.RoomDefaults, nil
+	}
+	room, err := s.repo.CreateManagedRoom(ctx, p, key, in)
+	if err != nil {
+		return storage.ManagedRoom{}, fmt.Errorf("create managed room: %w", err)
+	}
+	return room, nil
+}
+
+func (s *Service) CreateRoomGroup(ctx context.Context, p storage.Principal, key string, in storage.GroupInput) (storage.RoomGroup, error) {
+	group, err := s.repo.CreateRoomGroup(ctx, p, key, in)
+	if err != nil {
+		return storage.RoomGroup{}, fmt.Errorf("create room group: %w", err)
+	}
+	return group, nil
+}
+
+func (s *Service) GetRoomGroup(ctx context.Context, id string) (storage.RoomGroup, error) {
+	group, err := s.repo.GetRoomGroup(ctx, id)
+	if err != nil {
+		return storage.RoomGroup{}, fmt.Errorf("get room group: %w", err)
+	}
+	return group, nil
+}
+
+func (s *Service) PatchRoomGroup(ctx context.Context, p storage.Principal, id string, in storage.GroupPatch) (storage.RoomGroup, error) {
+	group, err := s.repo.PatchRoomGroup(ctx, p, id, in)
+	if err != nil {
+		return storage.RoomGroup{}, fmt.Errorf("patch room group: %w", err)
+	}
+	return group, nil
+}
+
+func (s *Service) ListRoomGroups(ctx context.Context, page storage.ClassroomPage) ([]storage.RoomGroup, error) {
+	groups, err := s.repo.ListRoomGroups(ctx, page)
+	if err != nil {
+		return nil, fmt.Errorf("list room groups: %w", err)
+	}
+	return groups, nil
+}
+
+func (s *Service) GetManagedRoom(ctx context.Context, id string) (storage.ManagedRoom, error) {
+	room, err := s.repo.GetManagedRoom(ctx, id)
+	if err != nil {
+		return storage.ManagedRoom{}, fmt.Errorf("get managed room: %w", err)
+	}
+	return room, nil
+}
+
+func (s *Service) ListManagedRooms(ctx context.Context, page storage.ClassroomPage) ([]storage.ManagedRoom, error) {
+	rooms, err := s.repo.ListManagedRooms(ctx, page)
+	if err != nil {
+		return nil, fmt.Errorf("list managed rooms: %w", err)
+	}
+	return rooms, nil
+}
+
+func (s *Service) PatchManagedMetadata(ctx context.Context, p storage.Principal, id string, in storage.MetadataPatch) (storage.RoomMetadata, error) {
+	metadata, err := s.repo.PatchManagedMetadata(ctx, p, id, in)
+	if err != nil {
+		return storage.RoomMetadata{}, fmt.Errorf("patch managed metadata: %w", err)
+	}
+	return metadata, nil
+}
+
+func (s *Service) RoomGroupSummary(ctx context.Context, id string) (storage.GroupSummary, error) {
+	summary, err := s.repo.RoomGroupSummary(ctx, id)
+	if err != nil {
+		return storage.GroupSummary{}, fmt.Errorf("get group summary: %w", err)
+	}
+	return summary, nil
+}

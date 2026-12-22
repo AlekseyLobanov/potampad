@@ -43,6 +43,8 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodGet, reviewerMetadataPath}:                                        h.getReviewerMetadata,
+		{http.MethodPatch, reviewerMetadataPath}:                                      h.patchReviewerMetadata,
 		{http.MethodPut, "/api/v1/rooms/:alias/execution/settings"}:                   h.setExecution,
 		{http.MethodPost, "/api/v1/rooms/:alias/runs"}:                                h.startRun,
 		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/finish"}:                     h.finishRun,
@@ -94,6 +96,10 @@ func decodeRoomJSON(c *gin.Context, dst any, optional bool) bool {
 }
 
 func decodeRoomJSONLimit(c *gin.Context, dst any, optional bool, limit int64) bool {
+	return decodeRoomJSONUnicode(c, dst, optional, limit, false)
+}
+
+func decodeRoomJSONUnicode(c *gin.Context, dst any, optional bool, limit int64, strict bool) bool {
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	reader := json.NewDecoder(body)
 	var raw, extra json.RawMessage
@@ -111,6 +117,10 @@ func decodeRoomJSONLimit(c *gin.Context, dst any, optional bool, limit int64) bo
 			return false
 		}
 		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Expected one valid JSON object")
+		return false
+	}
+	if strict && !validJSONSurrogates(raw) {
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Invalid Unicode string")
 		return false
 	}
 	fields := json.NewDecoder(bytes.NewReader(raw))

@@ -7,10 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/changeset"
@@ -366,12 +364,8 @@ func (s *Rooms) applyCanonical(ctx context.Context, tx *sql.Tx, state RoomAccess
 	if err := s.persistHistory(ctx, tx, state.Room.ID, state.Policy, historyEdits); err != nil {
 		return "", editTotals{}, err
 	}
-	for _, r := range text {
-		totals.units += utf16.RuneLen(r)
-	}
-	totals.chars = utf8.RuneCountInString(text)
-	totals.bytes = len(text)
-	totals.lines = strings.Count(text, "\n") + 1
+	measured := documentTotals(text)
+	totals.units, totals.chars, totals.bytes, totals.lines = measured.units, measured.chars, measured.bytes, measured.lines
 	return text, totals, nil
 }
 
