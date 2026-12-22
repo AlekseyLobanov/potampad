@@ -45,6 +45,7 @@ type Query struct {
 	Through, AtEvent, ThroughReview *int64
 	Detail, Filter, Author          string
 	AnchorItem                      string
+	ListVersion                     bool
 	Limit, MaxPoints                int
 	Start, End                      *time.Time
 }

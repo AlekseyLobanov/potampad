@@ -3,7 +3,10 @@ package storage
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -43,6 +46,7 @@ type ReviewPage struct {
 	Next        int64        `json:"next"`
 	HasMore     bool         `json:"has_more"`
 	AnchorFound bool         `json:"anchor_found,omitempty"`
+	ListVersion string       `json:"list_version,omitempty"`
 }
 
 func nextReviewSeq(ctx context.Context, tx *sql.Tx, roomID string) (int64, error) {
@@ -78,14 +82,14 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		items = combineEpisodes(items)
 		slices.SortFunc(items, compareReviewItem)
 	}
-	items = slices.DeleteFunc(items, func(item ReviewItem) bool {
-		if (q.Start != nil && item.At.Before(*q.Start)) || (q.End != nil && item.At.After(*q.End)) {
-			return true
+	items = filterReviewList(items, q)
+	if q.ListVersion {
+		version, err := filteredReviewVersion(items, q.CompactRuns)
+		if err != nil {
+			return page, err
 		}
-		matchesKind := q.Filter == "" || q.Filter == item.Kind ||
-			(q.Filter == history.ReviewFilterNotes && (item.Kind == feedNote || item.Kind == feedNoteChange))
-		return !matchesKind || (q.Author != "" && item.author != q.Author)
-	})
+		page.ListVersion = version
+	}
 	if q.AnchorItem != "" {
 		index := reviewAnchorIndex(items, q.AnchorItem)
 		if index < 0 {
@@ -107,6 +111,32 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		return page, err
 	}
 	return page, projectListAuthors(ctx, tx, cut.state.Room.ID, page.Items)
+}
+
+func filterReviewList(items []ReviewItem, q history.Query) []ReviewItem {
+	return slices.DeleteFunc(items, func(item ReviewItem) bool {
+		if (q.Start != nil && item.At.Before(*q.Start)) || (q.End != nil && item.At.After(*q.End)) {
+			return true
+		}
+		matchesKind := q.Filter == "" || q.Filter == item.Kind ||
+			(q.Filter == history.ReviewFilterNotes && (item.Kind == feedNote || item.Kind == feedNoteChange))
+		return !matchesKind || (q.Author != "" && item.author != q.Author)
+	})
+}
+
+// The filtered projection contains the order and mutable fields of every row.
+// Detailed revision facts and projected event authors are immutable at the event.
+func filteredReviewVersion(items []ReviewItem, compactRuns bool) (string, error) {
+	hash := sha256.New()
+	// Compact and full run rows use different response representations.
+	_, _ = hash.Write(strconv.AppendBool(nil, compactRuns))
+	encoder := json.NewEncoder(hash)
+	for _, item := range items {
+		if err := encoder.Encode(item); err != nil {
+			return "", fmt.Errorf("encode filtered review row: %w", err)
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func reviewAnchorIndex(items []ReviewItem, key string) int {

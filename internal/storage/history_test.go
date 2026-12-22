@@ -356,3 +356,110 @@ func checkReviewListWindow(t *testing.T, read func(history.Query) ReviewPage) {
 		t.Fatalf("anchor should follow the containing episode: %+v", grouped)
 	}
 }
+
+func TestReviewListVersionTracksFilteredRowsAcrossCuts(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			input := roomInput("list-version-" + newUUID(time.Now()))
+			if _, err := store.Create(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			actor := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+			_, client, err := store.Bootstrap(ctx, actor.Alias, actor.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edits := collaboration.NewService(store)
+			if _, err := edits.PushBatch(ctx, actor, editRequest(client, `[[0,"a"]]`)); err != nil {
+				t.Fatal(err)
+			}
+			read := func(query history.Query) ReviewPage {
+				t.Helper()
+				raw, err := store.ReviewHistory(ctx, actor, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw.(ReviewPage)
+			}
+			checkFilteredReviewVersion(t, read, func(text string) history.ReviewNote {
+				t.Helper()
+				note, err := store.CreateReviewNote(ctx, actor, history.NoteCreate{Text: text, Live: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return note
+			}, func(note history.ReviewNote) {
+				t.Helper()
+				if _, err := store.UpdateReviewNote(ctx, actor, note.ID, history.NoteUpdate{
+					Text: "Updated first note", ExpectedVersion: note.Version,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+func checkFilteredReviewVersion(
+	t *testing.T, read func(history.Query) ReviewPage, addNote func(string) history.ReviewNote, editNote func(history.ReviewNote),
+) {
+	t.Helper()
+	q := history.Query{View: history.ReviewListView, Detail: "revisions", Limit: 1, ListVersion: true}
+	unfiltered := read(q)
+	q.Filter = "edit"
+	edits := read(q)
+	note := addNote("First")
+	updatedEdits := read(q)
+	if updatedEdits.Review <= edits.Review || edits.ListVersion == "" || updatedEdits.ListVersion != edits.ListVersion {
+		t.Fatalf("out-of-filter note changed the edit projection: before %+v, after %+v", edits, updatedEdits)
+	}
+	q.Filter = ""
+	withNote := read(q)
+	if withNote.ListVersion == unfiltered.ListVersion || !withNote.HasMore {
+		t.Fatalf("unfiltered list did not reflect the note: %+v", withNote)
+	}
+	q.Through, q.ThroughReview, q.After = &withNote.Event, &withNote.Review, withNote.Next
+	older := read(q)
+	if older.ListVersion != withNote.ListVersion || len(older.Items) != 1 || older.Items[0].Revision == nil || older.Items[0].Revision.Number != 1 {
+		t.Fatalf("version changed with the page: %+v", older)
+	}
+	q.Through, q.ThroughReview, q.After = nil, nil, 0
+	addNote("Second")
+	fresh := read(q)
+	if fresh.ListVersion == withNote.ListVersion {
+		t.Fatal("visible note did not change the full list version")
+	}
+	q.Start, q.End = nil, &fresh.Items[0].At
+	editNote(note)
+	edited := read(q)
+	if edited.ListVersion == fresh.ListVersion || edited.Items[0].Note.ID != fresh.Items[0].Note.ID {
+		t.Fatal("editing an older note should change the version without replacing the head")
+	}
+	q.CompactRuns = true
+	if compact := read(q); compact.ListVersion == edited.ListVersion {
+		t.Fatal("compact and full projections must use different versions")
+	}
+}
+
+func TestFilteredReviewVersionTracksChangesOutsideTheFirstPage(t *testing.T) {
+	t.Parallel()
+	items := []ReviewItem{
+		{Kind: feedNote, Note: &history.ReviewNote{Text: "old"}},
+		{Kind: feedEdit, Revision: &history.Revision{Number: 1}},
+	}
+	before, err := filteredReviewVersion(items, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items[0].Note.Text = "edited"
+	after, err := filteredReviewVersion(items, true)
+	if err != nil || after == before {
+		t.Fatalf("changing a row outside the head kept the version: %v", err)
+	}
+	removed, err := filteredReviewVersion(items[1:], true)
+	if err != nil || removed == after {
+		t.Fatalf("removing a row outside the head kept the version: %v", err)
+	}
+}

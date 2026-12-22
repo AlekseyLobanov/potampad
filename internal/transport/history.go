@@ -114,6 +114,13 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 
 func parseReviewAnchor(c *gin.Context, q *history.Query) error {
 	q.AnchorItem = c.Query("anchor_item")
+	switch c.Query("list_version") {
+	case "true":
+		q.ListVersion = true
+	case "", "false":
+	default:
+		return collaboration.ErrInvalidRequest
+	}
 	if (q.After != 0 || q.AnchorItem != "") && (q.Through == nil || q.ThroughReview == nil) {
 		return collaboration.ErrInvalidCursor
 	}

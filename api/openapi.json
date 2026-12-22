@@ -3161,6 +3161,12 @@
             }
           },
           {
+            "name": "list_version",
+            "in": "query",
+            "description": "Include a version of the entire filtered and ordered list, independent of pagination.",
+            "schema": { "type": "boolean", "default": false }
+          },
+          {
             "name": "anchor_item",
             "in": "query",
             "description": "Locate an item on the pinned, filtered list and return a window around it. Use the first revision for edits, the ID for runs and intervals, note-<id> for notes, or note_change-<review_seq> for edited notes. Requires both sequence bounds and cannot be combined with a nonzero after_item.",
@@ -7593,6 +7599,10 @@
       "ReviewListPage": {
         "type": "object",
         "properties": {
+          "list_version": {
+            "type": "string",
+            "description": "Opaque version of the entire filtered and ordered list."
+          },
           "anchor_found": {
             "type": "boolean",
             "description": "True when the requested item or its regrouped edit was located. A missing anchor returns an empty page."
