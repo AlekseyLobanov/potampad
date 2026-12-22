@@ -39,30 +39,30 @@ func TestRoomContract(t *testing.T) {
 	}
 }
 
-func openRoomContractDB(t *testing.T, driver string) *sql.DB {
-	t.Helper()
+func openRoomContractDB(tb testing.TB, driver string) *sql.DB {
+	tb.Helper()
 	var cfg config.Database
 	cfg.Driver = driver
 	if driver == "postgres" {
 		cfg.DSN = os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
 		if cfg.DSN == "" {
-			t.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
+			tb.Skip("POTAMPAD_TEST_POSTGRES_DSN requires a disposable PostgreSQL database")
 		}
 	} else {
-		cfg.SQLitePath = filepath.Join(t.TempDir(), "contract.db")
+		cfg.SQLitePath = filepath.Join(tb.TempDir(), "contract.db")
 	}
-	db, err := Open(t.Context(), cfg)
+	db, err := Open(tb.Context(), cfg)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		if err := db.Close(); err != nil {
-			t.Error(err)
+			tb.Error(err)
 		}
 	})
 	for range 2 {
-		if err := Migrate(t.Context(), db, driver); err != nil {
-			t.Fatal(err)
+		if err := Migrate(tb.Context(), db, driver); err != nil {
+			tb.Fatal(err)
 		}
 	}
 	return db

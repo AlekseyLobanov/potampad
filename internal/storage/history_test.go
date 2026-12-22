@@ -463,3 +463,104 @@ func TestFilteredReviewVersionTracksChangesOutsideTheFirstPage(t *testing.T) {
 		t.Fatalf("removing a row outside the head kept the version: %v", err)
 	}
 }
+
+func TestReviewListVersionChangesWhenOlderRunFinishes(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			actor, client := executionFixture(t, store)
+			run, err := store.StartRun(ctx, actor, StartRunRequest{
+				Command: executionCommandFor(client), EventSeq: 1, Language: "python",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			edit := editRequest(client, `[[0,"a"]]`)
+			edit.ProtocolVersion = collaboration.ExecutionProtocol
+			if _, err := collaboration.NewService(store).PushBatch(ctx, actor, edit); err != nil {
+				t.Fatal(err)
+			}
+			read := func(query history.Query) ReviewPage {
+				t.Helper()
+				raw, err := store.ReviewHistory(ctx, actor, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw.(ReviewPage)
+			}
+			query := history.Query{
+				View: history.ReviewListView, Detail: "revisions", Limit: 1, ListVersion: true, CompactRuns: true,
+			}
+			before := read(query)
+			checkRunBehindReviewPage(t, read, query, before, run.RunID, "")
+			if _, err := store.FinishRun(ctx, actor, run.RunID, FinishRunRequest{
+				Command: executionCommandFor(client), FinishToken: run.FinishToken, Status: RunCompleted, Stdout: "hi",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			after := read(query)
+			if before.ListVersion == "" || after.ListVersion == "" || before.ListVersion == after.ListVersion ||
+				before.Items[0].Revision.Number != after.Items[0].Revision.Number {
+				t.Fatalf("run completion changed the head or did not change the version: %+v then %+v", before, after)
+			}
+			checkRunBehindReviewPage(t, read, query, after, run.RunID, RunCompleted)
+			checkRunBehindReviewPage(t, read, query, before, run.RunID, "")
+		})
+	}
+}
+
+func checkRunBehindReviewPage(
+	t *testing.T, read func(history.Query) ReviewPage, query history.Query, head ReviewPage, id, status string,
+) {
+	t.Helper()
+	if len(head.Items) != 1 || head.Items[0].Revision == nil || !head.HasMore {
+		t.Fatalf("expected a revision before the run: %+v", head)
+	}
+	query.Through, query.ThroughReview, query.After = &head.Event, &head.Review, head.Next
+	page := read(query)
+	if len(page.Items) != 1 || page.Items[0].Run == nil ||
+		page.Items[0].Run.RunID != id || page.Items[0].Run.Status != status ||
+		page.ListVersion != head.ListVersion {
+		t.Fatalf("expected run %s with status %q and version %q, got %+v", id, status, head.ListVersion, page)
+	}
+}
+
+func TestFilteredReviewVersionDetectsRevisionOrderAndEpisodeGrowth(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 18, 30, 0, 0, time.UTC)
+	revision := ReviewItem{Kind: feedEdit, Revision: &history.Revision{Number: 3}, At: at, Event: 3}
+	first := history.GroupSummary{FirstRevision: 1, LastRevision: 1, StartedAt: at}
+	next := history.GroupSummary{FirstRevision: 2, LastRevision: 2, StartedAt: at.Add(time.Second)}
+	before := []ReviewItem{
+		{Kind: feedEdit, Group: &history.SealedGroup{GroupSummary: first}, At: at, Event: 1, author: "same"},
+	}
+	after := append(append([]ReviewItem{}, before...), ReviewItem{
+		Kind: feedEdit, Group: &history.SealedGroup{GroupSummary: next},
+		At: at.Add(time.Second), Event: 2, author: "same",
+	})
+	original, merged := combineEpisodes(before), combineEpisodes(after)
+	if len(merged) != 1 || merged[0].Episode.FirstRevision != original[0].Episode.FirstRevision ||
+		merged[0].Episode.LastRevision != 2 {
+		t.Fatalf("expected an extension to the same episode: %+v", merged)
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after []ReviewItem
+	}{
+		{"episode grows behind the head", append(original, revision), append(merged, revision)},
+		{"revision order changes", []ReviewItem{revision, {Kind: feedEdit, Revision: &history.Revision{Number: 4}}}, []ReviewItem{{Kind: feedEdit, Revision: &history.Revision{Number: 4}}, revision}},
+		{"same revision number with a different event", []ReviewItem{revision}, []ReviewItem{{Kind: feedEdit, Revision: revision.Revision, At: at, Event: 4}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldVersion, err := filteredReviewVersion(tc.before, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newVersion, err := filteredReviewVersion(tc.after, true)
+			if err != nil || oldVersion == newVersion {
+				t.Fatalf("projection change did not change version: %v", err)
+			}
+		})
+	}
+}

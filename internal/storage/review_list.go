@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -131,7 +132,19 @@ func filteredReviewVersion(items []ReviewItem, compactRuns bool) (string, error)
 	// Compact and full run rows use different response representations.
 	_, _ = hash.Write(strconv.AppendBool(nil, compactRuns))
 	encoder := json.NewEncoder(hash)
+	var revision [1 + 4*binary.MaxVarintLen64]byte
 	for _, item := range items {
+		if item.Revision != nil {
+			// A persisted revision is immutable and identified by its event
+			// and number. Keep the ordering timestamp in the projection.
+			// The zero tag introduces four self-delimiting values.
+			record := binary.AppendVarint(revision[:1], item.Event)
+			record = binary.AppendVarint(record, item.Revision.Number)
+			record = binary.AppendVarint(record, item.At.Unix())
+			record = binary.AppendVarint(record, int64(item.At.Nanosecond()))
+			_, _ = hash.Write(record)
+			continue
+		}
 		if err := encoder.Encode(item); err != nil {
 			return "", fmt.Errorf("encode filtered review row: %w", err)
 		}
