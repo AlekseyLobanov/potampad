@@ -38,11 +38,14 @@ func (t *timestampValue) Scan(value any) error {
 type Document = collaboration.Document
 
 type RoomAccess struct {
-	Execution ExecutionState
-	Room      Room
-	Session   access.Session
-	Document  Document
-	Policy    settings.Policy
+	InterviewStartedAt *time.Time
+	ClosedAt           *time.Time
+	ReviewSeq          int64
+	Execution          ExecutionState
+	Room               Room
+	Session            access.Session
+	Document           Document
+	Policy             settings.Policy
 }
 
 type JoinInput struct {
@@ -103,9 +106,10 @@ func (s *Rooms) Account(ctx context.Context, alias string, token access.Digest) 
 func (s *Rooms) account(ctx context.Context, db queryer, alias string, token access.Digest) (RoomAccess, error) {
 	var result RoomAccess
 	var created, expiry timestampValue
+	var interviewStarted, closed *timestampValue
 	var policy []byte
 	const query = `
-SELECT r.id,r.alias,r.status,r.created_at,r.admission_locked,s.id,p.id,p.display_name,CASE WHEN s.delegated THEN 'delegated_reviewer' ELSE p.role END,s.expires_at,d.content,
+SELECT r.id,r.alias,r.status,r.created_at,r.admission_locked,r.interview_started_at,r.closed_at,r.review_seq,s.id,p.id,p.display_name,CASE WHEN s.delegated THEN 'delegated_reviewer' ELSE p.role END,s.expires_at,d.content,
        d.language,d.revision,d.event_seq,policy.policy_json
 FROM rooms r JOIN sessions s ON s.room_id=r.id
 JOIN participants p ON p.room_id=r.id AND p.id=s.participant_id
@@ -113,7 +117,7 @@ JOIN document_heads d ON d.room_id=r.id
 JOIN room_settings policy ON policy.room_id=r.id
 WHERE r.alias=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>$3`
 	err := db.QueryRowContext(ctx, query, alias, token[:], s.timestamp(time.Now())).Scan(
-		&result.Room.ID, &result.Room.Alias, &result.Room.Status, &created, &result.Room.AdmissionLocked, &result.Session.ID,
+		&result.Room.ID, &result.Room.Alias, &result.Room.Status, &created, &result.Room.AdmissionLocked, &interviewStarted, &closed, &result.ReviewSeq, &result.Session.ID,
 		&result.Session.ParticipantID, &result.Session.DisplayName, &result.Session.Role, &expiry,
 		&result.Document.Text, &result.Document.Language, &result.Document.Revision, &result.Document.EventSeq, &policy)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -126,6 +130,12 @@ WHERE r.alias=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>$
 		return RoomAccess{}, fmt.Errorf("decode room policy: %w", err)
 	}
 	result.Room.CreatedAt = created.Time
+	if interviewStarted != nil {
+		result.InterviewStartedAt = &interviewStarted.Time
+	}
+	if closed != nil {
+		result.ClosedAt = &closed.Time
+	}
 	result.Room.Revision, result.Room.EventSeq = result.Document.Revision, result.Document.EventSeq
 	result.Session.ExpiresAt = expiry.Time
 	result.Session.Rights = result.Session.Role.Rights(result.Room.Status == access.OpenStatus)
@@ -153,6 +163,13 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 	session, issued, renewed, err := s.joinSession(ctx, tx, room, in, role)
 	if err != nil {
 		return Joined{}, err
+	}
+	if issued && role == access.Participant {
+		if _, err := tx.ExecContext(ctx, `
+UPDATE rooms SET interview_started_at=COALESCE(interview_started_at,
+    (SELECT created_at FROM sessions WHERE id=$1)) WHERE id=$2`, session.ID, room.ID); err != nil {
+			return Joined{}, fmt.Errorf("record first candidate arrival: %w", err)
+		}
 	}
 	if open {
 		if err := s.touchRoom(ctx, tx, room.ID); err != nil {

@@ -376,3 +376,52 @@ func TestReviewAndAdmissionEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewClockStartsWithFirstCandidateAndStopsAtClose(t *testing.T) {
+	router, _ := roomTestRouter(t)
+	const roomPath = "/api/v1/rooms/review-clock"
+	owner := responseCookie(t, browserCall(router, http.MethodPost, "/api/v1/rooms",
+		`{"alias":"review-clock","display_name":"Owner"}`, nil))
+	initial := readReviewClock(t, router, roomPath, owner)
+	if initial.InterviewStartedAt != nil || initial.ServerNow.IsZero() {
+		t.Fatalf("clock before first candidate: %+v", initial)
+	}
+	guest := responseCookie(t, browserCall(router, http.MethodPost, roomPath+"/join", `{"display_name":"Candidate"}`, nil))
+	started := readReviewClock(t, router, roomPath, owner)
+	if started.InterviewStartedAt == nil || started.InterviewStartedAt.After(started.ServerNow) ||
+		started.EventSeq != initial.EventSeq {
+		t.Fatalf("first candidate clock: %+v", started)
+	}
+	second := browserCall(router, http.MethodPost, roomPath+"/join", `{"display_name":"Second"}`, nil)
+	if second.Code != http.StatusOK {
+		t.Fatalf("second candidate join: %d %s", second.Code, second.Body)
+	}
+	guestSession := browserCall(router, http.MethodGet, roomPath+"/session", "", guest)
+	if strings.Contains(guestSession.Body.String(), "review_status") {
+		t.Fatal("participant received reviewer clock and cut")
+	}
+	closed := browserCall(router, http.MethodPost, roomPath+"/close", "", owner)
+	if closed.Code != http.StatusOK {
+		t.Fatalf("close: %d %s", closed.Code, closed.Body)
+	}
+	final := readReviewClock(t, router, roomPath, owner)
+	if final.InterviewStartedAt == nil || !final.InterviewStartedAt.Equal(*started.InterviewStartedAt) ||
+		final.ClosedAt == nil || final.ClosedAt.Before(*started.InterviewStartedAt) || final.EventSeq <= started.EventSeq {
+		t.Fatalf("closed clock: %+v", final)
+	}
+}
+
+func readReviewClock(t *testing.T, router http.Handler, roomPath string, cookie *http.Cookie) sessionReviewStatus {
+	t.Helper()
+	response := browserCall(router, http.MethodGet, roomPath+"/session", "", cookie)
+	var result struct {
+		Review sessionReviewStatus `json:"review_status"`
+	}
+	if response.Code != http.StatusOK {
+		t.Fatalf("session: %d %s", response.Code, response.Body)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result.Review
+}

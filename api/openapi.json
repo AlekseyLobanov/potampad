@@ -4106,6 +4106,18 @@
       "Session": {
         "type": "object",
         "properties": {
+          "review_status": {
+            "description": "Current review boundaries and interview clock, available to reviewers.",
+            "type": "object",
+            "required": ["interview_started_at", "closed_at", "server_now", "through_event_seq", "through_review_seq"],
+            "properties": {
+              "interview_started_at": { "type": "string", "format": "date-time", "nullable": true },
+              "closed_at": { "type": "string", "format": "date-time", "nullable": true },
+              "server_now": { "type": "string", "format": "date-time" },
+              "through_event_seq": { "type": "integer" },
+              "through_review_seq": { "type": "integer" }
+            }
+          },
           "participant_id": {
             "type": "string",
             "format": "uuid"

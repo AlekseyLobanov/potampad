@@ -205,6 +205,14 @@ func (h *roomHTTP) reviewerLink(c *gin.Context) {
 	writeRoomJSON(c, http.StatusCreated, link)
 }
 
+type sessionReviewStatus struct {
+	InterviewStartedAt *time.Time `json:"interview_started_at"`
+	ClosedAt           *time.Time `json:"closed_at"`
+	ServerNow          time.Time  `json:"server_now"`
+	EventSeq           int64      `json:"through_event_seq"`
+	ReviewSeq          int64      `json:"through_review_seq"`
+}
+
 func (h *roomHTTP) session(c *gin.Context) {
 	account, err := h.service.Account(c.Request.Context(), c.Param("alias"), readCredential(c).raw)
 	if err != nil {
@@ -213,6 +221,19 @@ func (h *roomHTTP) session(c *gin.Context) {
 	}
 	if account.Room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
 		writeRoomJSON(c, http.StatusOK, gin.H{statusKey: access.ClosedStatus})
+		return
+	}
+	if account.Session.Rights.CanReview {
+		writeRoomJSON(c, http.StatusOK, struct {
+			access.Session
+			Review sessionReviewStatus `json:"review_status"`
+		}{account.Session, sessionReviewStatus{
+			InterviewStartedAt: account.InterviewStartedAt,
+			ClosedAt:           account.ClosedAt,
+			ServerNow:          time.Now().UTC(),
+			EventSeq:           account.Document.EventSeq,
+			ReviewSeq:          account.ReviewSeq,
+		}})
 		return
 	}
 	writeRoomJSON(c, http.StatusOK, account.Session)
