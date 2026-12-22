@@ -6,6 +6,7 @@ type NoteCreate struct {
 	Text     string `json:"text"`
 	Revision int64  `json:"revision"`
 	Event    *int64 `json:"event_seq,omitempty"`
+	Live     bool   `json:"live,omitempty"`
 }
 
 type NoteUpdate struct {

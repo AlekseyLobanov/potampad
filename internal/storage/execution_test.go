@@ -338,6 +338,29 @@ func checkReverseRunCut(t *testing.T, store *Rooms, actor collaboration.Actor, e
 	if err != nil || value.(ReviewPage).Items[0].Run.Result != nil {
 		t.Fatalf("late result leaked into old page: %+v %v", value, err)
 	}
+	checkCompactRunCut(t, store, actor, query, later.RunID)
+}
+
+func checkCompactRunCut(t *testing.T, store *Rooms, actor collaboration.Actor, query history.Query, runID string) {
+	t.Helper()
+	query.CompactRuns = true
+	raw, err := store.ReviewHistory(t.Context(), actor, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := raw.(ReviewPage).Items[0].Run
+	if pinned.RunID != runID || pinned.Status != "" || pinned.FinishedAt != nil || pinned.Result != nil {
+		t.Fatalf("compact pinned run = %+v", pinned)
+	}
+	query.Through, query.ThroughReview = nil, nil
+	raw, err = store.ReviewHistory(t.Context(), actor, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := raw.(ReviewPage).Items[0].Run
+	if fresh.RunID != runID || fresh.Status != "completed" || fresh.FinishedAt == nil || fresh.Result != nil {
+		t.Fatalf("compact completed run = %+v", fresh)
+	}
 }
 
 func assertExecutionCut(t *testing.T, store *Rooms, actor collaboration.Actor, through int64, ids []string, finals int) {

@@ -3196,6 +3196,12 @@
             }
           },
           {
+            "name": "compact_runs",
+            "in": "query",
+            "description": "Include run status without stdout and stderr. Use the feed endpoint for full output.",
+            "schema": { "type": "boolean", "default": false }
+          },
+          {
             "name": "author",
             "in": "query",
             "schema": {
@@ -3305,14 +3311,23 @@
                     "type": "integer",
                     "minimum": 0
                   },
+                  "live": {
+                    "type": "boolean",
+                    "description": "Use the server time and document head when saving the note."
+                  },
                   "event_seq": {
                     "type": "integer",
                     "minimum": 0
                   }
                 },
-                "required": [
-                  "text",
-                  "revision"
+                "required": ["text"],
+                "oneOf": [
+                  { "required": ["revision"], "properties": { "live": { "enum": [false] } } },
+                  {
+                    "required": ["live"],
+                    "properties": { "live": { "enum": [true] }, "revision": { "enum": [0] } },
+                    "not": { "required": ["event_seq"] }
+                  }
                 ]
               }
             }
@@ -7366,6 +7381,10 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "description": "Terminal status in a compact history response. Absent for a run still in progress at the selected cut."
           },
           "result": {
             "type": "object",

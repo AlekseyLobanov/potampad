@@ -39,7 +39,7 @@ const ReviewFilterNotes = "notes"
 
 type Query struct {
 	AfterEvent                      int64
-	RunsOnly                        bool
+	RunsOnly, CompactRuns           bool
 	View                            View
 	After, Revision, FromRevision   int64
 	Through, AtEvent, ThroughReview *int64

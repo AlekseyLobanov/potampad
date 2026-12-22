@@ -27,6 +27,7 @@ type HistoryRun struct {
 	ParticipantID     string       `json:"participant_id"`
 	StartedAt         time.Time    `json:"started_at"`
 	FinishedAt        *time.Time   `json:"finished_at"`
+	Status            string       `json:"status,omitempty"`
 	Result            *RunFinished `json:"result"`
 }
 

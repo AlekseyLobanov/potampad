@@ -93,7 +93,7 @@ func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query
 		page.Items = append(page.Items, items[i])
 	}
 	page.Next, page.HasMore = end, end < int64(len(items))
-	if err := populateReviewPage(ctx, tx, cut, page.Items); err != nil {
+	if err := populateReviewPage(ctx, tx, cut, page.Items, q.CompactRuns); err != nil {
 		return page, err
 	}
 	return page, projectListAuthors(ctx, tx, cut.state.Room.ID, page.Items)
@@ -172,7 +172,13 @@ func compareReviewItem(a, b ReviewItem) int {
 
 func readRunOrder(ctx context.Context, tx *sql.Tx, cut historyCut) ([]HistoryRun, error) {
 	rows, err := tx.QueryContext(ctx, `
-SELECT id,start_seq,revision,started_at,participant_id FROM execution_runs WHERE room_id=$1 AND start_seq<=$2`,
+SELECT run.id,run.start_seq,run.revision,run.started_at,run.participant_id,run.language,
+       finish.recorded_at,CASE WHEN finish.seq IS NOT NULL THEN COALESCE(run.status,'') ELSE '' END,
+       COALESCE(start.payload->>'author_display_name','')
+FROM execution_runs run
+JOIN room_events start ON start.room_id=run.room_id AND start.seq=run.start_seq
+LEFT JOIN room_events finish ON finish.room_id=run.room_id AND finish.seq=run.finish_seq AND finish.seq<=$2
+WHERE run.room_id=$1 AND run.start_seq<=$2`,
 		cut.state.Room.ID, cut.event)
 	if err != nil {
 		return nil, fmt.Errorf("read run anchors: %w", err)
@@ -182,10 +188,15 @@ SELECT id,start_seq,revision,started_at,participant_id FROM execution_runs WHERE
 	for rows.Next() {
 		var run HistoryRun
 		var at timestampValue
-		if err := rows.Scan(&run.RunID, &run.StartSeq, &run.Revision, &at, &run.ParticipantID); err != nil {
+		var finished *timestampValue
+		if err := rows.Scan(&run.RunID, &run.StartSeq, &run.Revision, &at, &run.ParticipantID, &run.Language,
+			&finished, &run.Status, &run.AuthorDisplayName); err != nil {
 			return nil, fmt.Errorf("scan run anchor: %w", err)
 		}
 		run.StartedAt = at.Time
+		if finished != nil {
+			run.FinishedAt = &finished.Time
+		}
 		result = append(result, run)
 	}
 	if err := rows.Err(); err != nil {
@@ -194,12 +205,12 @@ SELECT id,start_seq,revision,started_at,participant_id FROM execution_runs WHERE
 	return result, nil
 }
 
-func populateReviewPage(ctx context.Context, tx *sql.Tx, cut historyCut, items []ReviewItem) error {
+func populateReviewPage(ctx context.Context, tx *sql.Tx, cut historyCut, items []ReviewItem, compactRuns bool) error {
 	var revisions []*history.Revision
 	for i := range items {
 		item := &items[i]
 		switch {
-		case item.Run != nil:
+		case item.Run != nil && !compactRuns:
 			run := item.Run
 			values, err := reviewRuns(ctx, tx, cut, history.Query{After: run.Revision, AfterEvent: run.StartSeq - 1, Limit: 1})
 			if err != nil {

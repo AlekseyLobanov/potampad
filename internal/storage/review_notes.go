@@ -60,6 +60,17 @@ SELECT payload FROM review_note_versions WHERE room_id=$1 AND note_id=$2 ORDER B
 }
 
 func newReviewNote(ctx context.Context, tx *sql.Tx, cut historyCut, in history.NoteCreate) (history.ReviewNote, error) {
+	session := cut.state.Session
+	note := history.ReviewNote{
+		ID: newUUID(time.Now()), Version: 1, Author: session.ParticipantID, AuthorName: session.DisplayName,
+	}
+	if in.Live {
+		if in.Event != nil || in.Revision != 0 {
+			return history.ReviewNote{}, collaboration.ErrInvalidRequest
+		}
+		note.Revision, note.Event = cut.revision, cut.event
+		return note, nil
+	}
 	doc, err := reviewRevision(ctx, tx, cut, in.Revision, nil)
 	if err != nil {
 		return history.ReviewNote{}, err
@@ -75,11 +86,8 @@ func newReviewNote(ctx context.Context, tx *sql.Tx, cut historyCut, in history.N
 		cut.state.Room.ID, doc.EventSeq).Scan(&anchor); err != nil {
 		return history.ReviewNote{}, fmt.Errorf("read review note anchor: %w", err)
 	}
-	session := cut.state.Session
-	return history.ReviewNote{
-		ID: newUUID(time.Now()), Version: 1, Revision: in.Revision, Event: doc.EventSeq,
-		AnchorAt: anchor.Time, Author: session.ParticipantID, AuthorName: session.DisplayName,
-	}, nil
+	note.Revision, note.Event, note.AnchorAt = doc.Revision, doc.EventSeq, anchor.Time
+	return note, nil
 }
 
 func (s *Rooms) writeReviewNote(ctx context.Context, actor collaboration.Actor, text string,
@@ -116,6 +124,9 @@ func (s *Rooms) writeReviewNote(ctx context.Context, actor collaboration.Actor, 
 	}
 	note.Editor, note.EditorName, note.Text = session.ParticipantID, session.DisplayName, text
 	note.RecordedAt = time.Now().UTC().Truncate(time.Microsecond)
+	if note.AnchorAt.IsZero() {
+		note.AnchorAt = note.RecordedAt
+	}
 	raw, err := json.Marshal(note)
 	if err != nil {
 		return history.ReviewNote{}, fmt.Errorf("encode review note: %w", err)

@@ -20,6 +20,31 @@ func TestNoteEditAfterClosePreservesPinnedVersion(t *testing.T) {
 	}
 }
 
+func TestLiveReviewNoteAnchorsTheCurrentTime(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			input := roomInput("live-note-" + newUUID(time.Now()))
+			room, err := store.Create(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+			before := time.Now().UTC().Truncate(time.Microsecond)
+			note, err := store.CreateReviewNote(t.Context(), actor, history.NoteCreate{Text: "Milestone", Live: true})
+			if err != nil || note.Revision != room.Revision || note.Event != room.EventSeq ||
+				note.AnchorAt.Before(before) || !note.AnchorAt.Equal(note.RecordedAt) {
+				t.Fatalf("live note = %+v, %v", note, err)
+			}
+			if _, err := store.CreateReviewNote(t.Context(), actor, history.NoteCreate{
+				Text: "Conflicting anchor", Live: true, Event: &note.Event,
+			}); !errors.Is(err, collaboration.ErrInvalidRequest) {
+				t.Fatalf("mixed note anchors: %v", err)
+			}
+		})
+	}
+}
+
 func checkNoteVersions(t *testing.T, driver string) {
 	t.Helper()
 	ctx := t.Context()
