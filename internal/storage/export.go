@@ -101,12 +101,21 @@ ORDER BY p.id`, cut.state.Room.ID, cut.event)
 
 type exportProgress struct {
 	event, revision int64
-	text, language  string
+	language        string
+	replay          *changeset.Replay
 	roster          map[string]*export.Participant
 }
 
 func exportEvents(ctx context.Context, tx *sql.Tx, state historyCut, cut *export.Cut) error {
-	progress := exportProgress{text: cut.Initial.Text, language: cut.Initial.Language, roster: make(map[string]*export.Participant, len(cut.Participants))}
+	// Build portable edits from canonical UTF-16 sections using one mutable
+	// replay buffer across journal pages. Inserts own only their text, so small
+	// edits cannot keep whole document versions alive. Rebuild UTF-8 once at the
+	// end to verify the exact final document before writing the export.
+	replay, err := changeset.NewReplay(cut.Initial.Text)
+	if err != nil {
+		return fmt.Errorf("initialize portable replay: %w", err)
+	}
+	progress := exportProgress{replay: replay, language: cut.Initial.Language, roster: make(map[string]*export.Participant, len(cut.Participants))}
 	for i := range cut.Participants {
 		participant := &cut.Participants[i]
 		progress.roster[participant.ID] = participant
@@ -120,7 +129,7 @@ func exportEvents(ctx context.Context, tx *sql.Tx, state historyCut, cut *export
 			return fmt.Errorf("incomplete export journal: %w", errDatabase)
 		}
 	}
-	if progress.revision != cut.Final.Revision || progress.text != cut.Final.Text || progress.language != cut.Final.Language {
+	if progress.revision != cut.Final.Revision || progress.replay.Text() != cut.Final.Text || progress.language != cut.Final.Language {
 		return fmt.Errorf("portable replay disagrees with final document: %w", errDatabase)
 	}
 	return nil
@@ -249,17 +258,16 @@ func (p *exportProgress) applyEdit(event *export.Event, raw []byte) error {
 	}
 	event.Updates = make([]export.Edit, 0, len(batch.Updates))
 	for _, edit := range batch.Updates {
-		result, err := changeset.Apply(p.text, edit.Changes)
+		portable, err := p.replay.Apply(edit.Changes)
 		if err != nil {
 			return fmt.Errorf("replay portable edit: %w", err)
 		}
 		p.revision++
-		p.text = result.Text
 		kind, source := edit.InputKind, "client"
 		if kind == "" {
 			kind, source = "unknown", "unspecified"
 		}
-		event.Updates = append(event.Updates, export.Edit{Revision: p.revision, Changes: result.Portable, InputKind: kind, InputKindSource: source})
+		event.Updates = append(event.Updates, export.Edit{Revision: p.revision, Changes: portable, InputKind: kind, InputKindSource: source})
 	}
 	return nil
 }
