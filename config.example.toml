@@ -113,3 +113,60 @@ block_bytes = 32768
 block_events = 128
 snapshot_min_bytes = 4096
 min_savings_percent = 15
+
+# Refresh global admin overrides in the background. Request admission reads RAM.
+[runtime_config]
+refresh_interval = "15s"
+refresh_timeout = "2s"
+
+[protection]
+tracker_capacity = 4096
+idle_ttl = "5m"
+# Coarse per-IP budgets run before request bodies and database authentication.
+coarse_multiplier = 10
+
+[protection.pow]
+# Enable after configuring a separate random secret; Compose enables both.
+create_enabled = false
+export_enabled = false
+# Reference settings; solve time varies by challenge and client hardware.
+create_cost = 25000
+export_cost = 37500
+ttl = "2m"
+max_concurrent = 2
+# secret_file = "/run/secrets/altcha_secret"
+
+[protection.limits.create]
+per_minute = 120.0
+burst = 120
+[protection.limits.join]
+per_minute = 120.0
+burst = 120
+[protection.limits.reviewer]
+per_minute = 30.0
+burst = 30
+[protection.limits.reviewer_link]
+per_minute = 10.0
+burst = 10
+[protection.limits.admin_login]
+per_minute = 10.0
+burst = 10
+[protection.limits.api_auth]
+# Failed global API authentication; successful calls use only the coarse gate.
+per_minute = 60.0
+burst = 60
+[protection.limits.telemetry]
+per_minute = 30.0
+burst = 30
+[protection.limits.execution]
+per_minute = 120.0
+burst = 120
+[protection.limits.execution_terminal]
+per_minute = 120.0
+burst = 120
+[protection.limits.challenge]
+per_minute = 120.0
+burst = 120
+[protection.limits.verify]
+per_minute = 120.0
+burst = 120

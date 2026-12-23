@@ -16,6 +16,8 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/history"
+	"github.com/AlekseyLobanov/potampad/internal/protection"
+	"github.com/AlekseyLobanov/potampad/internal/runtimeconfig"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"go.uber.org/zap"
@@ -23,18 +25,11 @@ import (
 
 var (
 	ErrPublicCreationDisabled = errors.New("public creation disabled")
-	ErrRateLimited            = errors.New("room access request rate limited")
+	ErrRateLimited            = protection.ErrRateLimited
 	ErrInvalidName            = errors.New("invalid display name")
 )
 
-const (
-	maxNameLength    = 40
-	entryRate        = 120
-	reviewerAttempts = 30
-	reviewerLinkRate = 10
-	rateCapacity     = 4096
-	syncMetricsRate  = 30
-)
+const maxNameLength = 40
 
 const bearerSession = "bearer"
 
@@ -66,20 +61,20 @@ type repository interface {
 }
 
 type Config struct {
+	Runtime         *runtimeconfig.Provider
 	Alias           config.Alias
 	ResolveSettings func(settings.Overrides) (config.EditableSettings, error)
 }
 
 type Service struct {
-	metricsRate rateWindow
-	repo        repository
-	edits       *collaboration.Service
-	cfg         Config
-	generator   *alias.Generator
-	logger      *zap.Logger
-	streamDone  chan struct{}
-	streamStop  sync.Once
-	rate        rateWindow
+	repo       repository
+	edits      *collaboration.Service
+	cfg        Config
+	generator  *alias.Generator
+	logger     *zap.Logger
+	streamDone chan struct{}
+	streamStop sync.Once
+	rate       *protection.Limiter
 }
 
 func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, error) {
@@ -90,7 +85,13 @@ func NewService(cfg Config, logger *zap.Logger, repo repository) (*Service, erro
 	if err != nil {
 		return nil, fmt.Errorf("initialize room aliases: %w", err)
 	}
-	return &Service{cfg: cfg, logger: logger.Named("room"), repo: repo, edits: collaboration.NewService(repo), generator: generator, streamDone: make(chan struct{})}, nil
+	limiter := protection.NewLimiter(func() config.Protection {
+		if cfg.Runtime != nil {
+			return cfg.Runtime.Protection()
+		}
+		return config.DefaultProtection()
+	})
+	return &Service{rate: limiter, cfg: cfg, logger: logger.Named("room"), repo: repo, edits: collaboration.NewService(repo), generator: generator, streamDone: make(chan struct{})}, nil
 }
 
 func (s *Service) Edits() *collaboration.Service { return s.edits }
@@ -150,7 +151,12 @@ type Bootstrap struct {
 	Rights          access.Rights          `json:"rights"`
 }
 
+func (s *Service) Runtime() *runtimeconfig.Provider { return s.cfg.Runtime }
+
 func (s *Service) PublicCreation(ctx context.Context) (bool, error) {
+	if s.cfg.Runtime != nil {
+		return s.cfg.Runtime.Current().Settings.Creation.PublicCreationEnabled, nil
+	}
 	overrides, err := s.repo.Overrides(ctx)
 	if err != nil {
 		return false, fmt.Errorf("room creation defaults: %w", err)
@@ -193,8 +199,8 @@ func (s *Service) CreateAsAdmin(ctx context.Context, req CreateRequest, address 
 }
 
 func (s *Service) create(ctx context.Context, req CreateRequest, address string, resolve func(settings.Overrides) (settings.Policy, error)) (Created, string, error) {
-	if !s.rate.allow("create:"+address, time.Now(), entryRate) {
-		return Created{}, "", ErrRateLimited
+	if decision := s.rate.Allow("create", address, time.Now()); !decision.Allowed {
+		return Created{}, "", fmt.Errorf("room creation admission: %w", decision.Err())
 	}
 	name, err := displayName(req.DisplayName)
 	if err != nil {
@@ -268,12 +274,12 @@ func (s *Service) createAlias(ctx context.Context, in storage.CreateInput, reque
 }
 
 func (s *Service) Enter(ctx context.Context, roomAlias, previous, address string, req JoinRequest, reviewer bool) (SessionResult, string, error) {
-	gate, limit := "join:", entryRate
+	scope := "join"
 	if reviewer {
-		gate, limit = "reviewer:", reviewerAttempts
+		scope = "reviewer"
 	}
-	if !s.rate.allow(gate+address, time.Now(), limit) {
-		return SessionResult{}, "", ErrRateLimited
+	if decision := s.rate.Allow(scope, address, time.Now()); !decision.Allowed {
+		return SessionResult{}, "", fmt.Errorf("room entry admission: %w", decision.Err())
 	}
 	name, err := displayName(req.DisplayName)
 	if err != nil {
@@ -339,8 +345,14 @@ func (s *Service) SetAdmission(ctx context.Context, actor collaboration.Actor, l
 }
 
 func (s *Service) RecordContext(ctx context.Context, actor collaboration.Actor, signal history.ContextSignal) error {
-	if !s.metricsRate.allow("context:"+signal.ClientID, time.Now(), syncMetricsRate) {
-		return ErrRateLimited
+	if signal.ClientID == "" || signal.Sequence < 1 || signal.Sequence > collaboration.MaxSequence {
+		return collaboration.ErrInvalidRequest
+	}
+	if _, err := s.repo.CheckClient(ctx, actor.Alias, signal.ClientID, actor.Token); err != nil {
+		return fmt.Errorf("verify context client ownership: %w", err)
+	}
+	if decision := s.rate.Allow("telemetry", "context:"+signal.ClientID, time.Now()); !decision.Allowed {
+		return fmt.Errorf("context report admission: %w", decision.Err())
 	}
 	if err := s.repo.RecordContext(ctx, actor, signal); err != nil {
 		return fmt.Errorf("record browser context: %w", err)
@@ -384,8 +396,8 @@ func (s *Service) IssueReviewerLink(ctx context.Context, roomAlias, credential s
 	if !account.Session.Rights.CanIssueReviewerLink {
 		return ReviewerLink{}, access.ErrReviewerRequired
 	}
-	if !s.rate.allow("link:"+account.Session.ID, time.Now(), reviewerLinkRate) {
-		return ReviewerLink{}, ErrRateLimited
+	if decision := s.rate.Allow("reviewer_link", account.Session.ID, time.Now()); !decision.Allowed {
+		return ReviewerLink{}, fmt.Errorf("reviewer link admission: %w", decision.Err())
 	}
 	length := account.Policy.ReviewerSecretLength
 	if length == 0 {
@@ -433,9 +445,11 @@ func (s *Service) CheckClient(ctx context.Context, roomAlias, clientID, credenti
 }
 
 // AllowSyncMetrics limits reports from a previously verified editor client.
-func (s *Service) AllowSyncMetrics(clientID string) bool {
-	return s.metricsRate.allow(clientID, time.Now(), syncMetricsRate)
+func (s *Service) AllowSyncMetrics(clientID string) protection.Decision {
+	return s.rate.Allow("telemetry", "metrics:"+clientID, time.Now())
 }
+
+func (s *Service) Limiter() *protection.Limiter { return s.rate }
 
 func (s *Service) ReadExport(ctx context.Context, actor collaboration.Actor) (export.Cut, error) {
 	cut, err := s.repo.ReadExport(ctx, actor)
@@ -491,25 +505,4 @@ func displayName(raw string) (string, error) {
 		return "", ErrInvalidName
 	}
 	return name, nil
-}
-
-type rateWindow struct {
-	mu     sync.Mutex
-	counts map[string]int
-	expiry time.Time
-}
-
-func (w *rateWindow) allow(key string, now time.Time, maximum int) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !now.Before(w.expiry) {
-		w.counts = make(map[string]int)
-		w.expiry = now.Add(time.Minute)
-	}
-	count := w.counts[key]
-	if count >= maximum || (count == 0 && len(w.counts) >= rateCapacity) {
-		return false
-	}
-	w.counts[key] = count + 1
-	return true
 }

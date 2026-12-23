@@ -83,8 +83,8 @@ func originPort(u *url.URL) string {
 	return "80"
 }
 
-func (h *roomHTTP) writeSessionCookie(c *gin.Context, alias, value string, expiry time.Time, remove bool) {
-	writeRoomCookie(c, roomCookie, alias, value, expiry, remove)
+func (h *roomHTTP) writeSessionCookie(c *gin.Context, alias, value string, expiry time.Time) {
+	writeRoomCookie(c, roomCookie, alias, value, expiry, false)
 }
 
 func writeRoomCookie(c *gin.Context, name, alias, value string, expiry time.Time, remove bool) {

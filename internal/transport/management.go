@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/protection"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
@@ -20,18 +20,19 @@ const (
 	apiTokensPath          = adminPath + "/api-tokens"
 	managementPath         = "/api/v1/manage"
 	managementSettingsPath = managementPath + "/settings"
+	managementRoomsPath    = managementPath + "/rooms"
+	managementExportPath   = managementRoomsPath + "/:id/history/export"
 	managementReviewerPath = "/api/v1/manage/rooms/:id/reviewer-links"
 )
 
 type managementHTTP struct {
 	*adminHTTP
-	mu       sync.Mutex
-	attempts map[string]int
-	window   time.Time
 }
 
 func (h *managementHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPost, managementRoomsPath}:      h.createRoomGlobal,
+		{http.MethodGet, managementExportPath}:      h.exportGlobal,
 		{http.MethodGet, apiTokensPath}:             h.listTokens,
 		{http.MethodPost, apiTokensPath}:            h.createToken,
 		{http.MethodPatch, apiTokensPath + "/:id"}:  h.changeToken,
@@ -55,9 +56,13 @@ func managementIdentity(ctx context.Context) (storage.Principal, string) {
 	return auth.Principal, auth.Credential
 }
 
+func isManagementPath(path string) bool {
+	return path == managementPath || strings.HasPrefix(path, managementPath+"/")
+}
+
 // middleware protects the entire prefix, including subsequently registered handlers.
 func (h *managementHTTP) middleware(c *gin.Context) {
-	if c.Request.URL.Path != managementPath && !strings.HasPrefix(c.Request.URL.Path, managementPath+"/") {
+	if !isManagementPath(c.Request.URL.Path) {
 		c.Next()
 		return
 	}
@@ -78,8 +83,8 @@ func (h *managementHTTP) authenticateManagement(c *gin.Context, mutation bool) (
 		}
 		return storage.Principal{}, "", false
 	}
-	if !h.apiAttempt(c.ClientIP(), time.Now(), false) {
-		c.Header("Retry-After", "60")
+	if decision := h.apiAttempt(c.ClientIP(), time.Now(), false); !decision.Allowed {
+		c.Header("Retry-After", strconv.FormatInt(protection.RetrySeconds(decision.RetryAfter), 10))
 		writeAPIError(c, http.StatusTooManyRequests, "rate_limited", "Too many API authentication attempts")
 		return storage.Principal{}, "", false
 	}
@@ -103,20 +108,11 @@ func (h *managementHTTP) authenticateManagement(c *gin.Context, mutation bool) (
 	return principal, credential.raw, true
 }
 
-func (h *managementHTTP) apiAttempt(address string, now time.Time, failed bool) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !now.Before(h.window) {
-		h.attempts = make(map[string]int)
-		h.window = now.Add(time.Minute)
-	}
-	if h.attempts[address] >= 60 || (h.attempts[address] == 0 && len(h.attempts) >= 4096) {
-		return false
-	}
+func (h *managementHTTP) apiAttempt(address string, now time.Time, failed bool) protection.Decision {
 	if failed {
-		h.attempts[address]++
+		return h.service.Limiter().Allow("api_auth", address, now)
 	}
-	return true
+	return h.service.Limiter().Check("api_auth", address, now)
 }
 
 func (h *managementHTTP) settings(c *gin.Context) {
@@ -225,4 +221,40 @@ func (h *managementHTTP) managementError(c *gin.Context, err error) {
 		return
 	}
 	adminError(c, err)
+}
+
+func (h *managementHTTP) createRoomGlobal(c *gin.Context) {
+	principal, _ := managementIdentity(c.Request.Context())
+	var req room.CreateRequest
+	if !decodeRoomJSON(c, &req, false) || !checkMode(c, req.SessionMode) {
+		return
+	}
+	if principal.Kind == storage.PrincipalAPI && req.SessionMode == "" {
+		req.SessionMode = bearerMode
+	}
+	created, token, err := h.service.CreateAsAdmin(c.Request.Context(), req, c.ClientIP())
+	if err != nil {
+		roomError(c, err)
+		return
+	}
+	if req.SessionMode != bearerMode {
+		h.writeSessionCookie(c, created.Room.Alias, token, created.Session.ExpiresAt)
+	}
+	requestLog(c).Named("management").Info("room created", zap.String("room_id", created.Room.ID), zap.String("actor_kind", principal.Kind), zap.String("actor_id", principal.ID))
+	writeRoomJSON(c, http.StatusCreated, created)
+}
+
+func (h *managementHTTP) exportGlobal(c *gin.Context) {
+	if h.metrics != nil {
+		started := time.Now()
+		defer h.metrics.export.observe(started)
+	}
+	principal, raw := managementIdentity(c.Request.Context())
+	cut, err := h.admin.ExportAsPrincipal(c.Request.Context(), c.Param("id"), principal, raw, time.Now())
+	if err != nil {
+		h.managementError(c, err)
+		return
+	}
+	requestLog(c).Named("management").Info("room history exported", zap.String("room_id", cut.RoomID), zap.String("actor_kind", principal.Kind), zap.String("actor_id", principal.ID))
+	h.writeHistoryExport(c, cut)
 }

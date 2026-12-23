@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/netip"
 	"net/url"
 	"path"
@@ -22,6 +23,8 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
+	Protection             Protection               `mapstructure:"protection"`
+	RuntimeConfig          RuntimeConfig            `mapstructure:"runtime_config"`
 	ContextTrackingEnabled bool                     `mapstructure:"context_tracking_enabled" json:"-"`
 	Archive                Archive                  `mapstructure:"archive"`
 	CodeExecution          settings.ExecutionPolicy `mapstructure:"code_execution"`
@@ -162,6 +165,10 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 
+	powSecret, err := resolveSecret(v, "protection.pow.secret")
+	if err != nil {
+		return Config{}, err
+	}
 	var cfg Config
 	// Unknown or malformed fields may contain secrets. Report the configuration
 	// error without emitting decoder values.
@@ -170,6 +177,10 @@ func Load(path string) (Config, error) {
 	}
 	cfg.Database.DSN = dsn
 	cfg.Admin.Token = adminToken
+	cfg.Protection.PoW.Secret = powSecret
+	if cfg.RuntimeConfig.RefreshInterval < time.Second || cfg.RuntimeConfig.RefreshInterval > time.Hour || cfg.RuntimeConfig.RefreshTimeout < time.Millisecond || cfg.RuntimeConfig.RefreshTimeout > time.Minute {
+		return Config{}, fmt.Errorf("runtime settings schedule: %w", errInvalidConfig)
+	}
 	cfg.sources = sources
 	if cfg.RoomDefaults.SessionTTL == 0 && sources["room_defaults.session_ttl"] != sourceDefault {
 		return Config{}, fmt.Errorf("session lifetime must be positive: %w", errInvalidConfig)
@@ -192,6 +203,7 @@ func Load(path string) (Config, error) {
 // EditableSettings exposes only room defaults and creation settings. Sources
 // are keyed by dotted TOML paths.
 type EditableSettings struct {
+	Protection    Protection          `json:"protection"`
 	CodeExecution PreparationSettings `json:"code_execution"`
 	RoomDefaults  settings.Policy     `json:"room_defaults"`
 	Reviewer      Reviewer            `json:"reviewer"`
@@ -213,11 +225,11 @@ func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSetting
 	if cfg.RoomDefaults.CodeExecution != nil {
 		execution = *cfg.RoomDefaults.CodeExecution
 	}
-	result := EditableSettings{Creation: cfg.Creation, Reviewer: cfg.Reviewer, Sources: make(map[string]string, len(cfg.sources)), CodeExecution: PreparationSettings{
+	result := EditableSettings{Protection: cfg.Protection, Creation: cfg.Creation, Reviewer: cfg.Reviewer, Sources: make(map[string]string, len(cfg.sources)), CodeExecution: PreparationSettings{
 		PreloadMode: execution.PreloadMode, PreloadTimeout: execution.PreloadTimeout, PreloadRetries: execution.PreloadRetries,
 	}}
 	for key, source := range cfg.sources {
-		if key == creationKey || key == reviewerLengthKey || strings.HasPrefix(key, "room_defaults.") || strings.HasPrefix(key, "code_execution.") {
+		if strings.HasPrefix(key, "protection.") || key == creationKey || key == reviewerLengthKey || strings.HasPrefix(key, "room_defaults.") || strings.HasPrefix(key, "code_execution.") {
 			result.Sources[key] = source
 		}
 	}
@@ -237,11 +249,8 @@ func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSetting
 		}
 		result.Sources[key] = sourceAdmin
 	}
-	if !result.Creation.PublicCreationEnabled && strings.TrimSpace(cfg.Admin.Token) == "" {
-		return EditableSettings{}, fmt.Errorf("admin-only creation requires an admin token: %w", errInvalidConfig)
-	}
-	if result.Reviewer.SecretLength < access.MinReviewerLength || result.Reviewer.SecretLength > access.MaxReviewerLength {
-		return EditableSettings{}, fmt.Errorf("reviewer secret length: %w", errInvalidConfig)
+	if err := cfg.validateEditable(result); err != nil {
+		return EditableSettings{}, err
 	}
 	base := cfg.RoomDefaults
 	base.ReviewerSecretLength = result.Reviewer.SecretLength
@@ -260,6 +269,9 @@ func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSetting
 }
 
 func (s *EditableSettings) editableField(key string) any {
+	if strings.HasPrefix(key, "protection.") {
+		return s.Protection.field(key)
+	}
 	switch key {
 	case creationKey:
 		return &s.Creation.PublicCreationEnabled
@@ -282,7 +294,7 @@ func decodeEditable(raw json.RawMessage, dst any) error {
 		if err := json.Unmarshal(raw, &ms); err != nil {
 			return fmt.Errorf("decode milliseconds: %w", err)
 		}
-		if ms <= 0 || ms > settings.MaxPreloadTimeout.Milliseconds() {
+		if ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
 			return errInvalidConfig
 		}
 		*duration = time.Duration(ms) * time.Millisecond
@@ -388,6 +400,7 @@ const (
 
 func defaults() map[string]any {
 	values := settings.DefaultValues()
+	protectionDefaults(values)
 	values["context_tracking_enabled"] = false
 	execution := settings.DefaultExecutionPolicy()
 	values[preloadModeKey] = execution.PreloadMode
@@ -430,4 +443,17 @@ func defaults() map[string]any {
 	values["metrics.path"] = DefaultMetricsPath
 	values[creationKey] = true
 	return values
+}
+
+func (cfg Config) validateEditable(result EditableSettings) error {
+	if !result.Creation.PublicCreationEnabled && strings.TrimSpace(cfg.Admin.Token) == "" {
+		return fmt.Errorf("admin-only creation requires an admin token: %w", errInvalidConfig)
+	}
+	if result.Reviewer.SecretLength < access.MinReviewerLength || result.Reviewer.SecretLength > access.MaxReviewerLength {
+		return fmt.Errorf("reviewer secret length: %w", errInvalidConfig)
+	}
+	if result.CodeExecution.PreloadTimeout > settings.MaxPreloadTimeout {
+		return fmt.Errorf("runtime preparation timeout: %w", errInvalidConfig)
+	}
+	return result.Protection.validate()
 }

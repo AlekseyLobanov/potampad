@@ -186,7 +186,7 @@ func (h *adminHTTP) createRoom(c *gin.Context) {
 	}
 	requestLog(c).Named("room").Info("room created", zap.String("room_id", result.Room.ID), zap.String("source", "admin"))
 	if req.SessionMode != bearerMode {
-		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt)
 	}
 	writeRoomJSON(c, http.StatusCreated, result)
 }
@@ -223,6 +223,7 @@ func (h *adminHTTP) deleteRoom(c *gin.Context) {
 }
 
 func adminError(c *gin.Context, err error) {
+	setRateRetry(c, err)
 	c.Header("Cache-Control", noStore)
 	switch {
 	case errors.Is(err, admin.ErrInvalidToken):

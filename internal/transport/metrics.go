@@ -79,6 +79,7 @@ type streamMetrics struct {
 }
 
 type serviceMetrics struct {
+	settings                         interface{ WriteMetrics(*strings.Builder) }
 	hub                              *realtime.Hub
 	dbStats                          func() sql.DBStats
 	driver                           string
@@ -171,6 +172,9 @@ func (m *serviceMetrics) stream(transport string, replayed bool, started time.Ti
 
 func (m *serviceMetrics) serve(c *gin.Context) {
 	var out strings.Builder
+	if m.settings != nil {
+		m.settings.WriteMetrics(&out)
+	}
 	rooms, connections := m.hub.Counts()
 	writeScalar(&out, "potampad_connected_rooms", "gauge", "", rooms)
 	writeScalar(&out, "potampad_connections", "gauge", "", connections)
