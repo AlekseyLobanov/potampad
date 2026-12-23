@@ -26,7 +26,7 @@ func TestBatchOriginalIdentity(t *testing.T) {
 	if _, err := prepareBatch(request); !errors.Is(err, ErrInvalidChanges) {
 		t.Fatalf("invalid original Unicode: %v", err)
 	}
-	request.ProtocolVersion = 3
+	request.ProtocolVersion = 4
 	if _, err := prepareBatch(request); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("invalid protocol version: %v", err)
 	}

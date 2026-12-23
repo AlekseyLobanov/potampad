@@ -142,7 +142,7 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 		return
 	}
 	watch := streamWatch{
-		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
+		actor: actor, clientID: clientID, subscription: subscription, handle: handle, protocol: first.ProtocolVersion,
 		heartbeat: account.Policy.Presence.HeartbeatInterval, commands: commands,
 		observations: observations, started: started, logger: logger,
 		respond: func(command socketCommand) bool {

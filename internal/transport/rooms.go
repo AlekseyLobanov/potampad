@@ -43,6 +43,10 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodGet, availabilityPath}:                                            h.availability,
+		{http.MethodGet, examStatePath}:                                               h.examState,
+		{http.MethodGet, admissionsPath}:                                              h.listAdmissions,
+		{http.MethodDelete, admissionsPath + "/:participant_id"}:                      h.revokeAdmission,
 		{http.MethodGet, reviewerMetadataPath}:                                        h.getReviewerMetadata,
 		{http.MethodPatch, reviewerMetadataPath}:                                      h.patchReviewerMetadata,
 		{http.MethodPut, "/api/v1/rooms/:alias/execution/settings"}:                   h.setExecution,
@@ -177,6 +181,7 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 	if token != "" && req.SessionMode != bearerMode {
 		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
 	}
+	h.examChanged(c.Request.Context(), c.Param("alias"))
 	writeRoomJSON(c, http.StatusOK, result)
 }
 
@@ -199,6 +204,7 @@ func (h *roomHTTP) setAdmission(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	h.examChanged(c.Request.Context(), c.Param("alias"))
 	writeRoomJSON(c, http.StatusOK, input)
 }
 
@@ -285,7 +291,16 @@ func (h *roomHTTP) metadata(c *gin.Context) {
 
 func (h *roomHTTP) settings(c *gin.Context) {
 	if account, ok := h.readAccount(c); ok {
-		writeRoomJSON(c, http.StatusOK, settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview))
+		policy := settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview)
+		state, err := h.service.Availability(c.Request.Context(), account.Room.Alias)
+		if err != nil {
+			roomError(c, err)
+			return
+		}
+		if state.ProtocolVersion == collaboration.ClassroomProtocol {
+			policy["protocol_version"] = collaboration.ClassroomProtocol
+		}
+		writeRoomJSON(c, http.StatusOK, policy)
 	}
 }
 
@@ -328,10 +343,17 @@ func roomError(c *gin.Context, err error) {
 		fields := append(logging.FailureFields(err), zap.Int("status", status), zap.String("code", code))
 		requestLog(c).Error("HTTP request failed", fields...)
 	}
+	if early, ok := errors.AsType[storage.WindowNotStartedError](err); ok {
+		writeAPIErrorDetails(c, status, code, message, map[string]any{"opens_at": early.OpensAt})
+		return
+	}
 	writeAPIError(c, status, code, message)
 }
 
 func roomOutcome(err error) (int, string, string) {
+	if status, code, message := examOutcome(err); status != 0 {
+		return status, code, message
+	}
 	if errors.Is(err, collaboration.ErrUpgradeRequired) {
 		return http.StatusConflict, "client_upgrade_required", "Reload this page to update PotamPad"
 	}
@@ -393,4 +415,17 @@ func roomEntryOutcome(err error) (int, string, string) {
 	default:
 		return http.StatusServiceUnavailable, "storage_unavailable", "Room service is unavailable"
 	}
+}
+
+func examOutcome(err error) (int, string, string) {
+	if errors.Is(err, storage.ErrAdmissionFull) {
+		return http.StatusConflict, "admission_full", "Room admission limit reached; ask the reviewer to reset a lost session"
+	}
+	if errors.Is(err, storage.ErrAdmissionNotFound) {
+		return http.StatusNotFound, "admission_not_found", "Admission was not found"
+	}
+	if errors.As(err, new(storage.WindowNotStartedError)) {
+		return http.StatusConflict, "window_not_started", "Room has not opened yet"
+	}
+	return 0, "", ""
 }

@@ -37,6 +37,7 @@ var (
 const (
 	LegacyProtocol    = 1
 	ExecutionProtocol = 2
+	ClassroomProtocol = 3
 )
 
 var ErrUpgradeRequired = errors.New("client protocol upgrade required")
@@ -106,6 +107,7 @@ type Event struct {
 }
 
 type SyncPage struct {
+	ProtocolVersion int     `json:"-"`
 	TrackConnection bool    `json:"-"`
 	Events          []Event `json:"events"`
 	NextEventSeq    int64   `json:"next_event_seq"`
@@ -159,7 +161,7 @@ func (s *Service) PushBatchResult(ctx context.Context, actor Actor, req BatchReq
 }
 
 func prepareBatch(req BatchRequest) (Batch, error) {
-	if (req.ProtocolVersion != LegacyProtocol && req.ProtocolVersion != ExecutionProtocol) || req.BaseRevision < 0 || req.BaseRevision > MaxSequence || len(req.Updates) == 0 {
+	if (req.ProtocolVersion < LegacyProtocol || req.ProtocolVersion > ClassroomProtocol) || req.BaseRevision < 0 || req.BaseRevision > MaxSequence || len(req.Updates) == 0 {
 		return Batch{}, ErrInvalidRequest
 	}
 	input := req

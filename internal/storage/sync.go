@@ -79,6 +79,7 @@ func (s *Rooms) ReadSync(ctx context.Context, actor collaboration.Actor, clientI
 		return collaboration.SyncPage{}, err
 	}
 	page, err := readSyncEvents(ctx, tx, state, after, limit)
+	page.ProtocolVersion = floor.protocol
 	for i := range page.Events {
 		page.Events[i].ProtocolVersion = floor.protocol
 	}

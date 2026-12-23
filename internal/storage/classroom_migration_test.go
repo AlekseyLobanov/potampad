@@ -3,6 +3,8 @@ package storage
 import (
 	"database/sql"
 	"encoding/json"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -18,9 +20,6 @@ func TestClassroomUpgrade(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			db := openCanonicalMigrationDB(t, driver)
-			if err := MigrateTo(t.Context(), db, driver, 13, false); err != nil {
-				t.Fatal(err)
-			}
 			store := NewRooms(driver, zap.NewNop(), db)
 			actors := [2]collaboration.Actor{classroomLegacyRoom(t, store), classroomLegacyRoom(t, store)}
 			classroomEditBeforeClose(t, store, actors[1])
@@ -28,9 +27,11 @@ func TestClassroomUpgrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			fixture := classroomDowngradeFixture(t, store)
 			if err := Migrate(t.Context(), db, driver); err != nil {
 				t.Fatal(err)
 			}
+			assertClassroomFixture(t, store, fixture)
 			checkClassroomLegacyPolicies(t, store, actors)
 			after, _, err := store.CloseRoom(t.Context(), actors[1])
 			if err != nil || before != after {
@@ -175,9 +176,6 @@ func TestClassroomUpgradeArchiveAndReview(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			db := openCanonicalMigrationDB(t, driver)
-			if err := MigrateTo(t.Context(), db, driver, 13, false); err != nil {
-				t.Fatal(err)
-			}
 			store := NewRooms(driver, zap.NewNop(), db)
 			actor, id, client := archiveFixture(t, store, false)
 			note, err := store.CreateReviewNote(t.Context(), actor, history.NoteCreate{Text: "Keep this review"})
@@ -193,9 +191,11 @@ func TestClassroomUpgradeArchiveAndReview(t *testing.T) {
 			}
 			drainArchive(t, store, config.Archive{Events: true, Snapshots: true, StepsPerSweep: 1, BlockBytes: 2048, BlockEvents: 4, SnapshotMinBytes: 64, MinSavingsPercent: 15})
 			before := archiveViews(t, store, actor, client)
+			fixture := classroomDowngradeFixture(t, store)
 			if err := Migrate(t.Context(), db, driver); err != nil {
 				t.Fatal(err)
 			}
+			assertClassroomFixture(t, store, fixture)
 			assertArchiveViews(t, before, archiveViews(t, store, actor, client))
 			for _, query := range []string{"SELECT COUNT(*) FROM review_note_versions WHERE room_id=$1", "SELECT COUNT(*) FROM review_intervals WHERE room_id=$1", "SELECT COUNT(*) FROM room_archive_progress WHERE room_id=$1"} {
 				var count int
@@ -225,4 +225,73 @@ func TestClassroomUpgradeContractIsolation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Build genuine old-schema fixtures by downgrading only ordinary version1/2 data.
+// Compare raw persisted rows independently of current repository access methods.
+func classroomDowngradeFixture(t *testing.T, store *Rooms) map[string][]string {
+	t.Helper()
+	for _, table := range []string{"room_extensions", "room_admissions"} {
+		var count int
+		if err := store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("nonlegacy fixture %s count%d %v", table, count, err)
+		}
+	}
+	before := classroomFixtureRows(t, store)
+	if err := MigrateTo(t.Context(), store.db, store.driver, 13, false); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT MAX(version_id) FROM goose_db_version WHERE is_applied=true").Scan(&version); err != nil || version != 13 {
+		t.Fatalf("fixture schema%d %v", version, err)
+	}
+	assertClassroomFixture(t, store, before)
+	return before
+}
+
+func assertClassroomFixture(t *testing.T, store *Rooms, want map[string][]string) {
+	t.Helper()
+	if got := classroomFixtureRows(t, store); !reflect.DeepEqual(got, want) {
+		t.Fatalf("migration changed persisted legacy fixture\ngot%v\nwant%v", got, want)
+	}
+}
+
+func classroomFixtureRows(t *testing.T, store *Rooms) map[string][]string {
+	t.Helper()
+	result := make(map[string][]string)
+	for _, query := range []string{"SELECT * FROM rooms", "SELECT * FROM participants", "SELECT * FROM sessions", "SELECT * FROM clients", "SELECT * FROM document_heads", "SELECT * FROM room_events", "SELECT * FROM edit_batches", "SELECT * FROM snapshots", "SELECT * FROM review_note_versions", "SELECT * FROM review_intervals", "SELECT * FROM room_archive_blocks", "SELECT * FROM room_archive_progress"} {
+		rows, err := store.db.QueryContext(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			values := make([]any, len(columns))
+			refs := make([]any, len(columns))
+			for i := range values {
+				refs[i] = &values[i]
+			}
+			if err := rows.Scan(refs...); err != nil {
+				t.Fatal(err)
+			}
+			record := make(map[string]any, len(columns))
+			for i, col := range columns {
+				record[col] = values[i]
+			}
+			raw, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result[query] = append(result[query], string(raw))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+		sort.Strings(result[query])
+	}
+	return result
 }

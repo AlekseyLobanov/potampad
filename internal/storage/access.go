@@ -38,6 +38,7 @@ func (t *timestampValue) Scan(value any) error {
 type Document = collaboration.Document
 
 type RoomAccess struct {
+	Exam               *ExamState
 	InterviewStartedAt *time.Time
 	ClosedAt           *time.Time
 	ReviewSeq          int64
@@ -49,6 +50,8 @@ type RoomAccess struct {
 }
 
 type JoinInput struct {
+	ProtocolVersion    int
+	issuedAt           time.Time
 	Alias, DisplayName string
 	Previous, Reviewer *access.Digest
 	Token              access.Digest
@@ -82,6 +85,16 @@ func (s *Rooms) loadOverrides(ctx context.Context, db queryer, lock bool) (setti
 }
 
 func (s *Rooms) roomForWrite(ctx context.Context, tx *sql.Tx, alias string) (Room, error) {
+	var id string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM rooms WHERE alias=$1", alias).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Room{}, ErrRoomNotFound
+		}
+		return Room{}, fmt.Errorf("find room before lock: %w", err)
+	}
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return Room{}, err
+	}
 	const selectRoom = "SELECT id,alias,status,created_at,admission_locked FROM rooms WHERE alias=$1"
 	query := selectRoom + " FOR UPDATE"
 	if s.driver == sqliteDriver {
@@ -104,6 +117,19 @@ func (s *Rooms) Account(ctx context.Context, alias string, token access.Digest) 
 }
 
 func (s *Rooms) account(ctx context.Context, db queryer, alias string, token access.Digest) (RoomAccess, error) {
+	result, err := s.sessionAccount(ctx, db, alias, token)
+	if err != nil {
+		return RoomAccess{}, err
+	}
+	if err := s.checkExamAccess(ctx, db, result, time.Now().UTC()); err != nil {
+		return RoomAccess{}, err
+	}
+	return result, nil
+}
+
+// sessionAccount checks the current credential independently of participant exam access.
+// A verified reviewer grant can promote its holder after the participant deadline.
+func (s *Rooms) sessionAccount(ctx context.Context, db queryer, alias string, token access.Digest) (RoomAccess, error) {
 	var result RoomAccess
 	var created, expiry timestampValue
 	var interviewStarted, closed *timestampValue
@@ -152,6 +178,18 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 	if err != nil {
 		return Joined{}, err
 	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	e, err := readExam(ctx, tx, room.ID)
+	if err != nil {
+		return Joined{}, err
+	}
+	if in.ProtocolVersion == 0 {
+		in.ProtocolVersion = collaboration.LegacyProtocol
+	}
+	if in.ProtocolVersion < collaboration.LegacyProtocol || in.ProtocolVersion > collaboration.ClassroomProtocol {
+		return Joined{}, collaboration.ErrUpgradeRequired
+	}
+	in.issuedAt = now
 	open := room.Status == access.OpenStatus
 	role := access.Participant
 	if in.Reviewer != nil {
@@ -160,8 +198,14 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 			return Joined{}, err
 		}
 	}
+	if err := s.joinExam(ctx, tx, room, in, role, e, now); err != nil {
+		return Joined{}, err
+	}
 	session, issued, renewed, err := s.joinSession(ctx, tx, room, in, role)
 	if err != nil {
+		return Joined{}, err
+	}
+	if err := s.finishExamJoin(ctx, tx, room, session, issued, renewed, e, now); err != nil {
 		return Joined{}, err
 	}
 	if issued && role == access.Participant {
@@ -196,7 +240,11 @@ func checkGrant(ctx context.Context, tx *sql.Tx, roomID string, digest access.Di
 
 func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role) (access.Session, bool, bool, error) {
 	if in.Previous != nil {
-		account, err := s.account(ctx, tx, room.Alias, *in.Previous)
+		read := s.account
+		if role == access.Reviewer {
+			read = s.sessionAccount
+		}
+		account, err := read(ctx, tx, room.Alias, *in.Previous)
 		switch {
 		case err == nil:
 			if role == access.Participant && room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
@@ -221,6 +269,15 @@ func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinI
 	}
 	if in.DisplayName == "" {
 		return access.Session{}, false, false, access.ErrDisplayNameRequired
+	}
+	if role == access.Participant {
+		e, err := readExam(ctx, tx, room.ID)
+		if err != nil {
+			return access.Session{}, false, false, err
+		}
+		if err := s.reserveSeat(ctx, tx, room, e); err != nil {
+			return access.Session{}, false, false, err
+		}
 	}
 	session, err := s.insertSession(ctx, tx, room, in, role)
 	return session, true, false, err
@@ -249,7 +306,10 @@ func (s *Rooms) insertSession(ctx context.Context, tx *sql.Tx, room Room, in Joi
 	if err := json.Unmarshal(raw, &policy); err != nil {
 		return access.Session{}, fmt.Errorf("decode session lifetime policy: %w", err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := in.issuedAt
+	if now.IsZero() {
+		now = time.Now().UTC().Truncate(time.Microsecond)
+	}
 	session := access.Session{
 		ID: newUUID(now), ParticipantID: newUUID(now), DisplayName: in.DisplayName, Role: role,
 		ExpiresAt: now.Add(policy.EffectiveSessionTTL()), Rights: role.Rights(room.Status == access.OpenStatus),
@@ -339,7 +399,7 @@ func (s *Rooms) Bootstrap(ctx context.Context, alias string, token access.Digest
 }
 
 func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access.Digest, version int) (RoomAccess, string, error) {
-	if version != collaboration.LegacyProtocol && version != collaboration.ExecutionProtocol {
+	if version < collaboration.LegacyProtocol || version > collaboration.ClassroomProtocol {
 		return RoomAccess{}, "", collaboration.ErrUpgradeRequired
 	}
 	tx, err := s.beginWrite(ctx)
@@ -366,6 +426,17 @@ func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access
 		if err != nil {
 			return RoomAccess{}, "", err
 		}
+	}
+	if version == collaboration.ClassroomProtocol {
+		e, err := readExam(ctx, tx, room.ID)
+		if err != nil {
+			return RoomAccess{}, "", err
+		}
+		exam, err := s.projectExamState(ctx, tx, account, e)
+		if err != nil {
+			return RoomAccess{}, "", err
+		}
+		account.Exam = &exam
 	}
 	id := newUUID(time.Now())
 	if _, err := tx.ExecContext(ctx, `

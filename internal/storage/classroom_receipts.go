@@ -23,6 +23,10 @@ func WithManagementCredential(ctx context.Context, raw string) context.Context {
 }
 
 func (s *Rooms) authorizeManagement(ctx context.Context, tx *sql.Tx, actor Principal, now time.Time) error {
+	return s.authorizeManagementMode(ctx, tx, actor, now, true)
+}
+
+func (s *Rooms) authorizeManagementMode(ctx context.Context, tx *sql.Tx, actor Principal, now time.Time, lock bool) error {
 	if actor.Kind == PrincipalAdmin {
 		return nil
 	}
@@ -36,7 +40,7 @@ func (s *Rooms) authorizeManagement(ctx context.Context, tx *sql.Tx, actor Princ
 	actor.ID = strings.ToLower(actor.ID)
 	digest := access.Hash(raw)
 	query := "SELECT id FROM api_tokens WHERE id=$1 AND digest=$2 AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at>$3)"
-	if s.driver != sqliteDriver {
+	if lock && s.driver != sqliteDriver {
 		query += " FOR SHARE OF api_tokens"
 	}
 	var id string

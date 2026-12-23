@@ -1,20 +1,153 @@
 {
-  "group_create": {"title":"Synthetic exam","notes":"Private operator notes","expires_at":null},
-  "room_create": {
-    "group_id":"019b3f00-0000-7000-8000-000000000001",
-    "title":"Variant 😀",
-    "notes":"Private reviewer notes",
-    "begin_at":"2027-01-15T07:00:00Z",
-    "end_at":"2027-01-15T08:00:00Z",
-    "time_limit_ms":1800000,
-    "max_users":1,
-    "language":"python",
-    "content":"print('😀')\n"
+  "group_create": {
+    "title": "Synthetic exam",
+    "notes": "Private operator notes",
+    "expires_at": null
   },
-  "metadata":{"title":"Variant 😀","notes":"Private reviewer notes","version":1},
-  "metadata_patch":{"expected_version":1,"notes":"Updated after close"},
-  "group_patch":{"expected_version":1,"expires_at":null},
-  "group_summary":{"total":1,"statuses":{"scheduled":1,"waiting":0,"running":0,"closed":0},"close_reasons":{}},
-  "idempotency_key":"019b3f00-0000-7000-8000-000000000002",
-  "runtime_unavailable":{"error":{"code":"runtime_unavailable","message":"Conflict","details":{}}}
+  "room_create": {
+    "group_id": "019b3f00-0000-7000-8000-000000000001",
+    "title": "Variant 😀",
+    "notes": "Private reviewer notes",
+    "begin_at": "2027-01-15T07:00:00Z",
+    "end_at": "2027-01-15T08:00:00Z",
+    "time_limit_ms": 1800000,
+    "max_users": 1,
+    "language": "python",
+    "content": "print('😀')\n"
+  },
+  "metadata": {
+    "title": "Variant 😀",
+    "notes": "Private reviewer notes",
+    "version": 1
+  },
+  "metadata_patch": {
+    "expected_version": 1,
+    "notes": "Updated after close"
+  },
+  "group_patch": {
+    "expected_version": 1,
+    "expires_at": null
+  },
+  "group_summary": {
+    "total": 1,
+    "statuses": {
+      "scheduled": 1,
+      "waiting": 0,
+      "running": 0,
+      "closed": 0
+    },
+    "close_reasons": {}
+  },
+  "idempotency_key": "019b3f00-0000-7000-8000-000000000002",
+  "runtime_unavailable": {
+    "error": {
+      "code": "runtime_unavailable",
+      "message": "Conflict",
+      "details": {}
+    }
+  },
+  "availability": {
+    "protocol_version": 3,
+    "state": "scheduled",
+    "server_now": "2027-01-15T06:55:00Z",
+    "opens_at": "2027-01-15T07:00:00Z",
+    "runtime": null
+  },
+  "join_v3": {
+    "display_name": "Synthetic Student",
+    "session_mode": "cookie",
+    "protocol_version": 3
+  },
+  "exam_state": {
+    "protocol_version": 3,
+    "state": "running",
+    "server_now": "2027-01-15T07:01:00Z",
+    "opens_at": "2027-01-15T07:00:00Z",
+    "end_at": "2027-01-15T08:00:00Z",
+    "first_join_at": "2027-01-15T07:00:30Z",
+    "deadline_at": "2027-01-15T07:30:30Z",
+    "closed_at": null,
+    "close_reason": null,
+    "version": 1
+  },
+  "admissions": {
+    "items": [
+      {
+        "participant_id": "019b3f00-0000-7000-8000-000000000005",
+        "display_name": "Synthetic Student",
+        "admitted_at": "2027-01-15T07:00:30Z",
+        "revoked_at": null
+      }
+    ],
+    "next_cursor": null
+  },
+  "state_notice": {
+    "protocol_version": 3,
+    "type": "exam.state_changed",
+    "payload": {}
+  },
+  "revoked_notice": {
+    "protocol_version": 3,
+    "type": "access.revoked",
+    "payload": {}
+  },
+  "admission_errors": [
+    {
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "client_upgrade_required",
+          "message": "Reload this page to update PotamPad",
+          "details": {}
+        },
+        "request_id": "fixture-client_upgrade_required"
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "window_not_started",
+          "message": "Room has not opened yet",
+          "details": {
+            "opens_at": "2027-01-15T07:00:00Z"
+          }
+        },
+        "request_id": "fixture-window_not_started"
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "admission_full",
+          "message": "Room admission limit reached; ask the reviewer to reset a lost session",
+          "details": {}
+        },
+        "request_id": "fixture-admission_full"
+      }
+    },
+    {
+      "status": 401,
+      "response": {
+        "error": {
+          "code": "session_required",
+          "message": "A valid room session is required",
+          "details": {}
+        },
+        "request_id": "fixture-session_required"
+      }
+    },
+    {
+      "status": 404,
+      "response": {
+        "error": {
+          "code": "admission_not_found",
+          "message": "Admission was not found",
+          "details": {}
+        },
+        "request_id": "fixture-admission_not_found"
+      }
+    }
+  ]
 }

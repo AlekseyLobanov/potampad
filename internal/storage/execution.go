@@ -489,11 +489,18 @@ FROM execution_runs WHERE room_id=$1`
 }
 
 func verifyProtocol(ctx context.Context, tx *sql.Tx, roomID string, version int) error {
-	if version == collaboration.ExecutionProtocol {
+	e, err := readExam(ctx, tx, roomID)
+	if err != nil {
+		return err
+	}
+	if version < collaboration.LegacyProtocol || version > collaboration.ClassroomProtocol || (e.classroom && version != collaboration.ClassroomProtocol) {
+		return collaboration.ErrUpgradeRequired
+	}
+	if version >= collaboration.ExecutionProtocol {
 		return nil
 	}
 	var required bool
-	err := tx.QueryRowContext(ctx, "SELECT requires_v2 FROM room_execution WHERE room_id=$1", roomID).Scan(&required)
+	err = tx.QueryRowContext(ctx, "SELECT requires_v2 FROM room_execution WHERE room_id=$1", roomID).Scan(&required)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read room protocol requirement: %w", err)
 	}

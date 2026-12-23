@@ -39,6 +39,10 @@ const (
 const bearerSession = "bearer"
 
 type repository interface {
+	Availability(context.Context, string) (storage.Availability, error)
+	ExamState(context.Context, collaboration.Actor) (storage.ExamState, error)
+	ListAdmissions(context.Context, storage.Principal, string, storage.ClassroomPage) ([]storage.Admission, error)
+	RevokeAdmission(context.Context, storage.Principal, string, string) error
 	ReviewerMetadata(context.Context, collaboration.Actor) (storage.RoomMetadata, error)
 	PatchReviewerMetadata(context.Context, collaboration.Actor, storage.MetadataPatch) (storage.RoomMetadata, error)
 	SetExecution(context.Context, collaboration.Actor, storage.SetExecutionRequest) (storage.SetExecutionReply, error)
@@ -135,12 +139,14 @@ type CreateRequest struct {
 }
 
 type JoinRequest struct {
-	DisplayName string `json:"display_name"`
-	SessionMode string `json:"session_mode"`
-	Secret      string `json:"secret,omitempty"`
+	ProtocolVersion int    `json:"protocol_version,omitempty"`
+	DisplayName     string `json:"display_name"`
+	SessionMode     string `json:"session_mode"`
+	Secret          string `json:"secret,omitempty"`
 }
 
 type Bootstrap struct {
+	ExamState       *storage.ExamState     `json:"exam_state,omitempty"`
 	ReportContext   bool                   `json:"report_context,omitempty"`
 	Execution       storage.ExecutionState `json:"execution"`
 	ClientID        string                 `json:"client_id"`
@@ -286,7 +292,7 @@ func (s *Service) Enter(ctx context.Context, roomAlias, previous, address string
 		return SessionResult{}, "", fmt.Errorf("normalize room entry alias: %w", err)
 	}
 	token := access.SessionToken()
-	in := storage.JoinInput{Alias: normalized, DisplayName: name, Token: access.Hash(token)}
+	in := storage.JoinInput{Alias: normalized, DisplayName: name, Token: access.Hash(token), ProtocolVersion: req.ProtocolVersion}
 	if previous != "" {
 		digest := access.Hash(previous)
 		in.Previous = &digest
@@ -415,6 +421,7 @@ func (s *Service) BootstrapVersion(ctx context.Context, roomAlias, credential st
 	policy := settings.ProjectPolicy(account.Policy, account.Session.Rights.CanReview)
 	policy["protocol_version"] = version
 	return Bootstrap{
+		ExamState:     account.Exam,
 		ReportContext: account.Policy.ContextTrackingEnabled && account.Session.Role == access.Participant && account.Room.Status == access.OpenStatus,
 		ClientID:      id, InitialRevision: account.Document.Revision, InitialEventSeq: account.Document.EventSeq,
 		Room: Info(account.Room), Document: account.Document, Rights: account.Session.Rights, Execution: account.Execution,

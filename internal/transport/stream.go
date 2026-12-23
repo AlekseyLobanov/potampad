@@ -89,7 +89,7 @@ func (h *roomHTTP) events(c *gin.Context) {
 		return
 	}
 	watch := streamWatch{
-		actor: actor, clientID: clientID, subscription: subscription, handle: handle,
+		actor: actor, clientID: clientID, subscription: subscription, handle: handle, protocol: first.ProtocolVersion,
 		heartbeat:    state.Policy.Presence.HeartbeatInterval,
 		observations: observations, started: started, logger: logger,
 	}
@@ -133,6 +133,7 @@ func (h *roomHTTP) detachStream(ctx context.Context, actor collaboration.Actor, 
 }
 
 type streamWatch struct {
+	protocol     int
 	observations *streamMetrics
 	started      time.Time
 	logger       *zap.Logger
@@ -180,8 +181,11 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 		}
 		next, err := h.service.Edits().Sync(ctx, watch.actor, watch.clientID, page.NextEventSeq, collaboration.MaxSyncPage)
 		if err != nil {
-			sendStreamSyncError(ctx, stream, watch.logger, err)
+			sendStreamSyncErrorVersion(ctx, stream, watch.logger, err, watch.protocol)
 			return page.HeadRevision
+		}
+		if watch.protocol == collaboration.ClassroomProtocol {
+			notice.ProtocolVersion = watch.protocol
 		}
 		if !sendPage(ctx, stream, next) || (notice.Type != "" && !stream.send(ctx, notice.Type, "", notice)) {
 			return page.HeadRevision
@@ -190,8 +194,10 @@ func (h *roomHTTP) runEvents(ctx context.Context, stream streamWriter, watch str
 	}
 }
 
-func sendStreamSyncError(ctx context.Context, stream streamWriter, logger *zap.Logger, err error) {
+func sendStreamSyncErrorVersion(ctx context.Context, stream streamWriter, logger *zap.Logger, err error, version int) {
 	switch {
+	case errors.Is(err, access.ErrSessionRequired) && version == collaboration.ClassroomProtocol:
+		stream.send(ctx, "access.revoked", "", presence.Notice{ProtocolVersion: version, Type: "access.revoked", Payload: struct{}{}})
 	case errors.Is(err, collaboration.ErrUpgradeRequired):
 		stream.send(ctx, "client.upgrade_required", "", map[string]string{"type": "client.upgrade_required"})
 	case errors.Is(err, access.ErrRoomClosed):

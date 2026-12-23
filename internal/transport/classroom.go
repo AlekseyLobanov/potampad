@@ -22,16 +22,18 @@ const (
 
 func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
-		{http.MethodGet, managementGroupsPath}:                  h.listClassroomGroups,
-		{http.MethodPost, managementGroupsPath}:                 h.createClassroomGroup,
-		{http.MethodGet, managementGroupsPath + "/:id"}:         h.getClassroomGroup,
-		{http.MethodPatch, managementGroupsPath + "/:id"}:       h.patchClassroomGroup,
-		{http.MethodGet, managementGroupsPath + "/:id/rooms"}:   h.listClassroomRooms,
-		{http.MethodGet, managementGroupsPath + "/:id/summary"}: h.classroomSummary,
-		{http.MethodGet, managementRoomsPath}:                   h.listClassroomRooms,
-		{http.MethodPost, managementRoomsPath}:                  h.createClassroomRoom,
-		{http.MethodGet, managementRoomsPath + "/:id"}:          h.getClassroomRoom,
-		{http.MethodPatch, managementRoomsPath + "/:id"}:        h.patchClassroomRoom,
+		{http.MethodGet, managementAdmissionsPath}:                         h.listAdmissions,
+		{http.MethodDelete, managementAdmissionsPath + "/:participant_id"}: h.revokeAdmission,
+		{http.MethodGet, managementGroupsPath}:                             h.listClassroomGroups,
+		{http.MethodPost, managementGroupsPath}:                            h.createClassroomGroup,
+		{http.MethodGet, managementGroupsPath + "/:id"}:                    h.getClassroomGroup,
+		{http.MethodPatch, managementGroupsPath + "/:id"}:                  h.patchClassroomGroup,
+		{http.MethodGet, managementGroupsPath + "/:id/rooms"}:              h.listClassroomRooms,
+		{http.MethodGet, managementGroupsPath + "/:id/summary"}:            h.classroomSummary,
+		{http.MethodGet, managementRoomsPath}:                              h.listClassroomRooms,
+		{http.MethodPost, managementRoomsPath}:                             h.createClassroomRoom,
+		{http.MethodGet, managementRoomsPath + "/:id"}:                     h.getClassroomRoom,
+		{http.MethodPatch, managementRoomsPath + "/:id"}:                   h.patchClassroomRoom,
 	}
 }
 

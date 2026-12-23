@@ -23,7 +23,13 @@
       "sql",
       "json",
       "markdown"
-    ]
+    ],
+    "supported_protocol_versions": [
+      1,
+      2,
+      3
+    ],
+    "classroom_available": false
   },
   "create_room": {
     "request": {

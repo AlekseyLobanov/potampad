@@ -145,7 +145,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 			}
 		}
 		response := gin.H{
-			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "room_operations_available": service != nil,
+			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": false, "room_operations_available": service != nil,
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
 		}
 		if suggestedAlias != "" {
@@ -171,9 +171,13 @@ type errorEnvelope struct {
 }
 
 func writeAPIError(c *gin.Context, status int, code, message string) {
+	writeAPIErrorDetails(c, status, code, message, map[string]any{})
+}
+
+func writeAPIErrorDetails(c *gin.Context, status int, code, message string, details map[string]any) {
 	c.Set(apiErrorCodeKey, code)
 	c.AbortWithStatusJSON(status, errorEnvelope{
-		Error:     apiError{Code: code, Message: message, Details: map[string]any{}},
+		Error:     apiError{Code: code, Message: message, Details: details},
 		RequestID: requestID(c),
 	})
 }
@@ -182,6 +186,12 @@ type route struct{ method, path string }
 
 func plannedRoutes() []route {
 	return []route{
+		{http.MethodGet, availabilityPath},
+		{http.MethodGet, examStatePath},
+		{http.MethodGet, admissionsPath},
+		{http.MethodDelete, admissionsPath + "/:participant_id"},
+		{http.MethodGet, managementAdmissionsPath},
+		{http.MethodDelete, managementAdmissionsPath + "/:participant_id"},
 		{http.MethodPost, "/api/v1/rooms"},
 		{http.MethodPost, "/api/v1/rooms/:alias/join"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"},

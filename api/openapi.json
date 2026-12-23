@@ -161,6 +161,16 @@
           },
           "501": {
             "$ref": "#/components/responses/NotImplemented"
+          },
+          "409": {
+            "description": "client_upgrade_required before seat/session creation; window_not_started includes details.opens_at; admission_full lifetime limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -238,6 +248,16 @@
           },
           "501": {
             "$ref": "#/components/responses/NotImplemented"
+          },
+          "409": {
+            "description": "client_upgrade_required before seat/session creation; window_not_started includes details.opens_at; admission_full lifetime limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -694,7 +714,8 @@
                     "type": "integer",
                     "enum": [
                       1,
-                      2
+                      2,
+                      3
                     ]
                   },
                   "browser_client_id": {
@@ -1106,7 +1127,7 @@
       "get": {
         "operationId": "openWebSocket",
         "summary": "Upgrade to an ordered connection. Browser Origin must match the public origin",
-        "description": "A successful upgrade can be followed by a connection-level room_full error before admission. Confirm presence for the client before enabling edits. Wait for a place and reconnect from the applied cursor.",
+        "description": "A successful upgrade can be followed by a connection-level room_full error before admission. Confirm presence for the client before enabling edits. Wait for a place and reconnect from the applied cursor. Protocol is stored on bootstrap client; protocol3 supports ephemeral exam.state_changed/access.revoked. Revoked sessions cannot receive further document events after access rejection.",
         "security": [
           {
             "roomCookie": []
@@ -1188,7 +1209,7 @@
       "get": {
         "operationId": "streamEvents",
         "summary": "Stream durable events with id equal to event_seq. Ephemeral events omit id",
-        "description": "A successful editable stream registers presence for its client. Capacity refusal is 429 room_full. EventSource clients can use polling registration to recover an admission error that the browser does not expose.",
+        "description": "A successful editable stream registers presence for its client. Capacity refusal is 429 room_full. EventSource clients can use polling registration to recover an admission error that the browser does not expose. Protocol is stored on bootstrap client; protocol3 ephemeral exam.state_changed/access.revoked have no SSE id and require authorized state refetch. Access is rechecked on every sync cycle.",
         "security": [
           {
             "roomCookie": []
@@ -5280,6 +5301,712 @@
           }
         }
       }
+    },
+    "/api/v1/rooms/{alias}/availability": {
+      "get": {
+        "operationId": "roomAvailability",
+        "summary": "roomAvailability",
+        "description": "Public safe projection; never issues admission, starts timer or discloses document/files/private metadata. All responses no-store.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/exam-state": {
+      "get": {
+        "operationId": "roomExamState",
+        "summary": "roomExamState",
+        "description": "Current session/admission required. Participant projection excludes quota and private metadata; reviewers retain access after close. version tracks configuration, not clock or seat revisions. All responses no-store.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExamState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/admissions": {
+      "get": {
+        "operationId": "reviewerAdmissions",
+        "summary": "reviewerAdmissions",
+        "description": "All lifetime admissions, including revoked, ordered by admitted_at,participant_id. Delegates may read only. All responses no-store.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/admissions/{participant_id}": {
+      "delete": {
+        "operationId": "reviewerRevokeAdmission",
+        "summary": "reviewerRevokeAdmission",
+        "description": "Atomically revokes all target sessions and releases seat; retains history and first_join_at. Full reviewer or management required. Existing revoked admission is idempotent204. All responses no-store.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          },
+          {
+            "name": "participant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "204": {
+            "description": "Admission revoked; empty body",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/rooms/{id}/admissions": {
+      "get": {
+        "operationId": "managementAdmissions",
+        "summary": "managementAdmissions",
+        "description": "All lifetime admissions, including revoked, ordered by admitted_at,participant_id. Delegates may read only. All responses no-store.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/manage/rooms/{id}/admissions/{participant_id}": {
+      "delete": {
+        "operationId": "managementRevokeAdmission",
+        "summary": "managementRevokeAdmission",
+        "description": "Atomically revokes all target sessions and releases seat; retains history and first_join_at. Full reviewer or management required. Existing revoked admission is idempotent204. All responses no-store.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "participant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "204": {
+            "description": "Admission revoked; empty body",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5811,6 +6538,21 @@
                 "markdown"
               ]
             }
+          },
+          "supported_protocol_versions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          "classroom_available": {
+            "type": "boolean",
+            "description": "Release readiness gate; false until classroom verification gates pass."
           }
         },
         "additionalProperties": false,
@@ -5820,7 +6562,9 @@
           "room_operations_available",
           "public_creation_enabled",
           "alias",
-          "languages"
+          "languages",
+          "supported_protocol_versions",
+          "classroom_available"
         ]
       },
       "Rights": {
@@ -6072,6 +6816,16 @@
               "cookie",
               "bearer"
             ]
+          },
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "default": 1,
+            "description": "Classroom requires3; versions1/2 rejected before issuing any seat/session."
           }
         },
         "additionalProperties": false
@@ -6092,6 +6846,16 @@
               "cookie",
               "bearer"
             ]
+          },
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "default": 1,
+            "description": "Classroom requires3; versions1/2 rejected before issuing any seat/session."
           }
         },
         "additionalProperties": false,
@@ -6376,7 +7140,12 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "enum": [
+              1,
+              2,
+              3
+            ]
           },
           "changes_format": {
             "type": "string",
@@ -6548,6 +7317,10 @@
           },
           "report_context": {
             "type": "boolean"
+          },
+          "exam_state": {
+            "$ref": "#/components/schemas/ExamState",
+            "description": "Present only for a negotiated protocol3 bootstrap."
           }
         },
         "additionalProperties": false,
@@ -6702,7 +7475,12 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "enum": [
+              1,
+              2,
+              3
+            ]
           },
           "batch_id": {
             "type": "string",
@@ -6840,7 +7618,12 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "enum": [
+              1,
+              2,
+              3
+            ]
           },
           "event_seq": {
             "type": "integer",
@@ -8787,7 +9570,9 @@
               "presence.left",
               "heartbeat",
               "session.role_changed",
-              "access.closed"
+              "access.closed",
+              "exam.state_changed",
+              "access.revoked"
             ]
           },
           "payload": {
@@ -10148,6 +10933,189 @@
           "items",
           "next_cursor"
         ]
+      },
+      "Availability": {
+        "type": "object",
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "waiting",
+              "running",
+              "closed"
+            ]
+          },
+          "server_now": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "opens_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "runtime": {
+            "type": "object",
+            "nullable": true,
+            "description": "Null in B4. B7 exposes public runtime reference only before_join with execution allowed; never private blocks/data."
+          }
+        },
+        "required": [
+          "protocol_version",
+          "state",
+          "server_now",
+          "opens_at",
+          "runtime"
+        ],
+        "additionalProperties": false
+      },
+      "ExamState": {
+        "type": "object",
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              3
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "waiting",
+              "running",
+              "closed"
+            ]
+          },
+          "server_now": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "opens_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "first_join_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "deadline_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "close_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "admission_locked": {
+            "type": "boolean",
+            "description": "Reviewer-only."
+          },
+          "max_users": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "nullable": true,
+            "description": "Reviewer-only."
+          },
+          "active_seats": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Reviewer-only; lifetime active admissions independent of presence."
+          }
+        },
+        "required": [
+          "protocol_version",
+          "state",
+          "server_now",
+          "opens_at",
+          "end_at",
+          "first_join_at",
+          "deadline_at",
+          "closed_at",
+          "close_reason",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "Admission": {
+        "type": "object",
+        "properties": {
+          "participant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "admitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revoked_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "participant_id",
+          "display_name",
+          "admitted_at",
+          "revoked_at"
+        ],
+        "additionalProperties": false
+      },
+      "AdmissionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Admission"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
       }
     }
   }
