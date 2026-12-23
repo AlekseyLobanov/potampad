@@ -22,6 +22,7 @@ const (
 
 func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPost, managementRoomsPath + "/:id/close"}:              h.closeManagedRoom,
 		{http.MethodGet, managementAdmissionsPath}:                         h.listAdmissions,
 		{http.MethodDelete, managementAdmissionsPath + "/:participant_id"}: h.revokeAdmission,
 		{http.MethodGet, managementGroupsPath}:                             h.listClassroomGroups,
@@ -288,4 +289,14 @@ func validJSONSurrogates(raw []byte) bool {
 		}
 	}
 	return true
+}
+
+func (h *managementHTTP) closeManagedRoom(c *gin.Context) {
+	ctx, actor := classroomIdentity(c)
+	result, _, err := h.admin.CloseManagedRoom(ctx, actor, c.Param("id"))
+	if err != nil {
+		h.classroomError(c, err)
+		return
+	}
+	writeRoomJSON(c, http.StatusOK, result)
 }

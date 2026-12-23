@@ -121,7 +121,18 @@ func (s *Rooms) account(ctx context.Context, db queryer, alias string, token acc
 	if err != nil {
 		return RoomAccess{}, err
 	}
-	if err := s.checkExamAccess(ctx, db, result, time.Now().UTC()); err != nil {
+	if err := s.checkExamAccess(ctx, db, result, s.now().UTC()); err != nil {
+		return RoomAccess{}, err
+	}
+	return result, nil
+}
+
+func (s *Rooms) accountAt(ctx context.Context, db queryer, alias string, token access.Digest, now time.Time) (RoomAccess, error) {
+	result, err := s.sessionAccount(ctx, db, alias, token)
+	if err != nil {
+		return RoomAccess{}, err
+	}
+	if err := s.checkExamAccess(ctx, db, result, now); err != nil {
 		return RoomAccess{}, err
 	}
 	return result, nil
@@ -178,7 +189,7 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 	if err != nil {
 		return Joined{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := s.now().UTC().Truncate(time.Microsecond)
 	e, err := readExam(ctx, tx, room.ID)
 	if err != nil {
 		return Joined{}, err
@@ -197,6 +208,15 @@ func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
 		if err := checkGrant(ctx, tx, room.ID, *in.Reviewer); err != nil {
 			return Joined{}, err
 		}
+	}
+	expired, err := s.expireJoinLocked(ctx, tx, room, in, role, e, now)
+	if err != nil {
+		return Joined{}, err
+	}
+	if expired {
+		room.Status = access.ClosedStatus
+		e.status = access.ClosedStatus
+		open = false
 	}
 	if err := s.joinExam(ctx, tx, room, in, role, e, now); err != nil {
 		return Joined{}, err
@@ -223,6 +243,7 @@ UPDATE rooms SET interview_started_at=COALESCE(interview_started_at,
 	if err := tx.Commit(); err != nil {
 		return Joined{}, fmt.Errorf("commit room entry: %w", err)
 	}
+	s.notifyIf(room.Alias, expired)
 	return Joined{Room: room, Session: session, Issued: issued, Renewed: renewed}, nil
 }
 
@@ -240,11 +261,10 @@ func checkGrant(ctx context.Context, tx *sql.Tx, roomID string, digest access.Di
 
 func (s *Rooms) joinSession(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role) (access.Session, bool, bool, error) {
 	if in.Previous != nil {
-		read := s.account
-		if role == access.Reviewer {
-			read = s.sessionAccount
+		account, err := s.sessionAccount(ctx, tx, room.Alias, *in.Previous)
+		if err == nil && role != access.Reviewer {
+			err = s.checkExamAccess(ctx, tx, account, in.issuedAt)
 		}
-		account, err := read(ctx, tx, room.Alias, *in.Previous)
 		switch {
 		case err == nil:
 			if role == access.Participant && room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
@@ -359,11 +379,37 @@ func (s *Rooms) touchRoom(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 func (s *Rooms) Logout(ctx context.Context, alias string, token access.Digest) error {
-	if _, err := s.db.ExecContext(ctx, `
-UPDATE sessions SET revoked_at=$3 WHERE token_hash=$1 AND revoked_at IS NULL
-AND room_id=(SELECT id FROM rooms WHERE alias=$2)`, token[:], alias, s.timestamp(time.Now())); err != nil {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	room, err := s.roomForWrite(ctx, tx, alias)
+	if errors.Is(err, ErrRoomNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	state, err := s.sessionAccount(ctx, tx, alias, token)
+	if errors.Is(err, access.ErrSessionRequired) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	changed, err := s.reconcileAllowedAt(ctx, tx, state, now)
+	if err != nil && !errors.Is(err, ErrRoomNotFound) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL", state.Session.ID, s.timestamp(now)); err != nil {
 		return fmt.Errorf("revoke room session: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit room logout: %w", err)
+	}
+	s.notifyIf(room.Alias, changed)
 	return nil
 }
 
@@ -384,6 +430,10 @@ func (s *Rooms) IssueReviewerGrant(ctx context.Context, alias string, token, gra
 	if account.Session.Role != access.Reviewer {
 		return access.ErrReviewerRequired
 	}
+	changed, err := s.reconcileAllowedLocked(ctx, tx, account)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO reviewer_grants(room_id,secret_hash,created_at) VALUES($1,$2,$3)",
 		room.ID, grant[:], s.timestamp(time.Now())); err != nil {
 		return fmt.Errorf("issue reviewer grant: %w", err)
@@ -391,6 +441,7 @@ func (s *Rooms) IssueReviewerGrant(ctx context.Context, alias string, token, gra
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit reviewer grant: %w", err)
 	}
+	s.notifyIf(alias, changed)
 	return nil
 }
 
@@ -411,8 +462,11 @@ func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access
 	if err != nil {
 		return RoomAccess{}, "", err
 	}
-	account, err := s.account(ctx, tx, alias, token)
+	account, err := s.sessionAccount(ctx, tx, alias, token)
 	if err != nil {
+		return RoomAccess{}, "", err
+	}
+	if err := s.lockedAccountAccess(ctx, tx, account); err != nil {
 		return RoomAccess{}, "", err
 	}
 	if room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
@@ -473,4 +527,42 @@ SELECT 1 FROM clients WHERE room_id=$1 AND id=$2 AND participant_id=$3`,
 		return "", fmt.Errorf("verify editor client: %w", err)
 	}
 	return account.Room.ID, nil
+}
+
+func (s *Rooms) expireJoinLocked(ctx context.Context, tx *sql.Tx, room Room, in JoinInput, role access.Role, e examConfig, now time.Time) (bool, error) {
+	if err := s.checkExamGroup(ctx, tx, e, now); err != nil {
+		return false, err
+	}
+	if e.classroom && in.ProtocolVersion != collaboration.ClassroomProtocol {
+		return false, collaboration.ErrUpgradeRequired
+	}
+	if role == access.Participant && in.Previous != nil {
+		previous, err := s.sessionAccount(ctx, tx, room.Alias, *in.Previous)
+		if err == nil && previous.Session.Rights.CanReview {
+			role = previous.Session.Role
+		} else if err != nil && !errors.Is(err, access.ErrSessionRequired) {
+			return false, err
+		}
+	}
+	expired := room.Status == access.OpenStatus && e.deadline != nil && !now.Before(e.deadline.Time)
+	if expired {
+		state, err := s.closureState(ctx, tx, room)
+		if err != nil {
+			return false, err
+		}
+		if _, err := s.closeLocked(ctx, tx, state, "time_limit", now); err != nil {
+			return false, err
+		}
+
+		if role == access.Participant {
+			if err := tx.Commit(); err != nil {
+				return false, fmt.Errorf("commit expiration on join: %w", err)
+			}
+			if s.notify != nil {
+				s.notify(room.Alias)
+			}
+			return false, access.ErrRoomClosed
+		}
+	}
+	return expired, nil
 }

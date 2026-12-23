@@ -88,8 +88,11 @@ func (s *Rooms) writeAccount(ctx context.Context, tx *sql.Tx, actor collaboratio
 	if _, err := s.roomForWrite(ctx, tx, actor.Alias); err != nil {
 		return RoomAccess{}, err
 	}
-	account, err := s.account(ctx, tx, actor.Alias, actor.Token)
+	account, err := s.sessionAccount(ctx, tx, actor.Alias, actor.Token)
 	if err != nil {
+		return RoomAccess{}, err
+	}
+	if err := s.lockedAccountAccess(ctx, tx, account); err != nil {
 		return RoomAccess{}, err
 	}
 	if account.Room.Status != access.OpenStatus {

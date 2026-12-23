@@ -138,6 +138,9 @@ func (s *Rooms) DelegateReview(ctx context.Context, id string, digest access.Dig
 		return Joined{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return Joined{}, err
+	}
 	if err := s.lockRoom(ctx, tx, id); err != nil {
 		return Joined{}, err
 	}
@@ -148,7 +151,18 @@ func (s *Rooms) DelegateReview(ctx context.Context, id string, digest access.Dig
 		return Joined{}, fmt.Errorf("read delegated review room: %w", err)
 	}
 	room.CreatedAt = created.Time
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	state, err := s.closureState(ctx, tx, room)
+	if err != nil {
+		return Joined{}, err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	changed, err := s.reconcileAllowedAt(ctx, tx, state, now)
+	if err != nil {
+		return Joined{}, err
+	}
+	if changed {
+		room.Status = access.ClosedStatus
+	}
 	session := access.Session{
 		ID: newUUID(now), ParticipantID: newUUID(now), Role: access.Delegated, DisplayName: "Administrator",
 		ExpiresAt: expiry, Rights: access.Delegated.Rights(room.Status == access.OpenStatus),
@@ -166,6 +180,7 @@ VALUES($1,$2,$3,$4,$5,$6,TRUE)`, session.ID, id, session.ParticipantID, digest[:
 	if err := tx.Commit(); err != nil {
 		return Joined{}, fmt.Errorf("commit delegated review: %w", err)
 	}
+	s.notifyIf(room.Alias, changed)
 	return Joined{Room: room, Session: session, Issued: true}, nil
 }
 

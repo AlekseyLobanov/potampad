@@ -180,7 +180,7 @@ func (s *Rooms) AuthenticateAPI(ctx context.Context, raw string, now time.Time) 
 	return Principal{Kind: PrincipalAPI, ID: id}, nil
 }
 
-func (s *Rooms) ManagementReviewerLink(ctx context.Context, id string, principal Principal, raw string, now time.Time) (string, string, error) {
+func (s *Rooms) ManagementReviewerLink(ctx context.Context, id string, principal Principal, raw string, _ time.Time) (string, string, error) {
 	if !validID(id) {
 		return "", "", ErrRoomNotFound
 	}
@@ -189,24 +189,18 @@ func (s *Rooms) ManagementReviewerLink(ctx context.Context, id string, principal
 		return "", "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if principal.Kind == PrincipalAPI {
-		// Recheck state inside the write transaction, after any request preparation.
-		query := "SELECT id FROM api_tokens WHERE digest=$1 AND id=$2 AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at>$3)"
-		if s.driver != sqliteDriver {
-			query += " FOR SHARE"
-		}
-		digest := access.Hash(raw)
-		var tokenID string
-		if err := tx.QueryRowContext(ctx, query, digest[:], principal.ID, s.timestamp(now)).Scan(&tokenID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return "", "", access.ErrAPIRequired
-			}
-			return "", "", fmt.Errorf("recheck API token: %w", err)
-		}
-	} else if principal.Kind != PrincipalAdmin {
-		return "", "", access.ErrAPIRequired
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return "", "", err
 	}
 	if err := s.lockRoom(ctx, tx, id); err != nil {
+		return "", "", err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	if err := s.authorizeManagement(WithManagementCredential(ctx, raw), tx, principal, now); err != nil {
+		return "", "", err
+	}
+	_, changed, err := s.reconcileAllowedRoom(ctx, tx, id)
+	if err != nil {
 		return "", "", err
 	}
 	var alias string
@@ -233,6 +227,7 @@ func (s *Rooms) ManagementReviewerLink(ctx context.Context, id string, principal
 	if err := tx.Commit(); err != nil {
 		return "", "", fmt.Errorf("commit management reviewer grant: %w", err)
 	}
+	s.notifyIf(alias, changed)
 	return secret, "/r/" + alias + "#reviewer=" + secret, nil
 }
 

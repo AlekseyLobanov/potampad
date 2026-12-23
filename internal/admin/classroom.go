@@ -86,3 +86,11 @@ func (s *Service) RoomGroupSummary(ctx context.Context, id string) (storage.Grou
 	}
 	return summary, nil
 }
+
+func (s *Service) CloseManagedRoom(ctx context.Context, p storage.Principal, id string) (storage.CloseResult, bool, error) {
+	result, closed, err := s.repo.CloseManagedRoom(ctx, p, id)
+	if err != nil {
+		return storage.CloseResult{}, false, fmt.Errorf("close managed room: %w", err)
+	}
+	return result, closed, nil
+}

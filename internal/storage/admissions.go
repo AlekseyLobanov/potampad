@@ -42,7 +42,7 @@ func (s *Rooms) joinExam(ctx context.Context, tx *sql.Tx, room Room, in JoinInpu
 		return nil
 	}
 	if in.Previous != nil {
-		previous, err := s.account(ctx, tx, room.Alias, *in.Previous)
+		previous, err := s.accountAt(ctx, tx, room.Alias, *in.Previous, now)
 		if err == nil && previous.Session.Role != access.Participant {
 			return nil
 		}
@@ -152,7 +152,7 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 	if err := s.lockRoom(ctx, tx, roomID); err != nil {
 		return err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := s.now().UTC().Truncate(time.Microsecond)
 	if err := s.admissionActor(ctx, tx, actor, roomID, true, now); err != nil {
 		return err
 	}
@@ -166,8 +166,12 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 		}
 		return fmt.Errorf("find revoked admission: %w", err)
 	}
+	alias, changed, err := s.reconcileAllowedRoom(ctx, tx, roomID)
+	if err != nil {
+		return err
+	}
 	if revoked != nil {
-		return nil
+		return s.reconciledError(tx, alias, changed, nil)
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE room_admissions SET revoked_at=$3 WHERE room_id=$1 AND participant_id=$2", roomID, participantID, s.timestamp(now)); err != nil {
 		return fmt.Errorf("revoke admission: %w", err)
@@ -181,6 +185,7 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit admission reset: %w", err)
 	}
+	s.notifyIf(alias, changed)
 	return nil
 }
 

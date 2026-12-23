@@ -230,7 +230,10 @@ func (p *exportProgress) exportMetadata(kind string, source map[string]json.RawM
 			projected[key] = source[key]
 		}
 	case "room.closed":
-		for _, key := range []string{"room_id", "status", "closed_at", "closed_by", "final_revision", "final_event_seq"} {
+		if source["close_reason"] == nil && source["closed_by"] != nil && string(source["closed_by"]) != "null" {
+			projected["close_reason"] = json.RawMessage(`"reviewer_closed"`)
+		}
+		for _, key := range []string{"room_id", "status", "closed_at", "closed_by", "close_reason", "final_revision", "final_event_seq"} {
 			if value := source[key]; value != nil {
 				projected[key] = value
 			}

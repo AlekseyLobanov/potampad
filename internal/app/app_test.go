@@ -8,6 +8,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
@@ -81,5 +82,47 @@ func waitForLog(t *testing.T, seen func() bool) {
 			t.Fatal("expected log was not emitted")
 		case <-tick.C:
 		}
+	}
+}
+
+func TestClassroomDeadlineStartup(t *testing.T) {
+	cfg, err := config.Load("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Listen = "127.0.0.1:0"
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "deadline.db")
+	cfg.Database.AutoMigrate = true
+	db, err := storage.Open(t.Context(), cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.NewRooms(cfg.Database.Driver, zap.NewNop(), db)
+	room, err := store.CreateManagedRoom(t.Context(), storage.Principal{Kind: storage.PrincipalAdmin}, "019b3f00-0000-7000-8000-000000000001", storage.ManagedRoomInput{Policy: settings.DefaultPolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE room_extensions SET deadline_at=$2 WHERE room_id=$1", room.ID, time.Now().UTC().Add(-time.Hour).Format("2006-01-02T15:04:05.000000Z")); err != nil {
+		t.Fatal(err)
+	}
+	a := fx.New(serverComponents(), fx.Supply(cfg, zap.NewNop(), db), fx.NopLogger)
+	if err := a.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	var status string
+	if err := db.QueryRowContext(t.Context(), "SELECT status FROM rooms WHERE id=$1", room.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "closed" {
+		t.Fatalf("startup left overdue room %s", status)
 	}
 }

@@ -186,11 +186,21 @@ func (s *Rooms) expireGroup(ctx context.Context, id string, now time.Time) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return err
+	}
 	if err := s.lockRoom(ctx, tx, id); err != nil {
 		if errors.Is(err, ErrRoomNotFound) {
 			return nil
 		}
 		return err
+	}
+	alias, changed, err := s.reconcileAllowedRoom(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if changed {
+		return s.reconciledError(tx, alias, changed, nil)
 	}
 	pending, err := readOpenGroup(ctx, tx, id)
 	if err != nil {

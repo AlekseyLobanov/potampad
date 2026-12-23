@@ -81,7 +81,7 @@ func (s *Rooms) ListRoomGroups(ctx context.Context, page ClassroomPage) ([]RoomG
 }
 
 const managedRoomColumns = `SELECT r.id,r.alias,r.status,r.created_at,e.group_id,COALESCE(e.title,''),COALESCE(e.notes,''),COALESCE(e.version,0),e.begin_at,e.end_at,e.time_limit_ms,e.max_users,p.policy_json,
-r.interview_started_at,(SELECT MAX(recorded_at) FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted'),e.deadline_at,r.closed_at,e.close_reason,
+r.interview_started_at,(SELECT MAX(recorded_at) FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted'),e.deadline_at,r.closed_at,COALESCE(e.close_reason,CASE WHEN r.closed_by IS NOT NULL THEN 'reviewer_closed' END),
 (SELECT COUNT(*) FROM participants a WHERE a.room_id=r.id AND a.role='participant'),
 (SELECT COUNT(*) FROM room_admissions a WHERE a.room_id=r.id AND a.revoked_at IS NULL),h.revision,
 (SELECT COUNT(*) FROM execution_runs x WHERE x.room_id=r.id),h.size_bytes
@@ -117,10 +117,7 @@ func scanManagedRoom(row classroomScanner, now time.Time) (ManagedRoom, error) {
 			room.Status = ManagedWaiting
 		}
 	}
-	if room.Status == ManagedClosed && room.Summary.CloseReason == nil {
-		reason := "reviewer_closed"
-		room.Summary.CloseReason = &reason
-	}
+
 	var policy settings.Policy
 	if err := json.Unmarshal(policyJSON, &policy); err != nil {
 		return ManagedRoom{}, fmt.Errorf("decode managed policy: %w", err)
@@ -194,7 +191,7 @@ func (s *Rooms) RoomGroupSummary(ctx context.Context, id string) (GroupSummary, 
 	if _, err := s.GetRoomGroup(ctx, id); err != nil {
 		return GroupSummary{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN r.status='closed' THEN 'closed' WHEN e.begin_at>$2 THEN 'scheduled' WHEN r.interview_started_at IS NOT NULL THEN 'running' ELSE 'waiting' END,CASE WHEN r.status='closed' THEN COALESCE(e.close_reason,'reviewer_closed') ELSE '' END,COUNT(*) FROM rooms r JOIN room_extensions e ON e.room_id=r.id WHERE e.group_id=$1 GROUP BY 1,2`, id, s.timestamp(time.Now()))
+	rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN r.status='closed' THEN 'closed' WHEN e.begin_at>$2 THEN 'scheduled' WHEN r.interview_started_at IS NOT NULL THEN 'running' ELSE 'waiting' END,CASE WHEN r.status='closed' THEN COALESCE(e.close_reason,CASE WHEN r.closed_by IS NOT NULL THEN 'reviewer_closed' ELSE '' END) ELSE '' END,COUNT(*) FROM rooms r JOIN room_extensions e ON e.room_id=r.id WHERE e.group_id=$1 GROUP BY 1,2`, id, s.timestamp(time.Now()))
 	if err != nil {
 		return GroupSummary{}, fmt.Errorf("read group summary: %w", err)
 	}

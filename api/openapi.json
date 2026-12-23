@@ -6007,6 +6007,70 @@
           }
         }
       }
+    },
+    "/api/v1/manage/rooms/{id}/close": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "closeManagedRoom",
+        "summary": "Close atomically as administrator or API principal; repeated close returns immutable final result",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/csrf"
+          }
+        ],
+        "description": "All responses no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. Deadline expiration takes precedence at now >= deadline. Actor is null for administrator/API/system causes."
+      }
     }
   },
   "components": {
@@ -7907,7 +7971,8 @@
           },
           "closed_by": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
           },
           "final_revision": {
             "type": "integer",
@@ -7920,6 +7985,16 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "close_reason": {
+            "type": "string",
+            "enum": [
+              "reviewer_closed",
+              "admin_closed",
+              "api_closed",
+              "window_end",
+              "time_limit"
+            ]
           }
         },
         "additionalProperties": false,
@@ -7929,7 +8004,8 @@
           "closed_at",
           "closed_by",
           "final_revision",
-          "final_event_seq"
+          "final_event_seq",
+          "close_reason"
         ]
       },
       "HistoryBoundary": {

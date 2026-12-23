@@ -58,13 +58,18 @@ func (s *Rooms) PatchReviewerMetadata(ctx context.Context, actor collaboration.A
 	if state.Session.Role != access.Reviewer {
 		return RoomMetadata{}, access.ErrReviewerRequired
 	}
-	result, err := s.patchRoomMetadata(ctx, tx, room.ID, patch)
+	changed, err := s.reconcileAllowedLocked(ctx, tx, state)
 	if err != nil {
 		return RoomMetadata{}, err
+	}
+	result, err := s.patchRoomMetadata(ctx, tx, room.ID, patch)
+	if err != nil {
+		return RoomMetadata{}, s.reconciledError(tx, room.Alias, changed, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return RoomMetadata{}, fmt.Errorf("commit reviewer metadata: %w", err)
 	}
+	s.notifyIf(room.Alias, changed)
 	return result, nil
 }
 
@@ -96,9 +101,17 @@ func (s *Rooms) PatchManagedMetadata(ctx context.Context, actor Principal, id st
 	if err := s.lockRoom(ctx, tx, id); err != nil {
 		return RoomMetadata{}, err
 	}
-	result, err := s.patchRoomMetadata(ctx, tx, id, patch)
+	now = s.now().UTC()
+	if err := s.authorizeManagement(ctx, tx, actor, now); err != nil {
+		return RoomMetadata{}, err
+	}
+	alias, changed, err := s.reconcileAllowedRoom(ctx, tx, id)
 	if err != nil {
 		return RoomMetadata{}, err
+	}
+	result, err := s.patchRoomMetadata(ctx, tx, id, patch)
+	if err != nil {
+		return RoomMetadata{}, s.reconciledError(tx, alias, changed, err)
 	}
 	if err := s.managementAudit(ctx, tx, actor, "room.metadata_changed", id, "", now); err != nil {
 		return RoomMetadata{}, err
@@ -106,6 +119,7 @@ func (s *Rooms) PatchManagedMetadata(ctx context.Context, actor Principal, id st
 	if err := tx.Commit(); err != nil {
 		return RoomMetadata{}, fmt.Errorf("commit managed metadata: %w", err)
 	}
+	s.notifyIf(alias, changed)
 	return result, nil
 }
 

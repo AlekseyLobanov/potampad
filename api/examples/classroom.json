@@ -149,5 +149,47 @@
         "request_id": "fixture-admission_not_found"
       }
     }
-  ]
+  ],
+  "deadline_closed_event": {
+    "protocol_version": 3,
+    "event_seq": 18,
+    "type": "room.closed",
+    "recorded_at": "2027-01-15T07:30:30.000001Z",
+    "payload": {
+      "room_id": "019b3f00-0000-7000-8000-000000000001",
+      "status": "closed",
+      "closed_at": "2027-01-15T07:30:30.000001Z",
+      "closed_by": null,
+      "close_reason": "window_end",
+      "final_revision": 12,
+      "final_event_seq": 18
+    }
+  },
+  "api_close": {
+    "room_id": "019b3f00-0000-7000-8000-000000000001",
+    "status": "closed",
+    "closed_at": "2027-01-15T07:30:30.000001Z",
+    "closed_by": null,
+    "close_reason": "api_closed",
+    "final_revision": 12,
+    "final_event_seq": 18
+  },
+  "admin_close": {
+    "room_id": "019b3f00-0000-7000-8000-000000000001",
+    "status": "closed",
+    "closed_at": "2027-01-15T07:30:30.000001Z",
+    "closed_by": null,
+    "close_reason": "admin_closed",
+    "final_revision": 12,
+    "final_event_seq": 18
+  },
+  "reviewer_close": {
+    "room_id": "019b3f00-0000-7000-8000-000000000001",
+    "status": "closed",
+    "closed_at": "2027-01-15T07:30:30.000001Z",
+    "closed_by": "019b3f00-0000-7000-8000-000000000002",
+    "close_reason": "reviewer_closed",
+    "final_revision": 12,
+    "final_event_seq": 18
+  }
 }

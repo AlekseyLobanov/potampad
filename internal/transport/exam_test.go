@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -110,7 +111,7 @@ func TestClassroomSeatStreams(t *testing.T) {
 	}
 }
 
-func checkSeatStream(t *testing.T, driver, transport string) {
+func checkSeatStream(t *testing.T, driver, transport string, deadline ...bool) {
 	t.Helper()
 	cfg, db := managementDatabase(t, driver)
 	store := storage.NewRooms(driver, zap.NewNop(), db)
@@ -146,31 +147,17 @@ func checkSeatStream(t *testing.T, driver, transport string) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	terminal := streamTestTerminal(deadline)
 	revoke := func() {
+		if terminal == "access.closed" {
+			expireStreamTestRoom(t, store, db, driver, r.ID)
+			return
+		}
+
 		call("DELETE", managementRoomsPath+"/"+r.ID+"/admissions/"+j.Session.ParticipantID, "", "", admin, true, 204)
 	}
 	if transport == "sse" {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+base+"/events?after_event_seq=1&client_id="+b.ClientID, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.AddCookie(cookie)
-		response, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = response.Body.Close() }()
-		if response.StatusCode != http.StatusOK {
-			t.Fatal(response.Status)
-		}
-		revoke()
-		raw, err := io.ReadAll(response.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(raw), "event: access.revoked") || strings.Contains(string(raw), "id:") {
-			t.Fatalf("missing ephemeral revoked event %q", raw)
-		}
+		checkSeatSSE(ctx, t, server.URL+base+"/events?after_event_seq=1&client_id="+b.ClientID, cookie, revoke, terminal)
 	} else {
 		headers := http.Header{"Origin": []string{testOrigin}, "Cookie": []string{cookie.Name + "=" + cookie.Value}}
 		ws, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+base+"/ws?after_event_seq=1&client_id="+b.ClientID, &websocket.DialOptions{HTTPHeader: headers})
@@ -187,7 +174,7 @@ func checkSeatStream(t *testing.T, driver, transport string) {
 			if err != nil {
 				t.Fatalf("missing revoked WS control: %v", err)
 			}
-			if strings.Contains(string(raw), `"type":"access.revoked"`) {
+			if strings.Contains(string(raw), `"type":"`+terminal+`"`) {
 				break
 			}
 			if !strings.Contains(string(raw), `"type":"presence.`) {
@@ -197,5 +184,53 @@ func checkSeatStream(t *testing.T, driver, transport string) {
 		if _, _, err := ws.Read(ctx); err == nil {
 			t.Fatal("revoked WS remained open")
 		}
+	}
+}
+
+func expireStreamTestRoom(t *testing.T, store *storage.Rooms, db *sql.DB, driver, id string) {
+	t.Helper()
+	stamp := time.Now().UTC().Add(-time.Second)
+	var value any = stamp
+	if driver == "sqlite" {
+		value = stamp.Format("2006-01-02T15:04:05.000000Z")
+	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE room_extensions SET deadline_at=$2 WHERE room_id=$1", id, value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ExpireRooms(t.Context(), time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func streamTestTerminal(deadline []bool) string {
+	if len(deadline) > 0 && deadline[0] {
+		return "access.closed"
+	}
+	return "access.revoked"
+}
+
+func checkSeatSSE(ctx context.Context, t *testing.T, url string, cookie *http.Cookie, revoke func(), terminal string) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		t.Fatal(response.Status)
+	}
+	revoke()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "event: "+terminal) || strings.Contains(string(raw), "id:") {
+		t.Fatalf("missing ephemeral revoked event %q", raw)
 	}
 }

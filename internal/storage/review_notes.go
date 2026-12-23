@@ -113,9 +113,19 @@ func (s *Rooms) writeReviewNote(ctx context.Context, actor collaboration.Actor, 
 	if session.Role != access.Reviewer {
 		return history.ReviewNote{}, access.ErrReviewerRequired
 	}
-	note, err := edit(tx, cut)
+	changed, err := s.reconcileAllowedLocked(ctx, tx, cut.state)
 	if err != nil {
 		return history.ReviewNote{}, err
+	}
+	if changed {
+		cut, err = s.reviewCut(ctx, tx, actor, nil)
+		if err != nil {
+			return history.ReviewNote{}, err
+		}
+	}
+	note, err := edit(tx, cut)
+	if err != nil {
+		return history.ReviewNote{}, s.reconciledError(tx, actor.Alias, changed, err)
 	}
 	roomID := cut.state.Room.ID
 	note.Seq, err = nextReviewSeq(ctx, tx, roomID)
@@ -139,6 +149,7 @@ VALUES($1,$2,$3,$4,$5,$6)`, roomID, note.ID, note.Version, note.Seq, note.Event,
 	if err := tx.Commit(); err != nil {
 		return history.ReviewNote{}, fmt.Errorf("commit review note version: %w", err)
 	}
+	s.notifyIf(actor.Alias, changed)
 	return note, nil
 }
 

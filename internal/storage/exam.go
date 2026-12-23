@@ -107,7 +107,7 @@ func (s *Rooms) Availability(ctx context.Context, alias string) (Availability, e
 	if err != nil {
 		return Availability{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := s.now().UTC().Truncate(time.Microsecond)
 	if err := s.checkExamGroup(ctx, tx, e, now); err != nil {
 		return Availability{}, err
 	}
@@ -194,7 +194,7 @@ func (s *Rooms) ExamState(ctx context.Context, actor collaboration.Actor) (ExamS
 }
 
 func (s *Rooms) projectExamState(ctx context.Context, db queryer, state RoomAccess, e examConfig) (ExamState, error) {
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := s.now().UTC().Truncate(time.Microsecond)
 	result := ExamState{ProtocolVersion: collaboration.ClassroomProtocol, State: e.state(now), ServerNow: now, OpensAt: examTime(e.begin), EndAt: examTime(e.end), FirstJoinAt: examTime(e.start), DeadlineAt: examTime(e.deadline), ClosedAt: examTime(e.closed), CloseReason: e.reason, Version: e.version}
 	if state.Session.Rights.CanReview {
 		var count int

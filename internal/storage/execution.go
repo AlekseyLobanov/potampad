@@ -133,8 +133,11 @@ func executionCommand[T any](ctx context.Context, s *Rooms, actor collaboration.
 	if _, err := s.roomForWrite(ctx, tx, actor.Alias); err != nil {
 		return zero, err
 	}
-	state, err := s.account(ctx, tx, actor.Alias, actor.Token)
+	state, err := s.sessionAccount(ctx, tx, actor.Alias, actor.Token)
 	if err != nil {
+		return zero, err
+	}
+	if err := s.lockedAccountAccess(ctx, tx, state); err != nil {
 		return zero, err
 	}
 	floor, err := readClientFloor(ctx, tx, state, cmd.ClientID)

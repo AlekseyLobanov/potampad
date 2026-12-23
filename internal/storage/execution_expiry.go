@@ -54,6 +54,9 @@ func (s *Rooms) expireRun(ctx context.Context, id string, now time.Time) (bool, 
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return false, err
+	}
 	if err := s.lockRoom(ctx, tx, id); err != nil {
 		if errors.Is(err, ErrRoomNotFound) {
 			return false, nil
@@ -76,6 +79,16 @@ SELECT r.status,h.event_seq FROM rooms r JOIN document_heads h ON r.id=h.room_id
 	}
 	if err != nil {
 		return false, fmt.Errorf("read room for run reconciliation: %w", err)
+	}
+	full, err := s.closureState(ctx, tx, state.Room)
+	if err != nil {
+		return false, err
+	}
+	if err := s.commitExpiredLocked(ctx, tx, full, nil, s.now().UTC().Truncate(time.Microsecond)); err != nil {
+		if errors.Is(err, access.ErrRoomClosed) {
+			return true, nil
+		}
+		return false, err
 	}
 	if _, err := s.finishRun(ctx, tx, &state, RunFinished{RunID: record.RunID, Status: RunInterrupted}, now); err != nil {
 		return false, err

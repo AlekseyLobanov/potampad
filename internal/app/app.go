@@ -25,6 +25,7 @@ import (
 const (
 	readHeaderTimeout     = 5 * time.Second
 	idleTimeout           = time.Minute
+	roomSweepInterval     = 250 * time.Millisecond
 	historySweepInterval  = 100 * time.Millisecond
 	historySweepTimeout   = time.Second
 	historySweepLogEvery  = time.Minute
@@ -40,14 +41,14 @@ func serverComponents() fx.Option {
 	)
 }
 
-func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Rooms {
+func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB, hub *realtime.Hub) *storage.Rooms {
 	var compression storage.SnapshotCompression
 	if cfg.Archive.ActiveSnapshots {
 		compression = storage.SnapshotCompression{
 			MinBytes: cfg.Archive.SnapshotMinBytes, MinSavingsPercent: cfg.Archive.MinSavingsPercent,
 		}
 	}
-	return storage.NewRoomsWithSnapshotCompression(cfg.Database.Driver, logger, db, compression)
+	return storage.NewRoomsWithSnapshotCompression(cfg.Database.Driver, logger, db, compression, hub.Notify)
 }
 
 func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Readiness {
@@ -102,6 +103,7 @@ func registerHTTP(p serverLifecycle) {
 	retentionCtx, stopRetention := context.WithCancel(context.Background())
 	retentionDone := make(chan struct{})
 	archiveDone := make(chan struct{})
+	deadlinesDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
 		if p.Config.Database.AutoMigrate {
@@ -111,20 +113,15 @@ func registerHTTP(p serverLifecycle) {
 			}
 			database.Info("database migrations complete")
 		}
-		if p.Readiness.Check(ctx) == nil {
-			count, err := p.Store.ExpireRuns(ctx, time.Now())
-			if err != nil {
-				return fmt.Errorf("reconcile saved run deadlines: %w", err)
-			}
-			database.Info("saved run deadlines reconciled", zap.Int("expired_runs", count))
-		} else {
-			database.Info("saved run deadline reconciliation skipped", zap.String("reason", "database_not_ready"))
+		if err := reconcileDeadlines(ctx, p, database); err != nil {
+			return err
 		}
 		var listen net.ListenConfig
 		ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
+		go sweepRoomDeadlines(retentionCtx, p.Store, p.Hub, p.Logger.Named("room_deadlines"), deadlinesDone)
 		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
 		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Hub, p.Logger.Named("retention"), retentionDone)
 		go sweepArchive(retentionCtx, p.Store, p.Config.Archive, p.Logger.Named("archive"), archiveDone)
@@ -149,6 +146,10 @@ func registerHTTP(p serverLifecycle) {
 		}
 		select {
 		case <-historyDone:
+		case <-ctx.Done():
+		}
+		select {
+		case <-deadlinesDone:
 		case <-ctx.Done():
 		}
 		select {
@@ -237,4 +238,36 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 			}
 		}
 	}
+}
+
+func sweepRoomDeadlines(ctx context.Context, store *storage.Rooms, hub *realtime.Hub, logger *zap.Logger, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(roomSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if _, err := store.ExpireRooms(ctx, now, hub.Notify); err != nil && ctx.Err() == nil {
+				logger.Warn("room deadline sweep failed", zap.Error(err))
+			}
+		}
+	}
+}
+
+func reconcileDeadlines(ctx context.Context, p serverLifecycle, database *zap.Logger) error {
+	if p.Readiness.Check(ctx) == nil {
+		if _, err := p.Store.ExpireRooms(ctx, time.Now(), p.Hub.Notify); err != nil {
+			database.Warn("room deadline startup reconciliation failed", zap.Error(err))
+		}
+		count, err := p.Store.ExpireRuns(ctx, time.Now())
+		if err != nil {
+			return fmt.Errorf("reconcile saved run deadlines: %w", err)
+		}
+		database.Info("saved run deadlines reconciled", zap.Int("expired_runs", count))
+	} else {
+		database.Info("saved run deadline reconciliation skipped", zap.String("reason", "database_not_ready"))
+	}
+	return nil
 }

@@ -167,6 +167,16 @@ func (s *Rooms) ObserveRoomConnection(ctx context.Context, alias, clientID strin
 	if err != nil {
 		return err
 	}
+	state, err := s.closureState(ctx, tx, room)
+	if err != nil {
+		return err
+	}
+	if err := s.closeExpiredLocked(ctx, tx, state); err != nil {
+		if errors.Is(err, access.ErrRoomClosed) {
+			return nil
+		}
+		return err
+	}
 	subject := contextSubject{room: room.ID, client: clientID}
 	var raw []byte
 	err = tx.QueryRowContext(ctx, `
@@ -283,10 +293,20 @@ func (s *Rooms) confirmReviewDisconnect(ctx context.Context, roomID, id string) 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.lockExamGroup(ctx, tx, roomID); err != nil {
+		return err
+	}
 	if err := s.lockRoom(ctx, tx, roomID); errors.Is(err, ErrRoomNotFound) {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	alias, changed, err := s.reconcileAllowedRoom(ctx, tx, roomID)
+	if err != nil {
+		return err
+	}
+	if changed {
+		return s.reconciledError(tx, alias, changed, nil)
 	}
 	var pending bool
 	if err := tx.QueryRowContext(ctx, `
