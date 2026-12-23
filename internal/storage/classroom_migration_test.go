@@ -254,12 +254,13 @@ func assertClassroomFixture(t *testing.T, store *Rooms, want map[string][]string
 	if got := classroomFixtureRows(t, store); !reflect.DeepEqual(got, want) {
 		t.Fatalf("migration changed persisted legacy fixture\ngot%v\nwant%v", got, want)
 	}
+	assertMigratedLegacyParticipantOrigins(t, store)
 }
 
 func classroomFixtureRows(t *testing.T, store *Rooms) map[string][]string {
 	t.Helper()
 	result := make(map[string][]string)
-	for _, query := range []string{"SELECT * FROM rooms", "SELECT * FROM participants", "SELECT * FROM sessions", "SELECT * FROM clients", "SELECT * FROM document_heads", "SELECT * FROM room_events", "SELECT * FROM edit_batches", "SELECT * FROM snapshots", "SELECT * FROM review_note_versions", "SELECT * FROM review_intervals", "SELECT * FROM room_archive_blocks", "SELECT * FROM room_archive_progress"} {
+	for _, query := range []string{"SELECT * FROM rooms", "SELECT id,room_id,role,initial_display_name,display_name,joined_at FROM participants", "SELECT * FROM sessions", "SELECT * FROM clients", "SELECT * FROM document_heads", "SELECT * FROM room_events", "SELECT * FROM edit_batches", "SELECT * FROM snapshots", "SELECT * FROM review_note_versions", "SELECT * FROM review_intervals", "SELECT * FROM room_archive_blocks", "SELECT * FROM room_archive_progress"} {
 		rows, err := store.db.QueryContext(t.Context(), query)
 		if err != nil {
 			t.Fatal(err)
@@ -294,4 +295,65 @@ func classroomFixtureRows(t *testing.T, store *Rooms) map[string][]string {
 		sort.Strings(result[query])
 	}
 	return result
+}
+
+// Compare legacy fields across schemas, then separately validate the additive017
+// origin against the fixture's preserved session provenance.
+func assertMigratedLegacyParticipantOrigins(t *testing.T, store *Rooms) {
+	t.Helper()
+	var version int64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT MAX(version_id) FROM goose_db_version WHERE is_applied=TRUE").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version < 17 {
+		return
+	} // The old schema has no delegated_only column.
+	type origin struct{ student, delegated bool }
+	history := make(map[string]origin)
+	sessions, err := store.db.QueryContext(t.Context(), "SELECT participant_id,delegated FROM sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sessions.Next() {
+		var id string
+		var delegated bool
+		if err := sessions.Scan(&id, &delegated); err != nil {
+			_ = sessions.Close()
+			t.Fatal(err)
+		}
+		value := history[id]
+		if delegated {
+			value.delegated = true
+		} else {
+			value.student = true
+		}
+		history[id] = value
+	}
+	if err := sessions.Err(); err != nil {
+		_ = sessions.Close()
+		t.Fatal(err)
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	participants, err := store.db.QueryContext(t.Context(), "SELECT id,delegated_only FROM participants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = participants.Close() }()
+	for participants.Next() {
+		var id string
+		var got bool
+		if err := participants.Scan(&id, &got); err != nil {
+			t.Fatal(err)
+		}
+		value := history[id]
+		want := value.delegated && !value.student
+		if got != want {
+			t.Fatalf("upgraded legacy participant%s delegated_only=%v want%v (history%+v)", id, got, want, value)
+		}
+	}
+	if err := participants.Err(); err != nil {
+		t.Fatal(err)
+	}
 }

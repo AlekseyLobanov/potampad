@@ -512,22 +512,30 @@ func (s *Rooms) CheckClient(ctx context.Context, alias, clientID string, token a
 	if !validID(clientID) {
 		return "", access.ErrClientForbidden
 	}
-	account, err := s.Account(ctx, alias, token)
+	tx, err := s.beginRead(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	account, err := s.readAccount(ctx, tx, collaboration.Actor{Alias: alias, Token: token})
 	if err != nil {
 		return "", err
 	}
 	if account.Room.Status == access.ClosedStatus && !account.Session.Rights.CanReview {
 		return "", access.ErrRoomClosed
 	}
-	var matching int
-	err = s.db.QueryRowContext(ctx, `
-SELECT 1 FROM clients WHERE room_id=$1 AND id=$2 AND participant_id=$3`,
-		account.Room.ID, clientID, account.Session.ParticipantID).Scan(&matching)
+	var version int
+	err = tx.QueryRowContext(ctx, `
+SELECT protocol_version FROM clients WHERE room_id=$1 AND id=$2 AND participant_id=$3`,
+		account.Room.ID, clientID, account.Session.ParticipantID).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", access.ErrClientForbidden
 	}
 	if err != nil {
 		return "", fmt.Errorf("verify editor client: %w", err)
+	}
+	if err := verifyProtocol(ctx, tx, account.Room.ID, version); err != nil {
+		return "", err
 	}
 	return account.Room.ID, nil
 }

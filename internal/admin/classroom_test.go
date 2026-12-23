@@ -53,6 +53,7 @@ func TestClassroomEffectivePolicy(t *testing.T) {
 		t.Fatal("ignored server participant ceiling")
 	}
 	checkClassroomServiceReads(t, service, group, room, actor)
+	checkClassroomServiceOperations(t, service, group, room, actor)
 }
 
 func checkClassroomServiceReads(t *testing.T, service *Service, group storage.RoomGroup, room storage.ManagedRoom, actor storage.Principal) {
@@ -81,5 +82,33 @@ func checkClassroomServiceReads(t *testing.T, service *Service, group storage.Ro
 	}
 	if _, err := service.PatchRoomGroup(t.Context(), actor, group.ID, storage.GroupPatch{MetadataPatch: patch}); !errors.Is(err, storage.ErrClassroomVersion) {
 		t.Fatalf("lost conflict %v", err)
+	}
+}
+
+func checkClassroomServiceOperations(t *testing.T, service *Service, group storage.RoomGroup, room storage.ManagedRoom, actor storage.Principal) {
+	t.Helper()
+	patch := storage.ManagedRoomPatch{ExpectedVersion: 2, TimeLimitMS: storage.OptionalInt64{Set: true, Value: new(int64(10000))}}
+	denied := storage.Principal{Kind: storage.PrincipalAPI, ID: "019b3f00-0000-7000-8000-000000000075"}
+	if _, err := service.PatchManagedRoom(t.Context(), denied, room.ID, patch); err == nil {
+		t.Fatal("unauthenticated mutation")
+	}
+	got, err := service.PatchManagedRoom(t.Context(), actor, room.ID, patch)
+	if err != nil || got.Version != 3 {
+		t.Fatalf("temporal service %+v %v", got, err)
+	}
+	key := "019b3f00-0000-7000-8000-000000000076"
+	if _, err := service.StartGroupAction(t.Context(), denied, group.ID, key, storage.GroupAction{Action: "close"}); err == nil {
+		t.Fatal("unauthenticated action")
+	}
+	op, err := service.StartGroupAction(t.Context(), actor, group.ID, key, storage.GroupAction{Action: "close"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := service.ReadOperation(t.Context(), op.ID, 50, "")
+	if err != nil || read.Counters.Pending != 1 {
+		t.Fatalf("read service %+v %v", read, err)
+	}
+	if _, err := service.ReadOperation(t.Context(), "019b3f00-0000-7000-8000-000000000077", 50, ""); !errors.Is(err, storage.ErrOperationNotFound) {
+		t.Fatalf("missing operation %v", err)
 	}
 }

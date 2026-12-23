@@ -94,3 +94,27 @@ func (s *Service) CloseManagedRoom(ctx context.Context, p storage.Principal, id 
 	}
 	return result, closed, nil
 }
+
+func (s *Service) PatchManagedRoom(ctx context.Context, p storage.Principal, id string, in storage.ManagedRoomPatch) (storage.RoomMetadata, error) {
+	result, err := s.repo.PatchManagedRoom(ctx, p, id, in)
+	if err != nil {
+		return storage.RoomMetadata{}, fmt.Errorf("patch managed room: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) StartGroupAction(ctx context.Context, p storage.Principal, groupID, key string, in storage.GroupAction) (storage.Operation, error) {
+	result, err := s.repo.StartGroupAction(ctx, p, groupID, key, in)
+	if err != nil {
+		return storage.Operation{}, fmt.Errorf("start group action: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) ReadOperation(ctx context.Context, id string, limit int, cursor string) (storage.Operation, error) {
+	result, err := s.repo.ReadOperation(ctx, id, limit, cursor)
+	if err != nil {
+		return storage.Operation{}, fmt.Errorf("read operation: %w", err)
+	}
+	return result, nil
+}

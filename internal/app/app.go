@@ -37,7 +37,7 @@ const (
 func serverComponents() fx.Option {
 	return fx.Options(
 		fx.Provide(newRoomStore, newRoomService, newAdminService, newReadiness, presence.NewService, realtime.NewHub, transport.NewAppRouter, newHTTPServer),
-		fx.Invoke(registerHTTP),
+		fx.Invoke(registerHTTP, registerOperations),
 	)
 }
 
@@ -229,6 +229,8 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 			count, err := store.PurgeExpired(run, now, func(alias string) bool {
 				return live.Snapshot(alias, time.Now()).ParticipantCount > 0
 			})
+			_, pruneErr := store.PruneTerminalOperations(run, now)
+			err = errors.Join(err, pruneErr)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("room retention sweep failed", logging.FailureFields(err)...)

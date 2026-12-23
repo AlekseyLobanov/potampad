@@ -22,6 +22,8 @@ const (
 
 func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPost, managementGroupsPath + "/:id/actions"}:           h.startGroupAction,
+		{http.MethodGet, managementPath + "/operations/:id"}:               h.readOperation,
 		{http.MethodGet, managementGroupsPath + "/:id/files"}:              h.listFiles,
 		{http.MethodPut, managementGroupsPath + "/:id/files/:filename"}:    h.putFile,
 		{http.MethodGet, managementGroupsPath + "/:id/files/:filename"}:    h.getFile,
@@ -114,12 +116,12 @@ func (h *managementHTTP) patchClassroomGroup(c *gin.Context) {
 }
 
 func (h *managementHTTP) patchClassroomRoom(c *gin.Context) {
-	var request metadataRequest
+	var request managedTemporalRequest
 	if !decodeRoomJSONUnicode(c, &request, false, maxClassroomBody, true) || !request.valid(c) {
 		return
 	}
 	ctx, actor := classroomIdentity(c)
-	result, err := h.admin.PatchManagedMetadata(ctx, actor, c.Param("id"), request.patch())
+	result, err := h.admin.PatchManagedRoom(ctx, actor, c.Param("id"), storage.ManagedRoomPatch{MetadataPatch: request.patch(), BeginAt: request.BeginAt, EndAt: request.EndAt, TimeLimitMS: request.TimeLimitMS})
 	if err != nil {
 		h.classroomError(c, err)
 		return
@@ -204,6 +206,13 @@ func classroomError(c *gin.Context, err error) bool {
 	switch {
 	case errors.Is(err, storage.ErrIdempotencyConflict):
 		code = classroomIdempotencyConflict
+	case errors.Is(err, storage.ErrOperationNotFound):
+		code = "operation_not_found"
+		status = http.StatusNotFound
+	case errors.Is(err, storage.ErrBeginLocked):
+		code = "invalid_request"
+	case errors.Is(err, storage.ErrDeadlineInPast):
+		code = "deadline_in_past"
 	case errors.Is(err, storage.ErrClassroomVersion):
 		code = "version_conflict"
 	case errors.Is(err, storage.ErrRuntimeUnavailable):
@@ -311,4 +320,11 @@ func (h *managementHTTP) closeManagedRoom(c *gin.Context) {
 		return
 	}
 	writeRoomJSON(c, http.StatusOK, result)
+}
+
+type managedTemporalRequest struct {
+	metadataRequest
+	BeginAt     storage.OptionalTime  `json:"begin_at"`
+	EndAt       storage.OptionalTime  `json:"end_at"`
+	TimeLimitMS storage.OptionalInt64 `json:"time_limit_ms"`
 }

@@ -392,5 +392,27 @@
       },
       "request_id": "example-invalid-preload-retries"
     }
+  },
+  "group_action_extend": {
+    "request": {
+      "action": "extend",
+      "delta_ms": 60000
+    },
+    "status": 202,
+    "response": {
+      "operation_id": "019b3f00-0000-7000-8000-000000000063"
+    }
+  },
+  "managed_temporal_patch": {
+    "request": {
+      "expected_version": 1,
+      "time_limit_ms": 3600000
+    },
+    "status": 200,
+    "response": {
+      "title": "Exam",
+      "notes": "",
+      "version": 2
+    }
   }
 }

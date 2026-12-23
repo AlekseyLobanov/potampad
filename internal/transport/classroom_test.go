@@ -80,7 +80,7 @@ func checkClassroomManagementHTTP(t *testing.T, driver string) {
 	invoke("GET", "/api/v1/manage/groups/"+group.ID+"/summary", "", "", 200)
 	invoke("PATCH", "/api/v1/manage/rooms/"+room.ID, "", `{"expected_version":1,"notes":"new private notes"}`, 200)
 	invoke("PATCH", "/api/v1/manage/rooms/"+room.ID, "", `{"expected_version":1,"notes":"stale"}`, 409)
-	invoke("PATCH", "/api/v1/manage/rooms/"+room.ID, "", `{"expected_version":2,"end_at":null}`, 400)
+	invoke("PATCH", "/api/v1/manage/rooms/"+room.ID, "", `{"expected_version":2,"end_at":null}`, 200)
 	invoke("PATCH", "/api/v1/manage/rooms/"+room.ID, "", `{"notes":"missing expected version"}`, 400)
 	invoke("PATCH", "/api/v1/manage/groups/"+group.ID, "", `{"notes":"missing expected version"}`, 400)
 	if strings.Contains(first.Body.String(), `"secret"`) || first.Header().Get("Cache-Control") != noStore {

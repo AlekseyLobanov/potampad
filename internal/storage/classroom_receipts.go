@@ -82,11 +82,18 @@ func (s *Rooms) claimManagementRequest(ctx context.Context, tx *sql.Tx, actor Pr
 	}
 	var previous []byte
 	var payload sql.NullString
-	if err := tx.QueryRowContext(ctx, "SELECT id,request_digest,result FROM operations WHERE principal=$1 AND request_id=$2", principal, request).Scan(&id, &previous, &payload); err != nil {
+	var gone int
+	if err := tx.QueryRowContext(ctx, "SELECT id,request_digest,result,gone FROM operations WHERE principal=$1 AND request_id=$2", principal, request).Scan(&id, &previous, &payload, &gone); err != nil {
 		return "", false, fmt.Errorf("read management receipt: %w", err)
 	}
 	if !bytes.Equal(previous, digest[:]) {
 		return "", false, ErrIdempotencyConflict
+	}
+	if gone != 0 {
+		if strings.Contains(path, "/groups") {
+			return "", false, ErrGroupNotFound
+		}
+		return "", false, ErrRoomNotFound
 	}
 	if !payload.Valid {
 		return "", false, fmt.Errorf("incomplete management receipt: %w", errDatabase)

@@ -168,8 +168,8 @@ func (s *Rooms) DelegateReview(ctx context.Context, id string, digest access.Dig
 		ExpiresAt: expiry, Rights: access.Delegated.Rights(room.Status == access.OpenStatus),
 	}
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO participants(id,room_id,role,initial_display_name,display_name,joined_at)
-VALUES($1,$2,'participant',$3,$3,$4)`, session.ParticipantID, id, session.DisplayName, s.timestamp(now)); err != nil {
+INSERT INTO participants(id,room_id,role,initial_display_name,display_name,joined_at,delegated_only)
+VALUES($1,$2,'participant',$3,$3,$4,TRUE)`, session.ParticipantID, id, session.DisplayName, s.timestamp(now)); err != nil {
 		return Joined{}, fmt.Errorf("insert delegated reviewer identity: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `

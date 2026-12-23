@@ -28,3 +28,19 @@ returns only `{runtime,prelude,postlude}`. Protocol 3 run permission requires th
 prepared `manifest_digest`; supplied protocol 2 digests are also checked. Missing
 or corrupt exact artifacts return 409 `runtime_unavailable`, with no silent
 profile substitution. Ordinary protocol 2 omission retains legacy compatibility.
+
+Management temporal PATCH uses `expected_version`, optional `begin_at`, `end_at`
+and `time_limit_ms`; omission preserves a value and null removes a restriction.
+The reply remains `{title,notes,version}`. Reread the managed room for deadlines.
+Reviewer metadata PATCH does not accept temporal fields. Adding temporal limits
+upgrades an ordinary room to protocol3 without resetting identity or first start;
+ordinary rooms without classroom fields retain their v1/v2 negotiation.
+
+`POST /manage/groups/{id}/actions` accepts close, extend with positive `delta_ms`,
+or window with nullable begin/end, using a UUID Idempotency-Key. It returns202
+`{operation_id}`. GET `/manage/operations/{id}` supplies whole-operation counters
+and an ID-ordered page (`limit`1..100, default50). A snapshot excludes later rooms;
+closed/deleted/no-limit skips and version conflicts are individual outcomes.
+Accepted jobs survive restart; revoked API authority stops remaining items.
+Accepted global admin jobs survive logout/rotation, and require configured admin
+authority to remain enabled. Receipt retention is24h after terminal completion.
