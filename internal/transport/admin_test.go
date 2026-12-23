@@ -23,7 +23,7 @@ func TestAdminScopes(t *testing.T) {
 	call(http.MethodPost, adminSessionPath, `{"token":"wrong"}`, http.StatusUnauthorized, nil)
 	session := call(http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, http.StatusOK, nil)
 	sessionCookie := responseCookie(t, session)
-	if sessionCookie.Name != adminCookie || sessionCookie.Path != adminPath || !sessionCookie.HttpOnly ||
+	if sessionCookie.Name != adminCookie || sessionCookie.Path != adminCookiePath || !sessionCookie.HttpOnly ||
 		!sessionCookie.Secure || strings.Contains(session.Body.String(), cfg.Admin.Token) {
 		t.Fatal("administrator session leaked its token or had the wrong cookie scope")
 	}
@@ -118,5 +118,47 @@ func checkDelegatedReview(t *testing.T, router http.Handler, path string, creato
 	got := browserCall(router, http.MethodGet, path+"/session", "", creator)
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"role":"reviewer"`) {
 		t.Fatal("delegated logout revoked the normal reviewer session")
+	}
+}
+
+func TestPreloadAdminSettings(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	router := roomRouterForDatabase(t, cfg, db, true)
+	session := browserCall(router, http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, nil)
+	cookie := responseCookie(t, session)
+	for _, bad := range []string{`{"code_execution.preload_mode":"fast"}`, `{"code_execution.preload_retries":6}`, `{"code_execution.preload_timeout":900001}`} {
+		got := browserCall(router, http.MethodPatch, adminSettingsPath, `{"expected_version":0,"overrides":`+bad+`}`, cookie)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), `"code":"invalid_request"`) {
+			t.Fatalf("invalid preload override: %d %s", got.Code, got.Body)
+		}
+	}
+	patch := `{"expected_version":0,"overrides":{"code_execution.preload_mode":"parallel","code_execution.preload_timeout":12345,"code_execution.preload_retries":0}}`
+	got := browserCall(router, http.MethodPatch, adminSettingsPath, patch, cookie)
+	if got.Code != http.StatusOK {
+		t.Fatalf("patch preload: %d %s", got.Code, got.Body)
+	}
+	var dto struct {
+		Values     map[string]any    `json:"values"`
+		Sources    map[string]string `json:"sources"`
+		BaseValues map[string]any    `json:"base_values"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.Values["code_execution.preload_retries"] != float64(0) || dto.Values["code_execution.preload_mode"] != "parallel" || dto.Values["code_execution.preload_timeout"] != float64(12345) || dto.Sources["code_execution.preload_mode"] != "admin" || dto.BaseValues["code_execution.preload_mode"] != "lazy" {
+		t.Fatalf("admin preparation projection: %s", got.Body)
+	}
+	created := browserCall(router, http.MethodPost, adminRoomsPath, `{"alias":"preload-snapshot","display_name":"Teacher"}`, cookie)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create with preload snapshot: %d %s", created.Code, created.Body)
+	}
+	roomCookie := responseCookie(t, created)
+	reset := browserCall(router, http.MethodPatch, adminSettingsPath, `{"expected_version":1,"overrides":{"code_execution.preload_mode":null,"code_execution.preload_timeout":null,"code_execution.preload_retries":null}}`, cookie)
+	if reset.Code != http.StatusOK {
+		t.Fatalf("reset preload: %d %s", reset.Code, reset.Body)
+	}
+	saved := browserCall(router, http.MethodGet, "/api/v1/rooms/preload-snapshot/settings", "", roomCookie)
+	if saved.Code != http.StatusOK || !strings.Contains(saved.Body.String(), `"preload_mode":"parallel"`) || !strings.Contains(saved.Body.String(), `"preload_retries":0`) || !strings.Contains(saved.Body.String(), `"preload_timeout_ms":12345`) {
+		t.Fatalf("reset mutated existing room: %d %s", saved.Code, saved.Body)
 	}
 }

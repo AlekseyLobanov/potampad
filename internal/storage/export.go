@@ -27,6 +27,10 @@ func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (expo
 	if err != nil {
 		return export.Cut{}, err
 	}
+	return s.buildExport(ctx, tx, state)
+}
+
+func (s *Rooms) buildExport(ctx context.Context, tx *sql.Tx, state historyCut) (export.Cut, error) {
 	initial, err := reviewRevision(ctx, tx, state, 0, nil)
 	if err != nil {
 		return export.Cut{}, err

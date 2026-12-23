@@ -57,3 +57,66 @@ func TestExecutionPolicy(t *testing.T) {
 		t.Fatal("projected code execution for legacy room")
 	}
 }
+
+func TestPreloadPolicy(t *testing.T) {
+	for _, raw := range []string{`{"preload_mode":"fast","preload_timeout":300000000000,"preload_retries":2}`, `{"preload_mode":"lazy","preload_timeout":300000000000,"preload_retries":6}`, `{"preload_mode":"lazy","preload_timeout":0,"preload_retries":2}`, `{"preload_mode":"lazy","preload_timeout":901000000000,"preload_retries":2}`, `{"preload_mode":"lazy","preload_timeout":300000000000,"preload_retries":-1}`} {
+		p := DefaultExecutionPolicy()
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Validate() == nil {
+			t.Errorf("accepted invalid preparation policy %s", raw)
+		}
+	}
+	for _, mode := range []string{"lazy", "parallel", "before_join"} {
+		p := DefaultExecutionPolicy()
+		raw := `{"preload_mode":"` + mode + `","preload_timeout":900000000000,"preload_retries":0}`
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(ProjectPolicy(Policy{CodeExecution: &p}, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var projected struct {
+			Execution struct {
+				Mode    string `json:"preload_mode"`
+				Timeout int64  `json:"preload_timeout_ms"`
+				Retries int    `json:"preload_retries"`
+			} `json:"code_execution"`
+		}
+		if err := json.Unmarshal(b, &projected); err != nil {
+			t.Fatal(err)
+		}
+		if projected.Execution.Mode != mode || projected.Execution.Timeout != (15*time.Minute).Milliseconds() || projected.Execution.Retries != 0 {
+			t.Fatalf("preload projection lost values: %s", b)
+		}
+	}
+}
+
+func TestPreloadLegacySnapshot(t *testing.T) {
+	var p ExecutionPolicy
+	if err := json.Unmarshal([]byte(`{"execution_timeout":5000000000,"runtime_load_timeout":60000000000,"max_output_bytes":65536,"max_concurrent_runs":1}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(ProjectPolicy(Policy{CodeExecution: &p}, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Execution struct {
+			Mode    string `json:"preload_mode"`
+			Timeout int64  `json:"preload_timeout_ms"`
+			Retries int    `json:"preload_retries"`
+		} `json:"code_execution"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Execution.Mode != "lazy" || got.Execution.Timeout != 300000 || got.Execution.Retries != 2 {
+		t.Fatalf("legacy preparation defaults: %s", b)
+	}
+}

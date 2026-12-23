@@ -14,26 +14,27 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/protection"
+	"github.com/AlekseyLobanov/potampad/internal/runtimeconfig"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
 const (
-	sessionTTL   = 15 * time.Minute
-	maxAttempts  = 10
-	maxAddresses = 4096
-	maxSessions  = 1024
-	MaxPageSize  = 100
+	sessionTTL  = 15 * time.Minute
+	maxSessions = 1024
+	MaxPageSize = 100
 )
 
 var (
 	ErrInvalidToken    = errors.New("invalid administrator token")
 	ErrSessionRequired = errors.New("administrator session required")
-	ErrRateLimited     = errors.New("administrator login rate limited")
+	ErrRateLimited     = protection.ErrRateLimited
 	ErrInvalidSettings = errors.New("invalid administrator settings")
 )
 
 type Config struct {
+	Runtime         *runtimeconfig.Provider
 	Token           string
 	ResolveSettings func(settings.Overrides) (config.EditableSettings, error)
 }
@@ -43,21 +44,26 @@ type Session struct {
 }
 
 type Service struct {
+	runtime  *runtimeconfig.Provider
 	repo     *storage.Rooms
 	resolve  func(settings.Overrides) (config.EditableSettings, error)
 	token    access.Digest
 	enabled  bool
 	mu       sync.Mutex
 	sessions map[access.Digest]time.Time
-	attempts map[string]int
-	window   time.Time
+	limiter  *protection.Limiter
 }
 
 func NewService(cfg Config, repo *storage.Rooms) *Service {
 	return &Service{
-		repo: repo, resolve: cfg.ResolveSettings, enabled: strings.TrimSpace(cfg.Token) != "",
+		runtime: cfg.Runtime, repo: repo, resolve: cfg.ResolveSettings, enabled: strings.TrimSpace(cfg.Token) != "",
 		token: access.Hash(cfg.Token), sessions: make(map[access.Digest]time.Time),
-		attempts: make(map[string]int),
+		limiter: protection.NewLimiter(func() config.Protection {
+			if cfg.Runtime != nil {
+				return cfg.Runtime.Protection()
+			}
+			return config.DefaultProtection()
+		}),
 	}
 }
 
@@ -67,15 +73,9 @@ func (s *Service) Login(token, address string, now time.Time) (Session, string, 
 	if !s.enabled {
 		return Session{}, "", ErrInvalidToken
 	}
-	if !now.Before(s.window) {
-		clear(s.attempts)
-		s.window = now.Add(time.Minute)
+	if decision := s.limiter.Allow("admin_login", address, now); !decision.Allowed {
+		return Session{}, "", fmt.Errorf("administrator login admission: %w", decision.Err())
 	}
-	attempts := s.attempts[address]
-	if attempts >= maxAttempts || (attempts == 0 && len(s.attempts) >= maxAddresses) {
-		return Session{}, "", ErrRateLimited
-	}
-	s.attempts[address]++
 	digest := access.Hash(token)
 	if subtle.ConstantTimeCompare(digest[:], s.token[:]) != 1 {
 		return Session{}, "", ErrInvalidToken
@@ -86,7 +86,11 @@ func (s *Service) Login(token, address string, now time.Time) (Session, string, 
 		}
 	}
 	if len(s.sessions) >= maxSessions {
-		return Session{}, "", ErrRateLimited
+		retry := sessionTTL
+		for _, expiry := range s.sessions {
+			retry = min(retry, expiry.Sub(now))
+		}
+		return Session{}, "", protection.RateError{RetryAfter: retry}
 	}
 	raw := access.SessionToken()
 	expiry := now.Add(sessionTTL)
@@ -113,11 +117,13 @@ func (s *Service) Logout(token string) {
 }
 
 type Settings struct {
-	Version     int64             `json:"version"`
-	Values      map[string]any    `json:"values"`
-	Sources     map[string]string `json:"sources"`
-	BaseValues  map[string]any    `json:"base_values"`
-	BaseSources map[string]string `json:"base_sources"`
+	ActiveVersion     *int64            `json:"active_version,omitempty"`
+	ActivationPending bool              `json:"activation_pending,omitempty"`
+	Version           int64             `json:"version"`
+	Values            map[string]any    `json:"values"`
+	Sources           map[string]string `json:"sources"`
+	BaseValues        map[string]any    `json:"base_values"`
+	BaseSources       map[string]string `json:"base_sources"`
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
@@ -141,6 +147,9 @@ func (s *Service) PatchSettings(ctx context.Context, version int64, patch settin
 	if err != nil {
 		return Settings{}, fmt.Errorf("patch administrator defaults: %w", err)
 	}
+	if s.runtime != nil {
+		_ = s.runtime.Refresh(ctx, "admin")
+	}
 	return s.project(defaults)
 }
 
@@ -153,18 +162,21 @@ func (s *Service) project(defaults storage.AdminDefaults) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("resolve inherited settings: %w", err)
 	}
+	var active *int64
+	pending := false
+	if s.runtime != nil {
+		version := s.runtime.Current().Version
+		active = &version
+		pending = version < defaults.Version
+	}
 	return Settings{
+		ActiveVersion: active, ActivationPending: pending,
 		Version: defaults.Version, Values: editableValues(result), Sources: result.Sources,
 		BaseValues: editableValues(base), BaseSources: base.Sources,
 	}, nil
 }
 
-func editableValues(result config.EditableSettings) map[string]any {
-	values := settings.PolicyValues(result.RoomDefaults)
-	values["creation.public_creation_enabled"] = result.Creation.PublicCreationEnabled
-	values["reviewer.secret_length"] = result.Reviewer.SecretLength
-	return values
-}
+func editableValues(result config.EditableSettings) map[string]any { return result.Values() }
 
 type RoomPage struct {
 	Rooms      []storage.RoomSummary `json:"rooms"`

@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +82,67 @@ func waitForLog(t *testing.T, seen func() bool) {
 		case <-ctx.Done():
 			t.Fatal("expected log was not emitted")
 		case <-tick.C:
+		}
+	}
+}
+
+func TestRuntimeConfigurationMustLoadBeforeHTTP(t *testing.T) {
+	cfg, err := config.Load("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Listen = "127.0.0.1:0"
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "uninitialized.db")
+	db := openTestDatabase(t, cfg)
+	core, logs := observer.New(zap.DebugLevel)
+	a := fx.New(serverComponents(), fx.Supply(cfg, zap.New(core), db), fx.NopLogger)
+	if err := a.Start(t.Context()); err == nil {
+		t.Fatal("served without loaded security policy")
+	}
+	if logs.FilterMessage("HTTP listening").Len() != 0 {
+		t.Fatal("started serving")
+	}
+	failure := logs.FilterMessage("runtime settings refresh failed").All()
+	if len(failure) != 1 || failure[0].ContextMap()["stacktrace"] == "" {
+		t.Fatal("startup failure missing stack trace")
+	}
+	if err := a.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRuntimeStartupDoesNotLeakDatabaseOverrideKeysToFx(t *testing.T) {
+	cfg, err := config.Load("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Listen = "127.0.0.1:0"
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "private-override.db")
+	db := openTestDatabase(t, cfg)
+	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "private-marker-must-not-leak"
+	if _, err := db.ExecContext(t.Context(), "UPDATE admin_settings SET overrides=$1 WHERE id=1", `{"`+marker+`":true}`); err != nil {
+		t.Fatal(err)
+	}
+	core, logs := observer.New(zap.DebugLevel)
+	graph := fx.New(serverComponents(), fx.Supply(cfg, zap.New(core), db), fx.WithLogger(fxLogger))
+	t.Cleanup(func() { _ = graph.Stop(t.Context()) })
+	err = graph.Start(t.Context())
+	if err == nil {
+		t.Fatal("invalid settings allowed startup")
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Error("returned startup error exposes database setting key")
+	}
+	for _, entry := range logs.All() {
+		raw, marshalErr := json.Marshal(entry.ContextMap())
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if strings.Contains(string(raw), marker) || strings.Contains(entry.Message, marker) {
+			t.Error("Fx log exposes database setting key")
 		}
 	}
 }

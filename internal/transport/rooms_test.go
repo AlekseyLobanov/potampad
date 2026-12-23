@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,6 +207,9 @@ func responseCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	response := w.Result()
 	defer func() { _ = response.Body.Close() }()
 	cookies := response.Cookies()
+	cookies = slices.DeleteFunc(cookies, func(cookie *http.Cookie) bool {
+		return cookie.Name == adminCookie && cookie.Path == adminPath && cookie.MaxAge < 0
+	})
 	if len(cookies) != 1 {
 		t.Fatalf("got %d cookies, want one", len(cookies))
 	}

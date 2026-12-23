@@ -18,6 +18,7 @@ import (
 
 const (
 	adminCookie       = "potampad_admin"
+	adminCookiePath   = "/api/v1"
 	adminPath         = "/api/v1/admin"
 	adminSettingsPath = adminPath + "/settings"
 	adminRoomsPath    = adminPath + "/rooms"
@@ -43,8 +44,22 @@ func (h *adminHTTP) handlers() map[route]gin.HandlerFunc {
 }
 
 func (h *adminHTTP) authenticate(c *gin.Context, mutation bool) (admin.Session, string, bool) {
-	raw, _ := c.Cookie(adminCookie)
-	session, err := h.admin.Session(raw, time.Now())
+	if c.GetHeader("Authorization") != "" {
+		adminError(c, admin.ErrSessionRequired)
+		return admin.Session{}, "", false
+	}
+	var raw string
+	var session admin.Session
+	err := admin.ErrSessionRequired
+	for _, cookie := range c.Request.Cookies() {
+		if cookie.Name == adminCookie && len(cookie.Value) <= maxTokenLength {
+			session, err = h.admin.Session(cookie.Value, time.Now())
+			if err == nil {
+				raw = cookie.Value
+				break
+			}
+		}
+	}
 	if err != nil {
 		adminError(c, err)
 		if c.FullPath() != adminSessionPath || c.Request.Method != http.MethodGet {
@@ -68,7 +83,8 @@ func (h *adminHTTP) login(c *gin.Context) {
 		session, raw, err := h.admin.Login(req.Token, c.ClientIP(), time.Now())
 		if err == nil {
 			logger.Info("administrator login succeeded")
-			writeCookie(c, adminCookie, adminPath, raw, session.ExpiresAt, false)
+			writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+			writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
 			writeRoomJSON(c, http.StatusOK, session)
 			return
 		}
@@ -78,7 +94,9 @@ func (h *adminHTTP) login(c *gin.Context) {
 }
 
 func (h *adminHTTP) getSession(c *gin.Context) {
-	if session, _, ok := h.authenticate(c, false); ok {
+	if session, raw, ok := h.authenticate(c, false); ok {
+		writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+		writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
 		writeRoomJSON(c, http.StatusOK, session)
 	}
 }
@@ -88,6 +106,7 @@ func (h *adminHTTP) logout(c *gin.Context) {
 		h.admin.Logout(raw)
 		requestLog(c).Named("admin").Info("administrator logged out")
 		writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+		writeCookie(c, adminCookie, adminCookiePath, "", time.Unix(0, 0), true)
 		c.Status(http.StatusNoContent)
 	}
 }
@@ -167,7 +186,7 @@ func (h *adminHTTP) createRoom(c *gin.Context) {
 	}
 	requestLog(c).Named("room").Info("room created", zap.String("room_id", result.Room.ID), zap.String("source", "admin"))
 	if req.SessionMode != bearerMode {
-		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt)
 	}
 	writeRoomJSON(c, http.StatusCreated, result)
 }
@@ -204,6 +223,7 @@ func (h *adminHTTP) deleteRoom(c *gin.Context) {
 }
 
 func adminError(c *gin.Context, err error) {
+	setRateRetry(c, err)
 	c.Header("Cache-Control", noStore)
 	switch {
 	case errors.Is(err, admin.ErrInvalidToken):

@@ -80,7 +80,7 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 	var handlers map[route]gin.HandlerFunc
 	var roomHandlers *roomHTTP
 	if service != nil {
-		roomHandlers = newRoomHTTP(service, cfg.Server)
+		roomHandlers = newRoomHTTP(service, cfg)
 		if hub != nil {
 			roomHandlers.hub = hub
 		}
@@ -88,13 +88,21 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 			roomHandlers.presence = live
 		}
 		handlers = roomHandlers.handlers()
+		r.Use(roomHandlers.admissionMiddleware)
 		if cfg.Metrics.Enabled {
 			roomHandlers.metrics = newServiceMetrics(roomHandlers.hub, stats, cfg.Database.Driver)
+			if runtime := service.Runtime(); runtime != nil {
+				roomHandlers.metrics.settings = runtime
+			}
 			r.GET(cfg.Metrics.Endpoint(), roomHandlers.metrics.serve)
 		}
 		if administrator != nil {
+			roomHandlers.administrator = administrator
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
 			maps.Copy(handlers, adminHandlers.handlers())
+			management := &managementHTTP{adminHTTP: &adminHandlers}
+			maps.Copy(handlers, management.handlers())
+			r.Use(management.middleware)
 		}
 	}
 	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
@@ -167,6 +175,9 @@ type errorEnvelope struct {
 }
 
 func writeAPIError(c *gin.Context, status int, code, message string) {
+	if status == http.StatusTooManyRequests && c.Writer.Header().Get("Retry-After") == "" {
+		c.Header("Retry-After", "1")
+	}
 	c.Set(apiErrorCodeKey, code)
 	c.AbortWithStatusJSON(status, errorEnvelope{
 		Error:     apiError{Code: code, Message: message, Details: map[string]any{}},
@@ -178,7 +189,11 @@ type route struct{ method, path string }
 
 func plannedRoutes() []route {
 	return []route{
-		{http.MethodPost, "/api/v1/rooms"},
+		{http.MethodPost, challengePath},
+		{http.MethodPost, roomChallengePath},
+		{http.MethodPost, managementRoomsPath},
+		{http.MethodGet, managementExportPath},
+		{http.MethodPost, roomsPath},
 		{http.MethodPost, "/api/v1/rooms/:alias/join"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"},
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"},
@@ -219,6 +234,12 @@ func plannedRoutes() []route {
 		{http.MethodGet, "/api/v1/rooms/:alias/history/diff"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/analytics"},
 		{http.MethodGet, "/api/v1/rooms/:alias/history/export"},
+		{http.MethodGet, apiTokensPath},
+		{http.MethodPost, apiTokensPath},
+		{http.MethodPatch, apiTokensPath + "/:id"},
+		{http.MethodDelete, apiTokensPath + "/:id"},
+		{http.MethodGet, managementSettingsPath},
+		{http.MethodPost, managementReviewerPath},
 		{http.MethodPost, adminSessionPath},
 		{http.MethodGet, adminSessionPath},
 		{http.MethodDelete, adminSessionPath},

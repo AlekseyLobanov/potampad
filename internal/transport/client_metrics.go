@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -61,8 +60,8 @@ func (h *roomHTTP) reportSyncMetrics(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
-	if !h.service.AllowSyncMetrics(report.ClientID) {
-		roomError(c, room.ErrRateLimited)
+	if decision := h.service.AllowSyncMetrics(report.ClientID); !decision.Allowed {
+		roomError(c, decision.Err())
 		return
 	}
 	for _, ms := range report.EchoMS {

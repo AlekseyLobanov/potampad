@@ -49,12 +49,13 @@ func TestRestartAndRestore(t *testing.T) {
 
 func checkRestart(t *testing.T, cfg config.Config, db *sql.DB) string {
 	t.Helper()
-	url, stop := startTestApp(t, cfg, db)
-	testRequest(t, url, http.MethodGet, "/healthz", "", "", http.StatusOK, nil)
-	testRequest(t, url, http.MethodGet, "/readyz", "", "", http.StatusServiceUnavailable, nil)
+	// Runtime security policy must load before HTTP starts; an uninitialized
+	// database is migrated explicitly before this restart/restore exercise.
 	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
 		t.Fatal(err)
 	}
+	url, stop := startTestApp(t, cfg, db)
+	testRequest(t, url, http.MethodGet, "/healthz", "", "", http.StatusOK, nil)
 	testRequest(t, url, http.MethodGet, "/readyz", "", "", http.StatusOK, nil)
 	token := writeInitialDocument(t, url)
 	stop()

@@ -119,3 +119,85 @@ func loadJSON(t *testing.T, path string, dst any) {
 		t.Fatal(err)
 	}
 }
+
+// Validate actual component and inline Schema Objects using the document's declared dialect.
+// This guards client generation from newer JSON Schema syntax in an OpenAPI 3.0 contract.
+func TestOpenAPISchemaDialect(t *testing.T) {
+	var document map[string]any
+	loadJSON(t, "../../api/openapi.json", &document)
+	version, _ := document["openapi"].(string)
+	if !strings.HasPrefix(version, "3.0.") {
+		t.Fatalf("dialect checker requires OpenAPI3.0, got %q", version)
+	}
+	components, _ := document["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+	for name, value := range schemas {
+		checkOpenAPI30Schema(t, "components/schemas/"+name, value)
+	}
+	visitInlineSchemas(t, "document", document)
+}
+
+func visitInlineSchemas(t *testing.T, path string, value any) {
+	t.Helper()
+	switch node := value.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if key == "schema" {
+				checkOpenAPI30Schema(t, path+"/"+key, child)
+			}
+			visitInlineSchemas(t, path+"/"+key, child)
+		}
+	case []any:
+		for i, child := range node {
+			visitInlineSchemas(t, path+"/"+strconv.Itoa(i), child)
+		}
+	}
+}
+
+func checkOpenAPI30Schema(t *testing.T, path string, value any) {
+	t.Helper()
+	schema, ok := value.(map[string]any)
+	if !ok {
+		t.Errorf("%s: Schema Object must be an object", path)
+		return
+	}
+	if kind, present := schema["type"]; present {
+		name, isString := kind.(string)
+		if !isString || !slices.Contains([]string{"object", "array", "string", "integer", "number", "boolean"}, name) {
+			t.Errorf("%s: OpenAPI3.0 type must be a supported single string, got %v", path, kind)
+		}
+	}
+	if _, present := schema["const"]; present {
+		t.Errorf("%s: const is unsupported in OpenAPI3.0; use enum", path)
+	}
+	if nullable, present := schema["nullable"]; present {
+		if _, ok := nullable.(bool); !ok {
+			t.Errorf("%s: nullable must be boolean", path)
+		}
+	}
+	checkNestedOpenAPI30Schemas(t, path, schema)
+}
+
+func checkNestedOpenAPI30Schemas(t *testing.T, path string, schema map[string]any) {
+	t.Helper()
+	properties, _ := schema["properties"].(map[string]any)
+	for name, value := range properties {
+		checkOpenAPI30Schema(t, path+"/properties/"+name, value)
+	}
+	for _, key := range []string{"items", "not", "additionalProperties"} {
+		child, present := schema[key]
+		if !present {
+			continue
+		}
+		if _, isBoolean := child.(bool); isBoolean && key == "additionalProperties" {
+			continue
+		}
+		checkOpenAPI30Schema(t, path+"/"+key, child)
+	}
+	for _, key := range []string{"allOf", "anyOf", "oneOf"} {
+		children, _ := schema[key].([]any)
+		for i, child := range children {
+			checkOpenAPI30Schema(t, path+"/"+key+"/"+strconv.Itoa(i), child)
+		}
+	}
+}
