@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
@@ -24,6 +26,7 @@ const (
 )
 
 type managementHTTP struct {
+	adminEnabled func() bool
 	*adminHTTP
 	mu       sync.Mutex
 	attempts map[string]int
@@ -225,4 +228,30 @@ func (h *managementHTTP) managementError(c *gin.Context, err error) {
 		return
 	}
 	adminError(c, err)
+}
+
+// currentExportAuthority rechecks live credentials after the potentially long build.
+func (h *managementHTTP) currentExportAuthority(c *gin.Context, p storage.Principal) error {
+	if p.Kind == storage.PrincipalAPI {
+		_, raw := managementIdentity(c.Request.Context())
+		current, err := h.admin.AuthenticateAPI(c.Request.Context(), raw, time.Now())
+		if err != nil {
+			return fmt.Errorf("recheck export API authority: %w", err)
+		}
+		if current != p {
+			return access.ErrAPIRequired
+		}
+		return nil
+	}
+	if p.Kind != storage.PrincipalAdmin || (h.adminEnabled == nil || !h.adminEnabled()) {
+		return admin.ErrSessionRequired
+	}
+	for _, cookie := range c.Request.Cookies() {
+		if cookie.Name == adminCookie && len(cookie.Value) <= maxTokenLength {
+			if _, err := h.admin.Session(cookie.Value, time.Now()); err == nil {
+				return nil
+			}
+		}
+	}
+	return admin.ErrSessionRequired
 }

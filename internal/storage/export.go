@@ -27,6 +27,18 @@ func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (expo
 	if err != nil {
 		return export.Cut{}, err
 	}
+	cut, err := s.readExportCut(ctx, tx, state)
+	if err != nil {
+		return export.Cut{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return export.Cut{}, fmt.Errorf("release history export snapshot: %w", err)
+	}
+	return cut, nil
+}
+
+func (s *Rooms) readExportCut(ctx context.Context, tx *sql.Tx, state historyCut) (export.Cut, error) {
 	initial, err := reviewRevision(ctx, tx, state, 0, nil)
 	if err != nil {
 		return export.Cut{}, err
@@ -51,9 +63,6 @@ func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (expo
 	}
 	if err := exportGroups(ctx, tx, state, &cut); err != nil {
 		return export.Cut{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return export.Cut{}, fmt.Errorf("release history export snapshot: %w", err)
 	}
 	return cut, nil
 }

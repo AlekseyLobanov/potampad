@@ -52,3 +52,90 @@ Group deletion: `DELETE /api/v1/manage/groups/{id}` requires a UUID `Idempotency
 Grouped rooms in every status use the group's optional retention date; a null date retains them indefinitely despite their room policy TTL. Ordinary interviews retain their existing TTL. End Room preserves data. Group expiry/deletion removes private work, audit and file bindings, preserving alias reservations and blobs still referenced by other rooms/groups.
 
 Cached creation responses also respect current group availability. After normal authentication and canonical-payload comparison, same-key group or grouped-room creation replay returns404 (`group_not_found` or `room_not_found`) while that group is expired or deleting, even before physical cleanup. Changed body still returns409 idempotency_conflict first. Available resources preserve the saved successful201 JSON values and leave the stored receipt payload unchanged. This check neither reruns creation nor changes the stored payload/gone marker/original receipt expiry; physical cleanup performs the data-free tombstone transition.
+
+### Consistent classroom downloads
+
+Management authentication applies to `GET /api/v1/manage/groups/{id}/artifacts.zip`
+and `GET /api/v1/manage/rooms/{id}/artifacts/{kind}`. Room/reviewer sessions do not
+provide management authority. The API bearer and current admin cookie/session/config
+are checked again after staging, as are current resource/parent-group availability.
+Deleted, deleting or expired groups cannot start delivery. Downloads do not change
+admission, clocks, history, closure or retention. Individual requests capture their
+own cuts; use the group ZIP when all rooms must share one database snapshot.
+
+Every success has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, exact
+`Content-Length`, quoted attachment filename, `X-PotamPad-As-Of` (UTC RFC3339) and
+`X-PotamPad-Is-Final: true|false`. Individual downloads also include decimal
+`X-PotamPad-Event-Seq`, `X-PotamPad-Review-Seq`, `X-PotamPad-Revision` and
+`X-PotamPad-Metadata-Version`. Finality comes from durable closed state at the cut.
+An open or empty group still returns a complete ZIP with `is_final=false`; no rooms
+are omitted. A group is final only when nonempty and every snapshot room is closed.
+
+ZIP MIME is `application/zip`, filename `potampad-group-<UUID>.zip`. Individual
+filename is `potampad-room-<UUID>-<basename>`. Kinds `history`, `metadata` and
+`environment` use those basenames plus `.json`, MIME `application/json`.
+`initial` and `final` use the language at revision0 and at cut respectively,
+MIME `text/plain; charset=utf-8` even for JSON source. Extensions match editor
+downloads: txt/py/go/js/ts/java/cpp/sql/json/md, unknown language→txt.
+`prelude`, `postlude`, `solution` use `.py` and the same text MIME; on non-Python
+cuts they return409 `artifact_unavailable`. Empty Python blocks are empty files.
+
+The ZIP contains root `manifest.json`, `group.json`, `summary.csv`, `README.txt`,
+shared `datasets/<name>` once, then `rooms/<immutable UUID>/metadata.json`,
+`history.json`, `environment.json`, `initial.<ext>`, `final.<ext>`, personal
+`datasets/<name>` and Python-only `prelude.py`, `postlude.py`, `solution.py`.
+Logical filenames/bindings are retained even when storage deduplicates identical
+raw content. Paths never use user-entered room titles. Manifest format is
+`potampad-classroom`, format_version1, with group_id/as_of/is_final,
+counters total/scheduled/waiting/running/closed, ordered rooms containing status,
+finality, through_event_seq/through_review_seq/revision/metadata_version,
+artifact paths and effective dataset references `{name,scope,path}`. Its sorted
+`members` list records `{path,size_bytes,sha256}` for exact uncompressed bytes of
+every member except manifest itself. Runtime manifest identity digest has its own
+published definition and is distinct from this raw member SHA.
+
+Room metadata is the safe management room projection plus as_of/is_final and
+both sequence boundaries. History remains unchanged `potampad-history` v1 and
+portable replay, excluding private blocks/datasets and credentials. Environment
+contains language/profile_id/manifest_digest/python_version/pyodide_version,
+packages, assigned_manifest (the exact saved manifest string) and ordered runs
+`{run_id,revision,language,manifest_digest}`. Unknown legacy values are null;
+no runs is `[]`. Versions/packages come from the assigned Python manifest, never
+an updated current build. Recorded runs preserve their actual stored digest even
+if that build's assets are unavailable. No old Go binaries/runtime wheels or uv
+environment are archived. Environment is informational, without CPython/OS
+compatibility or reproducibility promises.
+
+CSV header is exactly:
+
+```text
+room_id,alias,title,notes,status,is_final,created_at,first_join_at,last_edit_at,deadline_at,closed_at,close_reason,participant_count,active_seats,revision,revision_count,run_count,size_bytes,duration_ms,through_event_seq,through_review_seq,metadata_version,as_of
+```
+
+CSV uses UTF-8/LF, standard quoting, empty fields for nulls, UTC timestamps and
+decimal integers. Revision_count counts logical revisions after revision0, so
+it equals revision. Duration is null without a first join; otherwise start→close
+or start→as_of. Formula-significant string cells are prefixed with an apostrophe,
+including after Unicode whitespace/control; JSON retains exact original strings.
+No-show revision0 may contain nonempty initial text. Open final/solution files use
+the confirmed current text and retain null closed_at/close_reason.
+
+`solution.py` reads all three adjacent source files before executing; captures
+compile/exec/globals; independently compiles prelude.py, final.py (diagnostic
+main.py), postlude.py using dont_inherit=True and shared globals; stops at first
+error. Forming/verifying an archive never executes student code. README explains
+mapping effective datasets to `/data/<name>` with cwd `/data`. Extraction does not
+mount/install/run anything or reproduce browser sandbox/network/time/output rules.
+
+One process-wide injected staging slot covers ZIP and individual artifacts from
+allocation through delivery/cleanup. Busy→503 `archive_busy`, `Retry-After: 1`.
+Complete temporary file limit is2 GiB including ZIP headers/central directory;
+overflow→413 `archive_too_large`; temporary-space failure→507
+`archive_storage_unavailable`. Unknown kind→404 `artifact_not_found`; unavailable
+group/room uses existing404 codes. No success header/byte is sent before full
+staging and current authority checks. There is no resume/range/cache contract.
+Cancellation and shutdown remove owned0600 temporary files; startup removes owned
+abandoned files. Staging failure disables the capability while existing-room
+flows continue; direct downloads return their canonical error. An interrupted
+response terminates without an error JSON suffix. Do not retry by interpreting a
+prior group list as the archive's finality or cut.

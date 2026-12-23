@@ -7973,6 +7973,438 @@
           }
         }
       }
+    },
+    "/api/v1/manage/groups/{id}/artifacts.zip": {
+      "get": {
+        "operationId": "downloadClassroomGroupPack",
+        "summary": "Download one consistent classroom snapshot",
+        "description": "Management admin cookie or API token only. Current admin cookie/session/config, API authority and group availability are checked before headers. No request body or idempotency key. Archive contracts, filenames and CSV details are in api/README.md. Repeated individual requests may capture different cuts. Dataset and runtime content SHA values are not credential digests.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "invalid_token or admin_session_required; current credentials rechecked before delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Management authority required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "resource_not_found, group_not_found, room_not_found or artifact_not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "artifact_unavailable for Python-only kind on a non-Python cut",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "archive_too_large: complete staged file exceeds 2 GiB including ZIP central directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Authentication rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error; integrity/read failure, no partial artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "archive_busy: one shared staging slot is held through delivery and cleanup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "archive_storage_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Complete consistent staged snapshot, including nonfinal work. Empty group succeeds with is_final=false. No database snapshot remains during delivery; a failed current-authority/group check discards the staged file. Network interruption after response begins terminates bytes without appending JSON.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment; filename=\"potampad-group-<id>.zip\" or \"potampad-room-<id>-<artifact basename>\"",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-PotamPad-As-Of": {
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "X-PotamPad-Is-Final": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/rooms/{id}/artifacts/{kind}": {
+      "get": {
+        "operationId": "downloadClassroomRoomArtifact",
+        "summary": "Download one consistent classroom snapshot",
+        "description": "Management admin cookie or API token only. Current admin cookie/session/config, API authority and group availability are checked before headers. No request body or idempotency key. Archive contracts, filenames and CSV details are in api/README.md. Repeated individual requests may capture different cuts. Dataset and runtime content SHA values are not credential digests.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "history",
+                "initial",
+                "final",
+                "metadata",
+                "environment",
+                "solution",
+                "prelude",
+                "postlude"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "invalid_token or admin_session_required; current credentials rechecked before delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Management authority required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "resource_not_found, group_not_found, room_not_found or artifact_not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "artifact_unavailable for Python-only kind on a non-Python cut",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "archive_too_large: complete staged file exceeds 2 GiB including ZIP central directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Authentication rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error; integrity/read failure, no partial artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "archive_busy: one shared staging slot is held through delivery and cleanup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "archive_storage_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Complete consistent staged snapshot, including nonfinal work. Empty group succeeds with is_final=false. No database snapshot remains during delivery; a failed current-authority/group check discards the staged file. Network interruption after response begins terminates bytes without appending JSON.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment; filename=\"potampad-group-<id>.zip\" or \"potampad-room-<id>-<artifact basename>\"",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-PotamPad-As-Of": {
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "X-PotamPad-Is-Final": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              },
+              "X-PotamPad-Event-Seq": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-PotamPad-Review-Seq": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-PotamPad-Revision": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-PotamPad-Metadata-Version": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "history: potampad-history v1; metadata: ManagedRoom plus as_of/is_final/through_event_seq/through_review_seq; environment: assigned-manifest and recorded-run metadata described in API README."
+                }
+              },
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8518,14 +8950,14 @@
           },
           "classroom_available": {
             "type": "boolean",
-            "description": "Release readiness gate; false until classroom verification gates pass."
+            "description": "Classroom management and export composition is wired and its shared staging lifecycle is ready. False when the export service is absent or unavailable; a busy archive slot does not disable capability."
           },
           "runtime_profiles": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RuntimeReference"
             },
-            "description": "Verified complete current and retained local runtimes, sorted by language, nullable profile_id, digest. Empty means unavailable. Classroom release gate remains false."
+            "description": "Verified complete current and retained local runtimes, sorted by language, nullable profile_id, digest. Empty means unavailable. Runtime preparation availability remains independent of classroom management readiness."
           }
         },
         "additionalProperties": false,

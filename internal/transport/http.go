@@ -46,8 +46,8 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 	return newRouter(cfg, db.PingContext, poolStats(db), service, nil, nil, nil, zap.NewNop())
 }
 
-func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger) *gin.Engine {
-	return newRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"))
+func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, exports ...*storage.ClassroomExports) *gin.Engine {
+	return newRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), exports...)
 }
 
 func poolStats(db Pinger) func() sql.DBStats {
@@ -57,7 +57,7 @@ func poolStats(db Pinger) func() sql.DBStats {
 	return nil
 }
 
-func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger) *gin.Engine {
+func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, exports ...*storage.ClassroomExports) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
@@ -95,13 +95,20 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 		if administrator != nil {
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
 			maps.Copy(handlers, adminHandlers.handlers())
-			management := &managementHTTP{adminHTTP: &adminHandlers}
+			management := &managementHTTP{adminHTTP: &adminHandlers, adminEnabled: func() bool { return strings.TrimSpace(cfg.Admin.Token) != "" }}
 			maps.Copy(handlers, management.handlers())
 			maps.Copy(handlers, management.classroomHandlers())
+			if len(exports) > 0 && exports[0] != nil {
+				delivery := NewClassroomExportsHTTP(exports[0], management.currentExportAuthority, logger)
+				handlers[route{http.MethodGet, managementPath + "/groups/:id/artifacts.zip"}] = delivery.Group
+				handlers[route{http.MethodGet, managementPath + "/rooms/:id/artifacts/:kind"}] = delivery.Room
+			}
 			r.Use(management.middleware)
 		}
 	}
-	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service))
+	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service, func() bool {
+		return administrator != nil && len(exports) > 0 && exports[0] != nil && exports[0].Ready()
+	}))
 	for _, route := range plannedRoutes() {
 		handler := handlers[route]
 		if handler == nil {
@@ -123,7 +130,7 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 	return r
 }
 
-func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFunc {
+func capabilitiesHandler(cfg config.Config, service *room.Service, classroom ...func() bool) gin.HandlerFunc {
 	runtimes := webui.DefaultRuntimeRegistry()
 	return func(c *gin.Context) {
 		public := cfg.Creation.PublicCreationEnabled
@@ -146,7 +153,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 			}
 		}
 		response := gin.H{
-			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": false, "room_operations_available": service != nil,
+			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": service != nil && len(classroom) > 0 && classroom[0] != nil && classroom[0](), "room_operations_available": service != nil,
 			"runtime_profiles":        runtimes.Catalog(),
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
 		}
@@ -188,6 +195,8 @@ type route struct{ method, path string }
 
 func plannedRoutes() []route {
 	return []route{
+		{http.MethodGet, managementPath + "/groups/:id/artifacts.zip"},
+		{http.MethodGet, managementPath + "/rooms/:id/artifacts/:kind"},
 		{http.MethodPost, managementGroupsPath + "/:id/actions"},
 		{http.MethodGet, managementPath + "/operations/:id"},
 		{http.MethodGet, roomFilesPath},

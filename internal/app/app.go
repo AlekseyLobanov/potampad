@@ -11,11 +11,11 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
-	"github.com/AlekseyLobanov/potampad/internal/transport"
 	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/fx"
@@ -36,7 +36,7 @@ const (
 
 func serverComponents() fx.Option {
 	return fx.Options(
-		fx.Provide(newRoomStore, newRoomService, newAdminService, newReadiness, presence.NewService, realtime.NewHub, transport.NewAppRouter, newHTTPServer),
+		fx.Provide(newRoomStore, newRoomService, newAdminService, newReadiness, presence.NewService, realtime.NewHub, newExportRouter, newClassroomStager, storage.NewClassroomExports, newHTTPServer),
 		fx.Invoke(registerHTTP, registerOperations),
 	)
 }
@@ -83,17 +83,18 @@ func newHTTPServer(cfg config.Config, router *gin.Engine, logger *zap.Logger) (*
 type serverLifecycle struct {
 	fx.In
 
-	Lifecycle fx.Lifecycle
-	Config    config.Config
-	DB        *sql.DB
-	Logger    *zap.Logger
-	Shutdown  fx.Shutdowner
-	Store     *storage.Rooms
-	Readiness *storage.Readiness
-	Rooms     *room.Service
-	Presence  *presence.Service
-	Hub       *realtime.Hub
-	Server    *http.Server
+	Lifecycle    fx.Lifecycle
+	ExportStager *export.ClassroomStager `optional:"true"`
+	Config       config.Config
+	DB           *sql.DB
+	Logger       *zap.Logger
+	Shutdown     fx.Shutdowner
+	Store        *storage.Rooms
+	Readiness    *storage.Readiness
+	Rooms        *room.Service
+	Presence     *presence.Service
+	Hub          *realtime.Hub
+	Server       *http.Server
 }
 
 func registerHTTP(p serverLifecycle) {
@@ -137,6 +138,7 @@ func registerHTTP(p serverLifecycle) {
 		return nil
 	}, OnStop: func(ctx context.Context) error {
 		logger.Info("HTTP shutdown started")
+		stopExportStaging(p.ExportStager, p.Logger)
 		p.Rooms.StopStreams()
 		stopRetention()
 		close(historyStop)
