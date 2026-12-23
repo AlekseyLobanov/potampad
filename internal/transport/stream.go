@@ -266,11 +266,19 @@ func (s eventStream) send(_ context.Context, kind, id string, value any) bool {
 	return s.write("send", line)
 }
 
-func (s eventStream) write(stage, value string) bool {
+func (s eventStream) write(stage, value string) (written bool) {
 	if err := s.control.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}
+	// The deadline bounds this write and flush, not idle time or the HTTP
+	// server's final chunk when an otherwise idle stream ends.
+	defer func() {
+		if err := s.control.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			logStreamIOFailure(s.logger, stage, err)
+			written = false
+		}
+	}()
 	if _, err := fmt.Fprint(s.response, value); err != nil {
 		logStreamIOFailure(s.logger, stage, err)
 		return false
