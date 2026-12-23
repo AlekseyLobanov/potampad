@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/analytics"
@@ -235,14 +234,19 @@ func reviewFacts(ctx context.Context, tx *sql.Tx, cut historyCut, after, through
 	if err != nil {
 		return nil, err
 	}
+	// Facts need code-point counts, not a rebuilt document at every revision.
+	// Keep one width vector through all batches and archive pages in this range.
+	metrics, err := changeset.NewMetrics(text)
+	if err != nil {
+		return nil, fmt.Errorf("initialize revision metrics: %w", err)
+	}
 	var facts []revisionFact
 	for cursor := after; cursor < through; {
 		last := through
 		if cut.state.Room.Status == access.ClosedStatus {
 			last = min(last, cursor+archiveReadRevisions)
 		}
-		var page []revisionFact
-		text, page, err = reviewFactPage(ctx, tx, cut, cursor, last, text)
+		page, err := reviewFactPage(ctx, tx, cut, cursor, last, metrics)
 		if err != nil {
 			return nil, err
 		}
@@ -256,38 +260,38 @@ func reviewFacts(ctx context.Context, tx *sql.Tx, cut historyCut, after, through
 	return facts, nil
 }
 
-func reviewFactPage(ctx context.Context, tx *sql.Tx, cut historyCut, after, through int64, text string) (string, []revisionFact, error) {
+func reviewFactPage(ctx context.Context, tx *sql.Tx, cut historyCut, after, through int64, metrics *changeset.Metrics) ([]revisionFact, error) {
 	archive, err := loadEventArchive(ctx, tx, cut.state.Room.Status == access.ClosedStatus,
 		cut.state.Room.ID, after, through, archiveByRevision)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT b.base_revision,b.client_id,b.batch_id,e.seq,e.participant_id,e.recorded_at,e.payload,e.archive_first
 FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
 WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3 ORDER BY b.base_revision`, cut.state.Room.ID, after, through)
 	if err != nil {
-		return "", nil, fmt.Errorf("read accepted revision range: %w", err)
+		return nil, fmt.Errorf("read accepted revision range: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var facts []revisionFact
+	facts := make([]revisionFact, 0, through-after)
 	for rows.Next() {
 		batch, err := readRevisionBatch(rows, archive)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		text, facts, err = applyReviewBatch(batch, text, after, through, facts)
+		facts, err = applyReviewBatch(batch, metrics, after, through, facts)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", nil, fmt.Errorf("iterate accepted revision range: %w", err)
+		return nil, fmt.Errorf("iterate accepted revision range: %w", err)
 	}
 	if int64(len(facts)) != through-after {
-		return "", nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
+		return nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
 	}
-	return text, facts, nil
+	return facts, nil
 }
 
 type revisionBatch struct {
@@ -318,31 +322,30 @@ func readRevisionBatch(rows *sql.Rows, archive eventArchive) (revisionBatch, err
 	return b, nil
 }
 
-func applyReviewBatch(batch revisionBatch, text string, after, through int64, facts []revisionFact) (string, []revisionFact, error) {
+func applyReviewBatch(batch revisionBatch, metrics *changeset.Metrics, after, through int64, facts []revisionFact) ([]revisionFact, error) {
 	for i, edit := range batch.edits {
 		rev := batch.base + int64(i) + 1
 		if rev <= after || rev > through {
 			continue
 		}
 		if rev != after+int64(len(facts))+1 {
-			return "", nil, fmt.Errorf("history contains a gap: %w", errDatabase)
+			return nil, fmt.Errorf("history contains a gap: %w", errDatabase)
 		}
-		result, err := changeset.Apply(text, edit.Changes)
+		result, err := metrics.Apply(edit.Changes)
 		if err != nil {
-			return "", nil, fmt.Errorf("replay accepted revision: %w", err)
+			return nil, fmt.Errorf("replay accepted revision metrics: %w", err)
 		}
 		fact := analytics.Fact{
 			Revision: rev, EventSeq: batch.event, At: batch.at, Client: batch.client, BatchID: batch.id,
 			Kind: edit.InputKind, Delivery: batch.delivery, ElapsedMS: edit.ClientElapsedMS, Added: result.Added, Deleted: result.Deleted,
-			Before: utf8.RuneCountInString(text), After: utf8.RuneCountInString(result.Text), InternalCopy: edit.InternalCopy != nil && *edit.InternalCopy,
+			Before: result.Before, After: result.After, InternalCopy: edit.InternalCopy != nil && *edit.InternalCopy,
 		}
 		facts = append(facts, revisionFact{
 			revision: history.Revision{Number: rev, EventSeq: batch.event, Author: batch.author, RecordedAt: batch.at, Added: result.Added, Deleted: result.Deleted},
 			fact:     fact,
 		})
-		text = result.Text
 	}
-	return text, facts, nil
+	return facts, nil
 }
 
 const reviewGroupPreallocation = 128

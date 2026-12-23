@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
@@ -125,21 +126,22 @@ WHERE b.room_id=$1 AND b.event_seq<=$2`, cut.state.Room.ID, cut.event).Scan(&las
 }
 
 func firstSubstantiveEdit(ctx context.Context, tx *sql.Tx, cut historyCut) (time.Time, error) {
-	const pageSize = 128
-	for after := int64(0); after < cut.revision; {
-		through := min(after+pageSize, cut.revision)
-		facts, err := reviewFacts(ctx, tx, cut, after, through)
-		if err != nil {
-			return time.Time{}, err
-		}
-		for _, revision := range facts {
-			if revision.fact.Added != 0 || revision.fact.Deleted != 0 {
-				return revision.fact.At, nil
-			}
-		}
-		after = through
+	// All revisions in a canonical batch share recorded_at. Its nonnegative
+	// totals reveal whether any revision changed text without replaying it.
+	var at timestampValue
+	err := tx.QueryRowContext(ctx, `
+SELECT e.recorded_at FROM edit_batches b
+JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
+WHERE b.room_id=$1 AND b.event_seq<=$2 AND b.base_revision<$3
+AND (b.added_chars>0 OR b.deleted_chars>0)
+ORDER BY b.base_revision LIMIT 1`, cut.state.Room.ID, cut.event, cut.revision).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
 	}
-	return time.Time{}, nil
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read first substantive edit: %w", err)
+	}
+	return at.Time, nil
 }
 
 func (s *Rooms) selectTimelineRevisions(ctx context.Context, tx *sql.Tx, cut historyCut, bounds timelineRange) (int64, int64, error) {

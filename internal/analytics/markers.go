@@ -100,10 +100,16 @@ func oneMarker(kind string, f Fact) Marker {
 }
 
 type typingWindow struct {
-	entries  []Fact
+	entries  []typingEntry
+	head     int
 	total    int
 	last     int64
 	reported bool
+}
+
+type typingEntry struct {
+	revision, elapsed int64
+	added             int
 }
 
 func rapidMarker(windows map[string]*typingWindow, f Fact, p settings.Analytics) *Marker {
@@ -118,20 +124,26 @@ func rapidMarker(windows map[string]*typingWindow, f Fact, p settings.Analytics)
 		windows[f.Client] = w
 	}
 	w.last = ms
-	for len(w.entries) > 0 && ms-*w.entries[0].ElapsedMS >= p.RapidInputWindow.Milliseconds() {
-		w.total -= w.entries[0].Added
-		w.entries = w.entries[1:]
+	for w.head < len(w.entries) && ms-w.entries[w.head].elapsed >= p.RapidInputWindow.Milliseconds() {
+		w.total -= w.entries[w.head].added
+		w.head++
 	}
 	if w.total < p.RapidInputChars {
 		w.reported = false
 	}
-	w.entries = append(w.entries, f)
+	if w.head > 0 && len(w.entries) == cap(w.entries) {
+		// Reuse expired slots instead of reallocating the window as typing continues.
+		remaining := copy(w.entries, w.entries[w.head:])
+		w.entries = w.entries[:remaining]
+		w.head = 0
+	}
+	w.entries = append(w.entries, typingEntry{revision: f.Revision, elapsed: ms, added: f.Added})
 	w.total += f.Added
 	if w.reported || w.total < p.RapidInputChars {
 		return nil
 	}
 	w.reported = true
-	return &Marker{"rapid_input", w.entries[0].Revision, f.Revision, f.At, map[string]any{
+	return &Marker{"rapid_input", w.entries[w.head].revision, f.Revision, f.At, map[string]any{
 		"added": w.total, "time_basis": "client_elapsed_ms",
 	}}
 }
