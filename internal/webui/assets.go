@@ -64,6 +64,7 @@ func serveRuntimeManifest(w http.ResponseWriter, r *http.Request, registry *Runt
 	}
 	w.Header().Set("Cache-Control", immutableRuntimeCache)
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(raw)
 	}
