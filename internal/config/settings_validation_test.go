@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
@@ -80,5 +81,34 @@ func TestSessionLifetimeRecoveryUsesAcceptedValues(t *testing.T) {
 		if _, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage(value)}); err != nil {
 			t.Fatalf("recommended session lifetime %s was rejected: %v", value, err)
 		}
+	}
+}
+
+func TestHistoryRefreshSettingSources(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	const key = "room_defaults.history.refresh_interval"
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.History.RefreshInterval != 5*time.Second {
+		t.Fatalf("missing default: %v", cfg.RoomDefaults.History.RefreshInterval)
+	}
+	t.Setenv("POTAMPAD_ROOM_DEFAULTS_HISTORY_REFRESH_INTERVAL", "6s")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RoomDefaults.History.RefreshInterval != 6*time.Second {
+		t.Fatalf("environment override: %v", cfg.RoomDefaults.History.RefreshInterval)
+	}
+	resolved, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage("7000")})
+	if err != nil || resolved.Values()[key] != int64(7000) || resolved.Sources[key] != sourceAdmin {
+		t.Fatalf("admin override: %+v, %v", resolved.Values(), err)
+	}
+	inherited, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage("null")})
+	if err != nil || inherited.Values()[key] != int64(6000) {
+		t.Fatalf("inherit: %v", err)
 	}
 }

@@ -213,7 +213,7 @@ AND (context_connection_at IS NULL OR context_connection_at<$1)`, s.timestamp(no
 
 func readReviewIntervals(ctx context.Context, tx *sql.Tx, cut historyCut) ([]history.ContextInterval, error) {
 	rows, err := tx.QueryContext(ctx, `
-SELECT id,participant_id,display_name,kind,source,observed_at,started_at,
+SELECT id,client_id,participant_id,display_name,kind,source,observed_at,started_at,
        CASE WHEN end_seq<=$2 THEN ended_at END,
        end_seq IS NOT NULL AND end_seq<=$2,start_seq
 FROM review_intervals WHERE room_id=$1 AND start_seq<=$2 ORDER BY start_seq,id`, cut.state.Room.ID, cut.review)
@@ -226,7 +226,7 @@ FROM review_intervals WHERE room_id=$1 AND start_seq<=$2 ORDER BY start_seq,id`,
 		var interval history.ContextInterval
 		var observed timestampValue
 		var start, end *timestampValue
-		if err := rows.Scan(&interval.ID, &interval.Participant, &interval.DisplayName, &interval.Kind, &interval.Source,
+		if err := rows.Scan(&interval.ID, &interval.ClientID, &interval.Participant, &interval.DisplayName, &interval.Kind, &interval.Source,
 			&observed, &start, &end, &interval.Finished, &interval.Seq); err != nil {
 			return nil, fmt.Errorf("scan context interval: %w", err)
 		}
@@ -310,8 +310,8 @@ SELECT EXISTS(SELECT 1 FROM review_intervals WHERE room_id=$1 AND id=$2 AND star
 	return nil
 }
 
-// closeReviewIntervals freezes context at End Room without guessing when a
-// browser signal ended. A pending gap is kept only if it outlasted the grace.
+// closeReviewIntervals ends tracking at End Room. This boundary does not imply
+// that focus or connectivity recovered. Pending gaps shorter than the grace are discarded.
 func (s *Rooms) closeReviewIntervals(ctx context.Context, tx *sql.Tx, roomID string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM review_intervals WHERE room_id=$1 AND start_seq IS NULL AND observed_at>$2`,
@@ -331,8 +331,8 @@ SELECT EXISTS(SELECT 1 FROM review_intervals WHERE room_id=$1 AND end_seq IS NUL
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE review_intervals SET start_seq=COALESCE(start_seq,$1),end_seq=$1 WHERE room_id=$2 AND end_seq IS NULL`,
-		seq, roomID); err != nil {
+UPDATE review_intervals SET start_seq=COALESCE(start_seq,$1),end_seq=$1,ended_at=$2 WHERE room_id=$3 AND end_seq IS NULL`,
+		seq, s.timestamp(now), roomID); err != nil {
 		return fmt.Errorf("freeze context at room closure: %w", err)
 	}
 	return nil

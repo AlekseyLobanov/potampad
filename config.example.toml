@@ -58,6 +58,8 @@ max_batch_bytes = 1048576
 pending_warning = "2s"
 
 [room_defaults.history]
+# Live history and timeline polling; snapshotted for new rooms.
+refresh_interval = "5s"
 # Snapshot interval for newly created rooms. Existing rooms keep their saved policy.
 snapshot_every_revisions = 256
 group_pause = "1s"

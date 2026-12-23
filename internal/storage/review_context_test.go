@@ -67,15 +67,37 @@ func checkContextCuts(t *testing.T, driver string) {
 		t.Fatalf("context export mismatch: %+v, %v", exported.Review, err)
 	}
 	report(history.ContextSignal{Sequence: 5, Unfocused: true})
+	beforeClose := getContextCut(t, store, reviewer, nil, nil)
 	if _, _, err := store.CloseRoom(ctx, reviewer); err != nil {
 		t.Fatal(err)
 	}
 	closed := getContextCut(t, store, reviewer, nil, nil)
-	if len(closed.Intervals) != 3 || !closed.Intervals[2].Finished || closed.Intervals[2].End != nil {
-		t.Fatalf("close guessed the context end: %+v", closed.Intervals)
+	if len(closed.Intervals) != 3 || !closed.Intervals[2].Finished || closed.Intervals[2].End == nil {
+		t.Fatalf("close omitted the tracking boundary: %+v", closed.Intervals)
 	}
+	checkClosedContextCut(t, store, reviewer, beforeClose, closed, client)
 	if _, err := store.ReviewHistory(ctx, guest, history.Query{View: history.ReviewDataView}); !errors.Is(err, access.ErrRoomClosed) {
 		t.Fatalf("guest history access: %v", err)
+	}
+}
+
+func checkClosedContextCut(t *testing.T, store *Rooms, reviewer collaboration.Actor, beforeClose, closed history.ReviewData, client string) {
+	t.Helper()
+	if closed.Intervals[0].ClientID != client || closed.Intervals[2].ClientID != client {
+		t.Fatal("context intervals lost client identity")
+	}
+	oldOpen := getContextCut(t, store, reviewer, &beforeClose.Event, &beforeClose.Review)
+	if oldOpen.Intervals[2].Finished || oldOpen.Intervals[2].End != nil {
+		t.Fatalf("pre-close cut changed: %+v", oldOpen.Intervals[2])
+	}
+	final, err := store.ReadExport(t.Context(), reviewer)
+	if err != nil || final.Review == nil || final.Review.Intervals[2].End == nil ||
+		!final.Review.Intervals[2].End.Equal(*closed.Intervals[2].End) {
+		t.Fatalf("export lost tracking boundary: %+v, %v", final.Review, err)
+	}
+
+	if !final.Review.Intervals[2].End.Equal(final.Events[len(final.Events)-1].RecordedAt) {
+		t.Fatal("tracking end does not match room closure")
 	}
 }
 

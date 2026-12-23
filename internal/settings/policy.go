@@ -45,6 +45,7 @@ type Sync struct {
 }
 
 type History struct {
+	RefreshInterval        time.Duration `mapstructure:"refresh_interval"         json:"refresh_interval,omitempty"`
 	SnapshotEveryRevisions int           `mapstructure:"snapshot_every_revisions"`
 	GroupPause             time.Duration `mapstructure:"group_pause"`
 	GroupMaxAge            time.Duration `mapstructure:"group_max_age"`
@@ -71,27 +72,28 @@ type Analytics struct {
 }
 
 const (
-	defaultRoomTTL            = 7 * 24 * time.Hour
-	defaultMaxParticipants    = 32
-	defaultMaxDocumentBytes   = 262144
-	defaultMaxSelections      = 8
-	defaultBatchInterval      = 250 * time.Millisecond
-	defaultMaxBatchUpdates    = 64
-	defaultMaxBatchBytes      = 1048576
-	defaultPendingWarning     = 2 * time.Second
-	defaultSnapshotInterval   = 256
-	defaultPresenceInterval   = 100 * time.Millisecond
-	defaultHeartbeatInterval  = 15 * time.Second
-	defaultPresenceTTL        = 45 * time.Second
-	defaultCursorIdleTimeout  = 15 * time.Second
-	defaultLargeAddition      = 200
-	defaultLargePaste         = 200
-	defaultRapidInput         = 80
-	defaultDeletionRatio      = 0.3
-	defaultInactivity         = 2 * time.Minute
-	defaultEditsBucketSeconds = 60
-	defaultMinorTickSeconds   = 300
-	defaultMajorTickSeconds   = 600
+	defaultRoomTTL                = 7 * 24 * time.Hour
+	defaultMaxParticipants        = 32
+	defaultMaxDocumentBytes       = 262144
+	defaultMaxSelections          = 8
+	defaultBatchInterval          = 250 * time.Millisecond
+	defaultMaxBatchUpdates        = 64
+	defaultMaxBatchBytes          = 1048576
+	defaultPendingWarning         = 2 * time.Second
+	defaultSnapshotInterval       = 256
+	defaultHistoryRefreshInterval = 5 * time.Second
+	defaultPresenceInterval       = 100 * time.Millisecond
+	defaultHeartbeatInterval      = 15 * time.Second
+	defaultPresenceTTL            = 45 * time.Second
+	defaultCursorIdleTimeout      = 15 * time.Second
+	defaultLargeAddition          = 200
+	defaultLargePaste             = 200
+	defaultRapidInput             = 80
+	defaultDeletionRatio          = 0.3
+	defaultInactivity             = 2 * time.Minute
+	defaultEditsBucketSeconds     = 60
+	defaultMinorTickSeconds       = 300
+	defaultMajorTickSeconds       = 600
 )
 
 func DefaultPolicy() Policy {
@@ -112,6 +114,7 @@ func DefaultPolicy() Policy {
 			PendingWarning:  defaultPendingWarning,
 		},
 		History: History{
+			RefreshInterval:        defaultHistoryRefreshInterval,
 			SnapshotEveryRevisions: defaultSnapshotInterval,
 			GroupPause:             time.Second,
 			GroupMaxAge:            time.Minute,
@@ -231,6 +234,7 @@ func (p *Policy) fields() map[string]any {
 		"room_defaults.sync.max_batch_bytes":                  &p.Sync.MaxBatchBytes,
 		"room_defaults.sync.pending_warning":                  &p.Sync.PendingWarning,
 		"room_defaults.history.snapshot_every_revisions":      &p.History.SnapshotEveryRevisions,
+		"room_defaults.history.refresh_interval":              &p.History.RefreshInterval,
 		"room_defaults.history.group_pause":                   &p.History.GroupPause,
 		"room_defaults.history.group_max_age":                 &p.History.GroupMaxAge,
 		"room_defaults.presence.update_interval":              &p.Presence.UpdateInterval,
@@ -280,6 +284,7 @@ func (p Policy) validate() error {
 
 func (p Policy) validateTimings() error {
 	var v Validation
+	v.Require(p.History.RefreshInterval >= time.Millisecond && p.History.RefreshInterval.Milliseconds() <= math.MaxInt32, "room_defaults.history.refresh_interval", "History refresh interval is out of range.", "Enter whole milliseconds between 1 and 2147483647.")
 	v.Require(p.SessionTTL >= 0 && p.SessionTTL <= p.TTL, "room_defaults.session_ttl", "Session lifetime cannot exceed room retention.", "Use null to inherit configuration, or enter positive whole milliseconds no greater than room retention.")
 	for key, valid := range map[string]bool{
 		"sync.batch_interval": p.Sync.BatchInterval > 0, "sync.pending_warning": p.Sync.PendingWarning > 0,

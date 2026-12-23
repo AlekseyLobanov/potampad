@@ -124,3 +124,27 @@ func TestRoomSessionLifetimeIsBoundedByRoomPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryRefreshInterval(t *testing.T) {
+	const key = "room_defaults.history.refresh_interval"
+	base := settings.DefaultPolicy()
+	if got := settings.ProjectPolicy(base, true)["history"].(map[string]int64)["refresh_interval_ms"]; got != 5000 {
+		t.Fatalf("default refresh interval: %d", got)
+	}
+	resolved, err := settings.Resolve(base, settings.Overrides{key: json.RawMessage("7000")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.ProjectPolicy(resolved, true)["history"].(map[string]int64)["refresh_interval_ms"]; got != 7000 {
+		t.Fatalf("overridden refresh interval: %d", got)
+	}
+	base.History = settings.History{}
+	if got := settings.ProjectPolicy(base, true)["history"].(map[string]int64)["refresh_interval_ms"]; got != 5000 {
+		t.Fatalf("legacy refresh interval: %d", got)
+	}
+	for _, raw := range []string{"0", "-1", "1.5", "2147483648"} {
+		if _, err := settings.Resolve(settings.DefaultPolicy(), settings.Overrides{key: json.RawMessage(raw)}); err == nil {
+			t.Fatalf("invalid refresh interval accepted: %s", raw)
+		}
+	}
+}

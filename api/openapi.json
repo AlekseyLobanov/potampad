@@ -5326,13 +5326,21 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "refresh_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "default": 5000
           }
         },
         "additionalProperties": false,
         "required": [
           "snapshot_every_revisions",
           "group_pause_ms",
-          "group_max_age_ms"
+          "group_max_age_ms",
+          "refresh_interval_ms"
         ]
       },
       "AnalyticsSettings": {
@@ -7539,6 +7547,14 @@
             "type": "boolean",
             "nullable": true,
             "description": "Default for new rooms; null inherits TOML/environment."
+          },
+          "room_defaults.history.refresh_interval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "nullable": true,
+            "default": 5000
           }
         },
         "additionalProperties": false,
@@ -7903,6 +7919,13 @@
               "context_tracking_enabled": {
                 "type": "boolean",
                 "description": "Track ordinary participants in newly created rooms. Existing rooms retain their saved policy."
+              },
+              "room_defaults.history.refresh_interval": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "default": 5000
               }
             },
             "additionalProperties": false,
@@ -7936,7 +7959,8 @@
               "code_execution.preload_mode",
               "code_execution.preload_timeout",
               "code_execution.preload_retries",
-              "context_tracking_enabled"
+              "context_tracking_enabled",
+              "room_defaults.history.refresh_interval"
             ]
           },
           "base_values": {
@@ -8819,7 +8843,8 @@
           "ended_at": {
             "type": "string",
             "format": "date-time",
-            "nullable": true
+            "nullable": true,
+            "description": "End of the tracked interval. End Room closes ongoing tracking at room.closed_at; this does not imply focus or connectivity recovered."
           },
           "finished": {
             "type": "boolean"
@@ -8827,6 +8852,10 @@
           "review_seq": {
             "type": "integer",
             "minimum": 0
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Sync instance observed by this interval. Different tabs have independent context."
           }
         },
         "required": [
@@ -8839,7 +8868,8 @@
           "started_at",
           "ended_at",
           "finished",
-          "review_seq"
+          "review_seq",
+          "client_id"
         ]
       },
       "ReviewData": {
