@@ -225,3 +225,121 @@ SELECT id FROM review_intervals WHERE potampad_query_gate($1) = 0`, gate).Scan(&
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 }
+
+func TestLegacyClosureContextDoesNotExtendEarlierUnknownEnds(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store, reviewer, client := legacyContextRoom(t, driver)
+			checkLegacyContextCut(t, store, reviewer, client)
+		})
+	}
+}
+
+func legacyContextRoom(t *testing.T, driver string) (*Rooms, collaboration.Actor, string) {
+	t.Helper()
+	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+	input := roomInput("legacy-context-" + newUUID(time.Now()))
+	input.Policy.ContextTrackingEnabled = true
+	if _, err := store.Create(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := collaboration.Actor{Alias: input.Alias, Token: input.SessionDigest}
+	guest := collaboration.Actor{Alias: input.Alias, Token: access.Hash("legacy-guest-" + input.Alias)}
+	if _, err := store.Join(t.Context(), JoinInput{Alias: input.Alias, DisplayName: "Sam", Token: guest.Token}); err != nil {
+		t.Fatal(err)
+	}
+	_, client, err := store.Bootstrap(t.Context(), guest.Alias, guest.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, signal := range []history.ContextSignal{
+		{ClientID: client, Sequence: 1, Unfocused: true},
+		{ClientID: client, Sequence: 3}, // Recovery after a lost signal: true end unknown.
+		{ClientID: client, Sequence: 4, Unfocused: true},
+	} {
+		if err := store.RecordContext(t.Context(), guest, signal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store, reviewer, client
+}
+
+func checkLegacyContextCut(t *testing.T, store *Rooms, reviewer collaboration.Actor, client string) {
+	t.Helper()
+	observed := time.Now().UTC().Truncate(time.Microsecond).Add(-3 * time.Second)
+	if err := store.ObserveRoomConnection(t.Context(), reviewer.Alias, client, false, observed); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfirmReviewDisconnects(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	pinned := getContextCut(t, store, reviewer, nil, nil)
+	closed, _, err := store.CloseRoom(t.Context(), reviewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the legacy closure representation, including an earlier unknown finish.
+	if _, err := store.db.ExecContext(t.Context(), "UPDATE review_intervals SET ended_at=NULL WHERE room_id=$1", closed.RoomID); err != nil {
+		t.Fatal(err)
+	}
+	intervals := getContextCut(t, store, reviewer, nil, nil).Intervals
+	if len(intervals) != 3 {
+		t.Fatalf("interval count: %d", len(intervals))
+	}
+	if !intervals[0].Finished || intervals[0].End != nil {
+		t.Fatalf("earlier uncertain finish grew: %+v", intervals[0])
+	}
+	for _, interval := range intervals[1:] {
+		if interval.End == nil || !interval.End.Equal(closed.ClosedAt) {
+			t.Fatalf("legacy closure boundary missing: %+v", interval)
+		}
+	}
+	old := getContextCut(t, store, reviewer, &pinned.Event, &pinned.Review)
+	for _, interval := range old.Intervals[1:] {
+		if interval.Finished || interval.End != nil {
+			t.Fatalf("closure leaked into pinned cut: %+v", interval)
+		}
+	}
+	checkLegacyReadBoundaries(t, store, reviewer, closed.RoomID, pinned.Event)
+}
+
+func checkLegacyReadBoundaries(t *testing.T, store *Rooms, reviewer collaboration.Actor, roomID string, event int64) {
+	t.Helper()
+	beforeEvent := getContextCut(t, store, reviewer, &event, nil)
+	for _, interval := range beforeEvent.Intervals {
+		if interval.End != nil {
+			t.Fatalf("closure leaked before its room event: %+v", interval)
+		}
+	}
+	var persisted int
+	if err := store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM review_intervals WHERE room_id=$1 AND ended_at IS NOT NULL", roomID).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 0 {
+		t.Fatal("legacy read rewrote stored intervals")
+	}
+}
+
+func TestUnknownContextEndsWithoutClosureWitness(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store, reviewer, _ := legacyContextRoom(t, driver)
+			closed, _, err := store.CloseRoom(t.Context(), reviewer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.db.ExecContext(t.Context(), "UPDATE review_intervals SET ended_at=NULL WHERE room_id=$1", closed.RoomID); err != nil {
+				t.Fatal(err)
+			}
+			intervals := getContextCut(t, store, reviewer, nil, nil).Intervals
+			if len(intervals) != 2 {
+				t.Fatalf("interval count: %d", len(intervals))
+			}
+			for _, interval := range intervals {
+				if !interval.Finished || interval.End != nil {
+					t.Fatalf("missing evidence was replaced with a guessed end: %+v", interval)
+				}
+			}
+		})
+	}
+}

@@ -212,11 +212,20 @@ AND (context_connection_at IS NULL OR context_connection_at<$1)`, s.timestamp(no
 }
 
 func readReviewIntervals(ctx context.Context, tx *sql.Tx, cut historyCut) ([]history.ContextInterval, error) {
+	// Old End Room writes omitted ended_at. A finished server disconnect with
+	// no end can only come from that path: server recoveries always record it.
+	// Its end_seq identifies the whole closure group without reviving earlier
+	// browser intervals whose unknown end came from missed or initial signals.
 	rows, err := tx.QueryContext(ctx, `
-SELECT id,client_id,participant_id,display_name,kind,source,observed_at,started_at,
-       CASE WHEN end_seq<=$2 THEN ended_at END,
-       end_seq IS NOT NULL AND end_seq<=$2,start_seq
-FROM review_intervals WHERE room_id=$1 AND start_seq<=$2 ORDER BY start_seq,id`, cut.state.Room.ID, cut.review)
+SELECT i.id,i.client_id,i.participant_id,i.display_name,i.kind,i.source,i.observed_at,i.started_at,
+       CASE WHEN i.end_seq<=$2 THEN COALESCE(i.ended_at,
+           CASE WHEN r.final_event_seq<=$3 AND i.end_seq IN (
+               SELECT end_seq FROM review_intervals WHERE room_id=$1
+               AND kind='room_connection_lost' AND source='server' AND ended_at IS NULL
+           ) THEN r.closed_at END) END,
+       i.end_seq IS NOT NULL AND i.end_seq<=$2,i.start_seq
+FROM review_intervals i JOIN rooms r ON r.id=i.room_id
+WHERE i.room_id=$1 AND i.start_seq<=$2 ORDER BY i.start_seq,i.id`, cut.state.Room.ID, cut.review, cut.event)
 	if err != nil {
 		return nil, fmt.Errorf("read context intervals: %w", err)
 	}
