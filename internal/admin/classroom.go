@@ -126,3 +126,10 @@ func (s *Service) DeleteManagedRoom(ctx context.Context, p storage.Principal, id
 	}
 	return alias, nil
 }
+
+func (s *Service) DeleteManagedGroup(ctx context.Context, p storage.Principal, id, key string, in storage.DeleteGroupInput) error {
+	if err := s.repo.DeleteManagedGroup(ctx, p, id, key, in); err != nil {
+		return fmt.Errorf("delete managed group: %w", err)
+	}
+	return nil
+}

@@ -198,6 +198,7 @@ func expireHistory(ctx context.Context, store *storage.Rooms, hub *realtime.Hub,
 
 func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, done chan<- struct{}) {
 	defer close(done)
+	sweepGroupRetention(ctx, store, hub, logger)
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
 	presenceTicker := time.NewTicker(presenceSweepInterval)
@@ -225,6 +226,7 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 				logger.Warn("confirm room disconnections", zap.Error(err))
 			}
 		case now := <-ticker.C:
+			sweepGroupRetention(ctx, store, hub, logger)
 			run, cancel := context.WithTimeout(ctx, retentionTimeout)
 			count, err := store.PurgeExpired(run, now, func(alias string) bool {
 				return live.Snapshot(alias, time.Now()).ParticipantCount > 0
@@ -272,4 +274,16 @@ func reconcileDeadlines(ctx context.Context, p serverLifecycle, database *zap.Lo
 		database.Info("saved run deadline reconciliation skipped", zap.String("reason", "database_not_ready"))
 	}
 	return nil
+}
+
+func sweepGroupRetention(ctx context.Context, store *storage.Rooms, hub *realtime.Hub, logger *zap.Logger) {
+	run, cancel := context.WithTimeout(ctx, retentionTimeout)
+	defer cancel()
+	count, err := store.PurgeGroups(run, time.Now().UTC(), hub.Notify)
+	if err != nil && ctx.Err() == nil {
+		logger.Warn("group retention sweep failed", logging.FailureFields(err)...)
+	}
+	if count > 0 {
+		logger.Info("expired groups purged", zap.Int("count", count))
+	}
 }

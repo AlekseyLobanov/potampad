@@ -174,18 +174,15 @@ func (s *Rooms) lockFiles(ctx context.Context, tx *sql.Tx, owner FileOwner) erro
 		}
 		locked = append(locked, room)
 	}
-	// One authoritative decision instant after every required group/room lock.
-	now := s.now().UTC().Truncate(time.Microsecond)
-	if err := s.authorizeManagement(ctx, tx, owner.Principal, now); err != nil {
+	// Acquire current credential row locks before sampling the final decision
+	// instant: authorization itself may wait behind token updates.
+	now, err := s.fileMutationTime(ctx, tx, owner.Principal)
+	if err != nil {
 		return err
 	}
 	if owner.Scope == fileGroupScope {
-		var frozen *timestampValue
-		if err := tx.QueryRowContext(ctx, "SELECT files_frozen_at FROM room_groups WHERE id=$1", owner.ID).Scan(&frozen); err != nil {
-			return fmt.Errorf("recheck dataset freeze: %w", err)
-		}
-		if frozen != nil {
-			return ErrFilesFrozen
+		if err := s.checkGroupFileState(ctx, tx, owner.ID, now); err != nil {
+			return err
 		}
 	}
 	for _, room := range locked {
@@ -596,3 +593,30 @@ func (s *Rooms) fileAccount(ctx context.Context, tx *sql.Tx, actor collaboration
 
 // ValidFileName accepts exactly one decoded flat ASCII attachment name.
 func ValidFileName(name string) bool { return fileName.MatchString(name) }
+
+func (s *Rooms) fileMutationTime(ctx context.Context, tx *sql.Tx, actor Principal) (time.Time, error) {
+	if actor.Kind == PrincipalAPI {
+		if err := s.authorizeManagement(ctx, tx, actor, s.now().UTC().Truncate(time.Microsecond)); err != nil {
+			return time.Time{}, err
+		}
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	return now, s.authorizeManagement(ctx, tx, actor, now)
+}
+
+func (s *Rooms) checkGroupFileState(ctx context.Context, tx *sql.Tx, id string, now time.Time) error {
+	var frozen, expires, deleting *timestampValue
+	if err := tx.QueryRowContext(ctx, "SELECT files_frozen_at,expires_at,deleting_at FROM room_groups WHERE id=$1", id).Scan(&frozen, &expires, &deleting); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrGroupNotFound
+		}
+		return fmt.Errorf("recheck dataset group state: %w", err)
+	}
+	if deleting != nil || (expires != nil && !now.Before(expires.Time)) {
+		return ErrGroupNotFound
+	}
+	if frozen != nil {
+		return ErrFilesFrozen
+	}
+	return nil
+}

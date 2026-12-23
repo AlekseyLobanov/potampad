@@ -40,6 +40,7 @@ func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, managementGroupsPath}:                             h.listClassroomGroups,
 		{http.MethodPost, managementGroupsPath}:                            h.createClassroomGroup,
 		{http.MethodGet, managementGroupsPath + "/:id"}:                    h.getClassroomGroup,
+		{http.MethodDelete, managementGroupsPath + "/:id"}:                 h.deleteManagedGroup,
 		{http.MethodPatch, managementGroupsPath + "/:id"}:                  h.patchClassroomGroup,
 		{http.MethodGet, managementGroupsPath + "/:id/rooms"}:              h.listClassroomRooms,
 		{http.MethodGet, managementGroupsPath + "/:id/summary"}:            h.classroomSummary,
@@ -346,4 +347,21 @@ func (h *managementHTTP) deleteManagedRoom(c *gin.Context) {
 		h.hub.Notify(alias)
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (h *managementHTTP) deleteManagedGroup(c *gin.Context) {
+	if !validBrowserID(c.Param("id")) {
+		writeAPIError(c, http.StatusNotFound, "resource_not_found", "Resource not found")
+		return
+	}
+	var in storage.DeleteGroupInput
+	if !decodeRoomJSONUnicode(c, &in, false, maxClassroomBody, true) {
+		return
+	}
+	ctx, actor := classroomIdentity(c)
+	if err := h.admin.DeleteManagedGroup(ctx, actor, c.Param("id"), c.GetHeader("Idempotency-Key"), in); err != nil {
+		h.classroomError(c, err)
+		return
+	}
+	c.Status(http.StatusAccepted)
 }

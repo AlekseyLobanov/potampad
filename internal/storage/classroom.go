@@ -135,8 +135,9 @@ func (s *Rooms) CreateManagedRoom(ctx context.Context, actor Principal, key stri
 		return ManagedRoom{}, err
 	}
 	if found {
-		return replay, nil
+		return s.replayManagedRoom(ctx, tx, actor, replay)
 	}
+
 	policy, err := s.managedPolicy(ctx, tx, in)
 	if err != nil {
 		return ManagedRoom{}, err
@@ -153,7 +154,7 @@ func (s *Rooms) CreateManagedRoom(ctx context.Context, actor Principal, key stri
 		return ManagedRoom{}, err
 	}
 	if in.GroupID != nil {
-		if err := s.lockManagedGroup(ctx, tx, *in.GroupID, now); err != nil {
+		if err := s.lockManagedCreationGroup(ctx, tx, actor, *in.GroupID); err != nil {
 			return ManagedRoom{}, err
 		}
 	}

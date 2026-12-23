@@ -70,7 +70,7 @@ func (s *Rooms) PurgeExpired(ctx context.Context, now time.Time, active func(ali
 }
 
 func (s *Rooms) purgeCandidates(ctx context.Context, after string, limit int) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM rooms WHERE id>$1 ORDER BY id LIMIT $2", after, limit)
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM rooms WHERE id>$1 AND NOT EXISTS(SELECT 1 FROM room_extensions e WHERE e.room_id=rooms.id AND e.group_id IS NOT NULL) ORDER BY id LIMIT $2", after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list purge room candidates: %w", err)
 	}
@@ -106,6 +106,13 @@ func (s *Rooms) purgeIfExpired(ctx context.Context, id string, now time.Time, ac
 			return false, nil
 		}
 		return false, err
+	}
+	var grouped bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM room_extensions WHERE room_id=$1 AND group_id IS NOT NULL)", id).Scan(&grouped); err != nil {
+		return false, fmt.Errorf("check retained group membership: %w", err)
+	}
+	if grouped {
+		return false, nil
 	}
 	var alias, status string
 	var reference timestampValue

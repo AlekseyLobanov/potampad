@@ -80,11 +80,18 @@ SELECT r.status,h.event_seq FROM rooms r JOIN document_heads h ON r.id=h.room_id
 	if err != nil {
 		return false, fmt.Errorf("read room for run reconciliation: %w", err)
 	}
+	decisionNow := s.now().UTC().Truncate(time.Microsecond)
+	if err := s.checkMaintenanceGroup(ctx, tx, id, decisionNow); err != nil {
+		if errors.Is(err, ErrRoomNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
 	full, err := s.closureState(ctx, tx, state.Room)
 	if err != nil {
 		return false, err
 	}
-	if err := s.commitExpiredLocked(ctx, tx, full, nil, s.now().UTC().Truncate(time.Microsecond)); err != nil {
+	if err := s.commitExpiredLocked(ctx, tx, full, nil, decisionNow); err != nil {
 		if errors.Is(err, access.ErrRoomClosed) {
 			return true, nil
 		}

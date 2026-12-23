@@ -61,6 +61,9 @@ func (s *Rooms) CreateRoomGroup(ctx context.Context, actor Principal, key string
 		return RoomGroup{}, err
 	}
 	if found {
+		if err := s.authorizeCreationReplay(ctx, tx, actor, replay.ID, false); err != nil {
+			return RoomGroup{}, err
+		}
 		return replay, nil
 	}
 	if (!validMetadata(in.Title, in.Notes) || strings.TrimSpace(in.Title) == "") || (in.ExpiresAt != nil && !in.ExpiresAt.After(now)) {
@@ -145,11 +148,8 @@ func (s *Rooms) PatchRoomGroup(ctx context.Context, actor Principal, id string, 
 		return RoomGroup{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := s.authorizeManagement(ctx, tx, actor, now); err != nil {
-		return RoomGroup{}, err
-	}
-	if err := s.lockManagedGroup(ctx, tx, id, now); err != nil {
+	now, err := s.lockManagedGroupAs(ctx, tx, actor, id)
+	if err != nil {
 		return RoomGroup{}, err
 	}
 	group, err := s.readRoomGroup(ctx, tx, id, now)

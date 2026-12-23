@@ -259,6 +259,7 @@ func plannedRoutes() []route {
 		{http.MethodPost, managementGroupsPath},
 		{http.MethodGet, managementGroupsPath + "/:id"},
 		{http.MethodPatch, managementGroupsPath + "/:id"},
+		{http.MethodDelete, managementGroupsPath + "/:id"},
 		{http.MethodGet, managementGroupsPath + "/:id/rooms"},
 		{http.MethodGet, managementGroupsPath + "/:id/summary"},
 		{http.MethodGet, managementRoomsPath},

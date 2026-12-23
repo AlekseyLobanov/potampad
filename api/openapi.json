@@ -4090,7 +4090,7 @@
         ]
       },
       "post": {
-        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events. Cached same-key creation responses require current management authority and current group availability. If the group is expired (now >= expires_at) or deleting, matching replay returns 404 group_not_found even before physical cleanup. Changed canonical body remains 409 idempotency_conflict before this availability check. This guard never reruns creation or changes payload, gone, finished_at or the original 24h receipt boundary; physical resource cleanup performs data-free tombstoning.",
         "security": [
           {
             "adminCookie": []
@@ -4154,7 +4154,7 @@
             }
           },
           "404": {
-            "description": "Resource not found",
+            "description": "group_not_found for a cached creation result whose group is expired/deleting or physically deleted; fresh grouped-room creation may return group_not_found for unavailable parent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4410,6 +4410,113 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ClassroomGroupPatch"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "description": "Accept permanent group deletion using required UUID Idempotency-Key and matching confirm_id. Success is always an EMPTY 202, including identical authenticated replay after cleanup. No Location or operation_id and no operation-polling promise. Deleting/expired groups and their rooms are unavailable immediately. Cleanup resumes after restart in short member transactions; shared blobs and alias reservations survive when referenced. Pending deletion receipts do not expire; retain 24h after physical finalization, with retries never extending expiry. Different canonical payload under the same principal/method/path/key returns 409 idempotency_conflict. Invalid confirmation/key400; malformed path UUID404 resource_not_found, unknown well-formed group404 group_not_found. Current management authority is checked on acceptance/replay. Cookie mutations require Origin and CSRF.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Deletion accepted; empty body. Stable identical replay, not cleanup completion.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "idempotency_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirm_id"
+                ],
+                "properties": {
+                  "confirm_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
               }
             }
           }
@@ -4770,7 +4877,7 @@
         ]
       },
       "post": {
-        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events. Cached same-key creation responses require current management authority and current group availability. If the group is expired (now >= expires_at) or deleting, matching replay returns 404 room_not_found even before physical cleanup. Changed canonical body remains 409 idempotency_conflict before this availability check. This guard never reruns creation or changes payload, gone, finished_at or the original 24h receipt boundary; physical resource cleanup performs data-free tombstoning.",
         "security": [
           {
             "adminCookie": []
@@ -4834,7 +4941,7 @@
             }
           },
           "404": {
-            "description": "Resource not found",
+            "description": "room_not_found for a cached creation result whose group is expired/deleting or physically deleted; fresh grouped-room creation may return group_not_found for unavailable parent.",
             "content": {
               "application/json": {
                 "schema": {

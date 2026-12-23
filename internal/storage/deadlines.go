@@ -82,6 +82,9 @@ func (s *Rooms) expireRoom(ctx context.Context, alias string) (bool, error) {
 		return false, err
 	}
 	if _, err := s.closeLocked(ctx, tx, state, "time_limit", now); err != nil {
+		if errors.Is(err, ErrRoomNotFound) {
+			return false, nil
+		}
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
