@@ -118,3 +118,11 @@ func (s *Service) ReadOperation(ctx context.Context, id string, limit int, curso
 	}
 	return result, nil
 }
+
+func (s *Service) DeleteManagedRoom(ctx context.Context, p storage.Principal, id string) (string, error) {
+	alias, err := s.repo.DeleteManagedRoom(ctx, p, id)
+	if err != nil {
+		return "", fmt.Errorf("delete managed room: %w", err)
+	}
+	return alias, nil
+}

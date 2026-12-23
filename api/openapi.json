@@ -5104,6 +5104,69 @@
             }
           }
         }
+      },
+      "delete": {
+        "description": "Permanently delete one room and its private content. Return 204 for a well-formed absent ID. An expired/deleting parent returns 404 room_not_found; malformed path UUID returns 404 resource_not_found. Shared blobs with other room/group references and alias reservations survive. Creation receipts retain only a data-free tombstone to their original 24h boundary: matching authenticated replay returns 404, changed body returns 409. No Idempotency-Key or body required. All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "204": {
+            "description": "Room deleted or already absent",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/rooms/{alias}/metadata": {

@@ -23,7 +23,7 @@ func checkClassroomManagementHTTP(t *testing.T, driver string) {
 	call := managementCallerFor(t, router)
 	admin := responseCookie(t, call("POST", adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, "", nil, true, 200))
 	created := call("POST", apiTokensPath, `{"label":"classroom"}`, "", admin, true, 201)
-	var token struct{ Secret string }
+	var token struct{ ID, Secret string }
 	if err := json.Unmarshal(created.Body.Bytes(), &token); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,19 @@ func checkClassroomManagementHTTP(t *testing.T, driver string) {
 	invoke("PATCH", "/api/v1/manage/groups/"+group.ID, "", `{"notes":"missing expected version"}`, 400)
 	if strings.Contains(first.Body.String(), `"secret"`) || first.Header().Get("Cache-Control") != noStore {
 		t.Fatal("creation response leaks secret or caches private data")
+	}
+	invoke("DELETE", "/api/v1/manage/rooms/bad-id", "", "", 404)
+	deleted := invoke("DELETE", "/api/v1/manage/rooms/"+room.ID, "", "", 204)
+	if deleted.Body.Len() != 0 {
+		t.Fatal("delete returned body")
+	}
+	invoke("DELETE", "/api/v1/manage/rooms/"+room.ID, "", "", 204)
+	invoke("POST", "/api/v1/manage/rooms", key, roomBody, 404)
+	invoke("POST", "/api/v1/manage/rooms", key, `{"title":"changed after delete"}`, 409)
+	call("PATCH", apiTokensPath+"/"+token.ID, `{"disabled":true}`, "", admin, true, 200)
+	denied := invoke("DELETE", "/api/v1/manage/rooms/"+room.ID, "", "", 401)
+	if !strings.Contains(denied.Body.String(), `"code":"invalid_token"`) {
+		t.Fatalf("revoked deletion mapping %s", denied.Body)
 	}
 }
 

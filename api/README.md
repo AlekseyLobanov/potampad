@@ -44,3 +44,5 @@ closed/deleted/no-limit skips and version conflicts are individual outcomes.
 Accepted jobs survive restart; revoked API authority stops remaining items.
 Accepted global admin jobs survive logout/rotation, and require configured admin
 authority to remain enabled. Receipt retention is24h after terminal completion.
+
+Individual managed room deletion uses `DELETE /api/v1/manage/rooms/{id}` with current management credentials and no body or idempotency key. It returns 204 after commit, including for a well-formed absent ID. Malformed path UUIDs return 404 resource_not_found; a room whose parent is expired/deleting returns 404 room_not_found. Removal erases private content, admissions, audit and personal file bindings, preserving neighboring shared blobs and the alias reservation. Creation receipts become data-free tombstones until their original 24-hour boundary: matching authenticated creation replay returns 404, changed payload returns 409. After expiry fresh creation is allowed subject to normal alias validation/reservation.

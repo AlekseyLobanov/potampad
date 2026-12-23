@@ -185,6 +185,16 @@ VALUES($1,$2,$3,$4,$5,$6,TRUE)`, session.ID, id, session.ParticipantID, digest[:
 }
 
 func (s *Rooms) DeleteRoom(ctx context.Context, id string) (string, error) {
+	return s.deleteRoom(ctx, id, nil)
+}
+
+// DeleteManagedRoom deletes one resource after current management authorization.
+func (s *Rooms) DeleteManagedRoom(ctx context.Context, actor Principal, id string) (string, error) {
+	return s.deleteRoom(ctx, id, &actor)
+}
+
+func (s *Rooms) deleteRoom(ctx context.Context, id string, actor *Principal) (string, error) {
+	id = strings.ToLower(id)
 	if !validID(id) {
 		return "", collaboration.ErrInvalidRequest
 	}
@@ -193,10 +203,30 @@ func (s *Rooms) DeleteRoom(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.lockRoom(ctx, tx, id); err != nil {
-		if errors.Is(err, ErrRoomNotFound) {
-			return "", nil
+	if err := s.lockRoomReceipts(ctx, tx, id); err != nil {
+		return "", err
+	}
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return "", err
+	}
+	lockErr := s.lockRoom(ctx, tx, id)
+	if lockErr != nil && !errors.Is(lockErr, ErrRoomNotFound) {
+		return "", lockErr
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	if actor != nil {
+		if err := s.authorizeManagement(ctx, tx, *actor, now); err != nil {
+			return "", err
 		}
+	}
+	if errors.Is(lockErr, ErrRoomNotFound) {
+		return "", nil
+	}
+	e, err := readExam(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkExamGroup(ctx, tx, e, now); err != nil {
 		return "", err
 	}
 	var alias string

@@ -33,6 +33,7 @@ func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 		{http.MethodGet, managementRoomsPath + "/:id/files/:filename"}:     h.getFile,
 		{http.MethodDelete, managementRoomsPath + "/:id/files/:filename"}:  h.deleteFile,
 
+		{http.MethodDelete, managementRoomsPath + "/:id"}:                  h.deleteManagedRoom,
 		{http.MethodPost, managementRoomsPath + "/:id/close"}:              h.closeManagedRoom,
 		{http.MethodGet, managementAdmissionsPath}:                         h.listAdmissions,
 		{http.MethodDelete, managementAdmissionsPath + "/:participant_id"}: h.revokeAdmission,
@@ -327,4 +328,22 @@ type managedTemporalRequest struct {
 	BeginAt     storage.OptionalTime  `json:"begin_at"`
 	EndAt       storage.OptionalTime  `json:"end_at"`
 	TimeLimitMS storage.OptionalInt64 `json:"time_limit_ms"`
+}
+
+func (h *managementHTTP) deleteManagedRoom(c *gin.Context) {
+	id := c.Param("id")
+	if !validBrowserID(id) {
+		writeAPIError(c, http.StatusNotFound, "resource_not_found", "Resource not found")
+		return
+	}
+	ctx, actor := classroomIdentity(c)
+	alias, err := h.admin.DeleteManagedRoom(ctx, actor, id)
+	if err != nil {
+		h.classroomError(c, err)
+		return
+	}
+	if alias != "" {
+		h.hub.Notify(alias)
+	}
+	c.Status(http.StatusNoContent)
 }

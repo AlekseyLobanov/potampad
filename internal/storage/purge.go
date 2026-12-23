@@ -17,6 +17,10 @@ func purgeRoom(ctx context.Context, tx *sql.Tx, id string) error {
 	// change and all dependent deletes remain invisible until transaction commit.
 	statements := []string{
 		"UPDATE rooms SET status='open',closed_at=NULL,closed_by=NULL,final_revision=NULL,final_event_seq=NULL WHERE id=$1",
+		"UPDATE operations SET result=NULL,gone=1,room_id=NULL WHERE room_id=$1 AND kind='creation'",
+		"DELETE FROM management_audit WHERE room_id=$1",
+		"DELETE FROM room_admissions WHERE room_id=$1",
+		"DELETE FROM room_files WHERE room_id=$1",
 		"DELETE FROM history_groups WHERE room_id=$1",
 		"DELETE FROM edit_batches WHERE room_id=$1",
 		"DELETE FROM snapshots WHERE room_id=$1",
@@ -37,7 +41,7 @@ func purgeRoom(ctx context.Context, tx *sql.Tx, id string) error {
 			return fmt.Errorf("purge room step %d: %w", i+1, err)
 		}
 	}
-	return nil
+	return pruneFileBlobs(ctx, tx)
 }
 
 func (s *Rooms) PurgeExpired(ctx context.Context, now time.Time, active func(alias string) bool) (int, error) {
@@ -91,6 +95,12 @@ func (s *Rooms) purgeIfExpired(ctx context.Context, id string, now time.Time, ac
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.lockRoomReceipts(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := s.lockExamGroup(ctx, tx, id); err != nil {
+		return false, err
+	}
 	if err := s.lockRoom(ctx, tx, id); err != nil {
 		if errors.Is(err, ErrRoomNotFound) {
 			return false, nil
