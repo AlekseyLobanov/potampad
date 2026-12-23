@@ -280,7 +280,7 @@ func (p Policy) validate() error {
 
 func (p Policy) validateTimings() error {
 	var v Validation
-	v.Require(p.SessionTTL >= 0 && p.SessionTTL <= p.TTL, "room_defaults.session_ttl", "Session lifetime cannot exceed room retention.", "Use zero for the default, or a lifetime no greater than room retention.")
+	v.Require(p.SessionTTL >= 0 && p.SessionTTL <= p.TTL, "room_defaults.session_ttl", "Session lifetime cannot exceed room retention.", "Use null to inherit configuration, or enter positive whole milliseconds no greater than room retention.")
 	for key, valid := range map[string]bool{
 		"sync.batch_interval": p.Sync.BatchInterval > 0, "sync.pending_warning": p.Sync.PendingWarning > 0,
 		"sync.max_batch_updates": p.Sync.MaxBatchUpdates >= 1, "sync.max_batch_bytes": p.Sync.MaxBatchBytes >= 1,
