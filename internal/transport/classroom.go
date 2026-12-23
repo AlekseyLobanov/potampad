@@ -22,6 +22,15 @@ const (
 
 func (h *managementHTTP) classroomHandlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodGet, managementGroupsPath + "/:id/files"}:              h.listFiles,
+		{http.MethodPut, managementGroupsPath + "/:id/files/:filename"}:    h.putFile,
+		{http.MethodGet, managementGroupsPath + "/:id/files/:filename"}:    h.getFile,
+		{http.MethodDelete, managementGroupsPath + "/:id/files/:filename"}: h.deleteFile,
+		{http.MethodGet, managementRoomsPath + "/:id/files"}:               h.listFiles,
+		{http.MethodPut, managementRoomsPath + "/:id/files/:filename"}:     h.putFile,
+		{http.MethodGet, managementRoomsPath + "/:id/files/:filename"}:     h.getFile,
+		{http.MethodDelete, managementRoomsPath + "/:id/files/:filename"}:  h.deleteFile,
+
 		{http.MethodPost, managementRoomsPath + "/:id/close"}:              h.closeManagedRoom,
 		{http.MethodGet, managementAdmissionsPath}:                         h.listAdmissions,
 		{http.MethodDelete, managementAdmissionsPath + "/:participant_id"}: h.revokeAdmission,
@@ -180,6 +189,9 @@ func (h *managementHTTP) classroomSummary(c *gin.Context) {
 }
 
 func (h *managementHTTP) classroomError(c *gin.Context, err error) {
+	if datasetError(c, err) {
+		return
+	}
 	if classroomError(c, err) {
 		return
 	}

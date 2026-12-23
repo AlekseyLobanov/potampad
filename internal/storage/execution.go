@@ -57,6 +57,7 @@ type SetExecutionReply struct {
 }
 
 type StartRunRequest struct {
+	ManifestDigest string `json:"manifest_digest,omitempty"`
 	Command
 	Revision int64  `json:"revision"`
 	Language string `json:"language"`
@@ -64,11 +65,12 @@ type StartRunRequest struct {
 }
 
 type StartRunReply struct {
-	RunID       string    `json:"run_id"`
-	Revision    int64     `json:"revision"`
-	Language    string    `json:"language"`
-	Deadline    time.Time `json:"deadline"`
-	FinishToken string    `json:"finish_token"`
+	ManifestDigest string    `json:"manifest_digest,omitempty"`
+	RunID          string    `json:"run_id"`
+	Revision       int64     `json:"revision"`
+	Language       string    `json:"language"`
+	Deadline       time.Time `json:"deadline"`
+	FinishToken    string    `json:"finish_token"`
 }
 
 type FinishRunRequest struct {
@@ -92,6 +94,7 @@ type RunTerminalReply struct {
 }
 
 type RunStarted struct {
+	ManifestDigest    string    `json:"manifest_digest,omitempty"`
 	RunID             string    `json:"run_id"`
 	ParticipantID     string    `json:"participant_id"`
 	ClientID          string    `json:"client_id"`
@@ -262,6 +265,11 @@ func (s *Rooms) startRun(ctx context.Context, tx *sql.Tx, state RoomAccess, floo
 	if err := checkRunVersion(ctx, tx, state, floor, req); err != nil {
 		return StartRunReply{}, err
 	}
+	state.Execution.Enabled = enabled
+	manifestDigest, err := s.runManifest(ctx, tx, state, floor, req)
+	if err != nil {
+		return StartRunReply{}, err
+	}
 	if err := s.checkRunSlot(ctx, tx, &state, now); err != nil {
 		return StartRunReply{}, err
 	}
@@ -269,7 +277,8 @@ func (s *Rooms) startRun(ctx context.Context, tx *sql.Tx, state RoomAccess, floo
 		return StartRunReply{}, err
 	}
 	started := RunStarted{
-		RunID: newUUID(now), ParticipantID: state.Session.ParticipantID, ClientID: req.ClientID,
+		ManifestDigest: manifestDigest,
+		RunID:          newUUID(now), ParticipantID: state.Session.ParticipantID, ClientID: req.ClientID,
 		AuthorDisplayName: state.Session.DisplayName,
 		Revision:          req.Revision, Language: req.Language, Deadline: now.Add(policy.ExecutionTimeout).Add(deliveryAllowance),
 	}
@@ -286,8 +295,13 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		s.timestamp(now), s.timestamp(started.Deadline), seq, digest[:]); err != nil {
 		return StartRunReply{}, fmt.Errorf("store execution start: %w", err)
 	}
+	replyDigest := ""
+	if req.ManifestDigest != "" || floor.protocol >= collaboration.ClassroomProtocol {
+		replyDigest = manifestDigest
+	}
 	return StartRunReply{
-		RunID: started.RunID, Revision: started.Revision, Language: started.Language,
+		ManifestDigest: replyDigest,
+		RunID:          started.RunID, Revision: started.Revision, Language: started.Language,
 		Deadline: started.Deadline, FinishToken: secret,
 	}, s.touchRoom(ctx, tx, state.Room.ID)
 }
@@ -488,6 +502,9 @@ FROM execution_runs WHERE room_id=$1`
 		return runRecord{}, fmt.Errorf("read execution record: %w", err)
 	}
 	record.Deadline = deadline.Time
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(payload->>'manifest_digest','') FROM room_events WHERE room_id=$1 AND seq=$2", roomID, record.startSeq).Scan(&record.ManifestDigest); err != nil {
+		return runRecord{}, fmt.Errorf("read execution runtime identity: %w", err)
+	}
 	return record, nil
 }
 

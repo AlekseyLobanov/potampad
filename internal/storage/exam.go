@@ -80,7 +80,7 @@ func examTime(t *timestampValue) *time.Time {
 func (e examConfig) state(now time.Time) string {
 	switch {
 	case e.status == access.ClosedStatus || (e.deadline != nil && !now.Before(e.deadline.Time)):
-		return "closed"
+		return ManagedClosed
 	case e.begin != nil && now.Before(e.begin.Time):
 		return "scheduled"
 	case e.start != nil:
@@ -124,7 +124,14 @@ func (s *Rooms) Availability(ctx context.Context, alias string) (Availability, e
 			version = collaboration.ExecutionProtocol
 		}
 	}
-	return Availability{ProtocolVersion: version, State: e.state(now), ServerNow: now, OpensAt: examTime(e.begin)}, nil
+	result := Availability{ProtocolVersion: version, State: e.state(now), ServerNow: now, OpensAt: examTime(e.begin)}
+	if result.State != ManagedClosed {
+		result.Runtime, err = s.publicPreload(ctx, tx, id)
+		if err != nil {
+			return Availability{}, err
+		}
+	}
+	return result, nil
 }
 
 func (s *Rooms) checkExamGroup(ctx context.Context, db queryer, e examConfig, now time.Time) error {
@@ -167,7 +174,7 @@ func (s *Rooms) checkExamAccess(ctx context.Context, db queryer, state RoomAcces
 }
 
 func (e examConfig) participantWindow(now time.Time) error {
-	if e.state(now) == "closed" {
+	if e.state(now) == ManagedClosed {
 		return access.ErrRoomClosed
 	}
 	if e.begin != nil && now.Before(e.begin.Time) {

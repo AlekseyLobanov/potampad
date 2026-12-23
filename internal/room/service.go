@@ -39,6 +39,9 @@ const (
 const bearerSession = "bearer"
 
 type repository interface {
+	RoomFiles(context.Context, collaboration.Actor) ([]storage.RoomFileInfo, error)
+	RoomFile(context.Context, collaboration.Actor, string) (storage.RoomFileInfo, []byte, error)
+	ExecutionPreparation(context.Context, collaboration.Actor) (storage.ExecutionPreparation, error)
 	Availability(context.Context, string) (storage.Availability, error)
 	ExamState(context.Context, collaboration.Actor) (storage.ExamState, error)
 	ListAdmissions(context.Context, storage.Principal, string, storage.ClassroomPage) ([]storage.Admission, error)

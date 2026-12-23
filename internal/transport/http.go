@@ -65,7 +65,7 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 		logger.Warn("trusted proxies disabled", zap.String("reason", "invalid_proxy_configuration"),
 			zap.Int("configured_proxy_count", len(cfg.Server.TrustedProxies)))
 	}
-	r.Use(recoverRequests(logger))
+	r.Use(recoverRequests(logger), validateDatasetPath)
 	// Do not install Gin's request logger: request paths and data can be private.
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok"}) })
 	r.GET("/readyz", func(c *gin.Context) {
@@ -124,6 +124,7 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 }
 
 func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFunc {
+	runtimes := webui.DefaultRuntimeRegistry()
 	return func(c *gin.Context) {
 		public := cfg.Creation.PublicCreationEnabled
 		stage := scaffoldStage
@@ -146,6 +147,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service) gin.HandlerFu
 		}
 		response := gin.H{
 			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": false, "room_operations_available": service != nil,
+			"runtime_profiles":        runtimes.Catalog(),
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
 		}
 		if suggestedAlias != "" {
@@ -186,6 +188,18 @@ type route struct{ method, path string }
 
 func plannedRoutes() []route {
 	return []route{
+		{http.MethodGet, roomFilesPath},
+		{http.MethodGet, roomFilesPath + "/:filename"},
+		{http.MethodGet, executionPreparationPath},
+		{http.MethodGet, managementGroupsPath + "/:id/files"},
+		{http.MethodPut, managementGroupsPath + "/:id/files/:filename"},
+		{http.MethodGet, managementGroupsPath + "/:id/files/:filename"},
+		{http.MethodDelete, managementGroupsPath + "/:id/files/:filename"},
+		{http.MethodGet, managementRoomsPath + "/:id/files"},
+		{http.MethodPut, managementRoomsPath + "/:id/files/:filename"},
+		{http.MethodGet, managementRoomsPath + "/:id/files/:filename"},
+		{http.MethodDelete, managementRoomsPath + "/:id/files/:filename"},
+
 		{http.MethodGet, availabilityPath},
 		{http.MethodGet, examStatePath},
 		{http.MethodGet, admissionsPath},

@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,11 +40,15 @@ func TestSPARoutes(t *testing.T) {
 }
 
 func TestRuntimeAssets(t *testing.T) {
-	const wasm = "/runtime/engine-0123456789abcdef.wasm"
-	handler := serveAssets(fstest.MapFS{
-		"runtime/manifest.json":                {Data: []byte("{}")},
-		"runtime/engine-0123456789abcdef.wasm": {Data: []byte("\x00asm")},
-	})
+	files, _ := runtimeFixture(t, "python-base")
+	files["runtime/manifest.json"] = &fstest.MapFile{Data: []byte("{}")}
+	var manifest RuntimeManifest
+	if err := json.Unmarshal(files["runtime/python-base.json"].Data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	wasm := "/runtime/" + manifest.Assets["wasm"].File
+	handler := serveAssets(files)
+
 	for _, test := range []struct{ path, cache, mime string }{
 		{"/runtime/manifest.json", "no-store", "application/json"},
 		{wasm, "public, max-age=31536000, immutable", "application/wasm"},

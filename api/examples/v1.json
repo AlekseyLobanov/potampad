@@ -29,7 +29,8 @@
       2,
       3
     ],
-    "classroom_available": false
+    "classroom_available": false,
+    "runtime_profiles": []
   },
   "create_room": {
     "request": {

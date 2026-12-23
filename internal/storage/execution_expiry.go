@@ -100,9 +100,10 @@ SELECT r.status,h.event_seq FROM rooms r JOIN document_heads h ON r.id=h.room_id
 }
 
 type ExecutionState struct {
-	Enabled    bool        `json:"enabled"`
-	ShowActive bool        `json:"show_active"`
-	ActiveRun  *RunStarted `json:"active_run"`
+	Runtime    *RuntimeReference `json:"runtime,omitempty"`
+	Enabled    bool              `json:"enabled"`
+	ShowActive bool              `json:"show_active"`
+	ActiveRun  *RunStarted       `json:"active_run"`
 }
 
 func executionState(ctx context.Context, tx *sql.Tx, id string) (ExecutionState, error) {

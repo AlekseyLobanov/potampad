@@ -15,6 +15,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/webui"
 	"go.uber.org/zap"
 )
 
@@ -361,8 +362,10 @@ func TestClassroomDeadlineReviewerBeforeBegin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			files, digest, _ := classroomRuntime(t)
+			store.runtimes = webui.NewRuntimeRegistry(files)
 			cmd := Command{RequestID: newUUID(time.Now()), ClientID: client}
-			_, err = store.StartRun(t.Context(), actor, StartRunRequest{Command: cmd, Language: "python", EventSeq: 1})
+			_, err = store.StartRun(t.Context(), actor, StartRunRequest{ManifestDigest: digest, Command: cmd, Language: "python", EventSeq: 1})
 			if err != nil {
 				t.Fatalf("reviewer preopening run: %v", err)
 			}
@@ -898,6 +901,8 @@ func checkSteppedDeadline(t *testing.T, driver, operation string, at bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files, digest, _ := classroomRuntime(t)
+	store.runtimes = webui.NewRuntimeRegistry(files)
 	d := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := store.db.ExecContext(t.Context(), "UPDATE room_extensions SET deadline_at=$2 WHERE room_id=$1", room.ID, store.timestamp(d)); err != nil {
 		t.Fatal(err)
@@ -917,7 +922,7 @@ func checkSteppedDeadline(t *testing.T, driver, operation string, at bool) {
 		_, err = collaboration.NewService(store).PushBatch(t.Context(), actor, req)
 	case "run":
 		cmd := Command{RequestID: newUUID(time.Now()), ClientID: client}
-		_, err = store.StartRun(t.Context(), actor, StartRunRequest{Command: cmd, Language: "python", EventSeq: 1})
+		_, err = store.StartRun(t.Context(), actor, StartRunRequest{ManifestDigest: digest, Command: cmd, Language: "python", EventSeq: 1})
 	case "join":
 		in.Previous = &in.Token
 		_, err = store.Join(t.Context(), in)

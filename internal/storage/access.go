@@ -481,6 +481,9 @@ func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access
 			return RoomAccess{}, "", err
 		}
 	}
+	if err := s.bootstrapRuntime(ctx, tx, &account, version); err != nil {
+		return RoomAccess{}, "", err
+	}
 	if version == collaboration.ClassroomProtocol {
 		e, err := readExam(ctx, tx, room.ID)
 		if err != nil {

@@ -176,6 +176,15 @@ func (s *Rooms) ChangeLanguage(ctx context.Context, actor collaboration.Actor, l
 	if state.Document.EventSeq != expected {
 		return collaboration.Document{}, collaboration.ErrStateConflict
 	}
+	if language != pythonLanguage {
+		pinned, prelude, postlude, err := readPinned(ctx, tx, state.Room.ID)
+		if err != nil {
+			return collaboration.Document{}, err
+		}
+		if pinned != nil || prelude != "" || postlude != "" {
+			return collaboration.Document{}, ErrLanguageLocked
+		}
+	}
 	if !slices.Contains(state.Policy.AllowedLanguages, language) {
 		return collaboration.Document{}, collaboration.ErrInvalidMetadata
 	}

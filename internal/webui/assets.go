@@ -20,21 +20,27 @@ var versionedRuntime = regexp.MustCompile(`^/runtime/[\w.-]+-[a-f0-9]{16}(?:\.[\
 
 func serveAssets(dist fs.FS) http.Handler {
 	files := http.FileServer(http.FS(dist))
+	registry := NewRuntimeRegistry(dist)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path == "/runtime/manifest.json" {
-			w.Header().Set("Cache-Control", "no-store")
-		} else if versionedRuntime.MatchString(r.URL.Path) {
-			if _, err := fs.Stat(dist, strings.TrimPrefix(r.URL.Path, "/")); err == nil {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-				if strings.HasSuffix(r.URL.Path, ".wasm") {
-					w.Header().Set("Content-Type", "application/wasm")
-				}
+		if serveRuntimeManifest(w, r, registry) {
+			return
+		}
+		cache, allowed := runtimeCachePolicy(r.URL.Path, registry)
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
+		if cache != "" {
+			w.Header().Set("Cache-Control", cache)
+			if cache == immutableRuntimeCache && strings.HasSuffix(r.URL.Path, ".wasm") {
+				w.Header().Set("Content-Type", "application/wasm")
 			}
 		}
+
 		if r.URL.Path == "/" || r.URL.Path == "/admin" ||
 			strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/room/") {
 			w.Header().Set("Cache-Control", "no-store")
@@ -43,4 +49,48 @@ func serveAssets(dist fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func serveRuntimeManifest(w http.ResponseWriter, r *http.Request, registry *RuntimeRegistry) bool {
+	manifestPath, ok := strings.CutPrefix(r.URL.Path, "/runtime/manifests/")
+	if !ok {
+		return false
+	}
+	digest := strings.TrimSuffix(manifestPath, ".json")
+	_, raw, ok := registry.Lookup(digest, true)
+	if !ok || r.URL.Path != "/runtime/manifests/"+digest+".json" {
+		http.NotFound(w, r)
+		return true
+	}
+	w.Header().Set("Cache-Control", immutableRuntimeCache)
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(raw)
+	}
+	return true
+}
+
+const immutableRuntimeCache = "public, max-age=31536000, immutable"
+
+var versionedRuntimeLicense = regexp.MustCompile(`^(?:(?:Pyodide|CPython|Emscripten)-[a-f0-9]{16}\.txt|LICENSE-[a-f0-9]{16})$`)
+
+func runtimeCachePolicy(path string, registry *RuntimeRegistry) (string, bool) {
+	relative, runtime := strings.CutPrefix(path, "/runtime/")
+	if !runtime {
+		return "", true
+	}
+	if !fs.ValidPath(relative) {
+		return "", false
+	}
+	switch relative {
+	case "manifest.json", "python-base.json", "python-numpy.json", "python-ml.json":
+		return "no-store", true
+	}
+	if strings.HasPrefix(relative, "licenses/") || versionedRuntimeLicense.MatchString(relative) {
+		return "no-store", true
+	}
+	if registry.KnownAsset(path) {
+		return immutableRuntimeCache, true
+	}
+	return "", false
 }

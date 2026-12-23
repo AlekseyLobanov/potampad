@@ -98,9 +98,6 @@ func validMetadata(title, notes string) bool {
 }
 
 func validateManaged(in ManagedRoomInput, policy settings.Policy) error {
-	if in.Runtime != "" || in.Prelude != "" || in.Postlude != "" {
-		return ErrRuntimeUnavailable
-	}
 	if !validMetadata(in.Title, in.Notes) || (in.GroupID != nil && !validID(*in.GroupID)) || !utf8.ValidString(in.Content) || strings.ContainsAny(in.Content, "\x00\r") || len(in.Content) > policy.MaxDocumentBytes {
 		return collaboration.ErrInvalidRequest
 	}
@@ -144,6 +141,10 @@ func (s *Rooms) CreateManagedRoom(ctx context.Context, actor Principal, key stri
 	if err != nil {
 		return ManagedRoom{}, err
 	}
+	pinned, err := s.assignRuntime(&in, &policy)
+	if err != nil {
+		return ManagedRoom{}, err
+	}
 	if in.Language == "" {
 		in.Language = policy.DefaultLanguage
 	}
@@ -167,6 +168,11 @@ func (s *Rooms) CreateManagedRoom(ctx context.Context, actor Principal, key stri
 	}
 	if err := s.persistManagedRoom(ctx, tx, room, in, policy); err != nil {
 		return ManagedRoom{}, err
+	}
+	if pinned != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE room_extensions SET profile_manifest=$2,prelude=$3,postlude=$4 WHERE room_id=$1", room.ID, pinned, in.Prelude, in.Postlude); err != nil {
+			return ManagedRoom{}, fmt.Errorf("persist assigned runtime: %w", err)
+		}
 	}
 	if err := s.managementAudit(ctx, tx, actor, "room.created", room.ID, "", now); err != nil {
 		return ManagedRoom{}, err

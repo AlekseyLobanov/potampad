@@ -43,6 +43,9 @@ func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodGet, roomFilesPath}:                                               h.listRoomFiles,
+		{http.MethodGet, roomFilesPath + "/:filename"}:                                h.getRoomFile,
+		{http.MethodGet, executionPreparationPath}:                                    h.executionPreparation,
 		{http.MethodGet, availabilityPath}:                                            h.availability,
 		{http.MethodGet, examStatePath}:                                               h.examState,
 		{http.MethodGet, admissionsPath}:                                              h.listAdmissions,
@@ -337,6 +340,9 @@ func writeRoomJSON(c *gin.Context, code int, data any) {
 }
 
 func roomError(c *gin.Context, err error) {
+	if datasetError(c, err) {
+		return
+	}
 	c.Header("Cache-Control", noStore)
 	status, code, message := roomOutcome(err)
 	if status >= http.StatusInternalServerError && c.Request.Context().Err() == nil {

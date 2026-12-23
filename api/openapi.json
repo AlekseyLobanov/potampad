@@ -2809,7 +2809,8 @@
               }
             }
           }
-        }
+        },
+        "description": " Protocol3 requires manifest_digest; supplied protocol2 digests are validated against the exact available current/pinned runtime. Missing protocol3, malformed, mismatched or unavailable digest409 runtime_unavailable with no start event/receipt. Ordinary protocol2 omission keeps legacy behavior and reply shape."
       }
     },
     "/api/v1/rooms/{alias}/runs/{id}/finish": {
@@ -6071,6 +6072,1499 @@
         ],
         "description": "All responses no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. Deadline expiration takes precedence at now >= deadline. Actor is null for administrator/API/system causes."
       }
+    },
+    "/api/v1/manage/groups/{id}/files": {
+      "get": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getGroupsFileList",
+        "summary": "getGroupsFileList",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/manage/groups/{id}/files/{filename}": {
+      "put": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "putGroupsFile",
+        "summary": "putGroupsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Quoted opaque attachment version; replacement and deletion require current version, including identical PUT with a supplied precondition."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Original bytes",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Accept-Encoding"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getGroupsFile",
+        "summary": "getGroupsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Binding deleted"
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deleteGroupsFile",
+        "summary": "deleteGroupsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Quoted opaque attachment version; replacement and deletion require current version, including identical PUT with a supplied precondition."
+          }
+        ]
+      }
+    },
+    "/api/v1/manage/rooms/{id}/files": {
+      "get": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getRoomsFileList",
+        "summary": "getRoomsFileList",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/manage/rooms/{id}/files/{filename}": {
+      "put": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "putRoomsFile",
+        "summary": "putRoomsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Quoted opaque attachment version; replacement and deletion require current version, including identical PUT with a supplied precondition."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Original bytes",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Accept-Encoding"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getRoomsFile",
+        "summary": "getRoomsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "description": "Private datasets; original bytes only, raw SHA256 dedup. Flat ASCII names, case-insensitive uniqueness;32 effective files,100MiB raw room total,50MiB raw and10MiB stored per file. Group mutation locks group then rooms; frozen on first admission or close. PUT Content-Encoding is rejected; application/octet-stream only. Reads reauthorize current management credentials. No shared cache. Replacement/deletion without matching quoted If-Match returns412.",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "files_frozen, file_name_conflict, file_limit_exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Binding deleted"
+          },
+          "412": {
+            "description": "version_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deleteRoomsFile",
+        "summary": "deleteRoomsFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Quoted opaque attachment version; replacement and deletion require current version, including identical PUT with a supplied precondition."
+          }
+        ]
+      }
+    },
+    "/api/v1/rooms/{alias}/files": {
+      "get": {
+        "operationId": "getRoomFiles",
+        "summary": "getRoomFiles",
+        "description": "Authorized no-store read; current unrevoked participant admission and open window required. Cross-room cookie401; revoked401; participant deadline410 without waiting for close worker. Full/delegated reviewer may read files after close; preparation refuses closed410, delegates403, disabled/disallowed execution403 and missing/corrupt exact pinned runtime409 runtime_unavailable. No read starts Run or extends timer. No private blocks/files in bootstrap, events or availability.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomFileList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/files/{filename}": {
+      "get": {
+        "operationId": "getRoomFile",
+        "summary": "getRoomFile",
+        "description": "Authorized no-store read; current unrevoked participant admission and open window required. Cross-room cookie401; revoked401; participant deadline410 without waiting for close worker. Full/delegated reviewer may read files after close; preparation refuses closed410, delegates403, disabled/disallowed execution403 and missing/corrupt exact pinned runtime409 runtime_unavailable. No read starts Run or extends timer. No private blocks/files in bootstrap, events or availability.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Quoted opaque attachment version."
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/execution/preparation": {
+      "get": {
+        "operationId": "getRoomPreparation",
+        "summary": "getRoomPreparation",
+        "description": "Authorized no-store read; current unrevoked participant admission and open window required. Cross-room cookie401; revoked401; participant deadline410 without waiting for close worker. Full/delegated reviewer may read files after close; preparation refuses closed410, delegates403, disabled/disallowed execution403 and missing/corrupt exact pinned runtime409 runtime_unavailable. No read starts Run or extends timer. No private blocks/files in bootstrap, events or availability.",
+        "security": [
+          {
+            "roomCookie": []
+          },
+          {
+            "roomBearer": []
+          },
+          {
+            "delegatedCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionPreparation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or management authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reviewer permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Room/admission not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Classroom protocol or admission/window conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Room closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6617,6 +8111,13 @@
           "classroom_available": {
             "type": "boolean",
             "description": "Release readiness gate; false until classroom verification gates pass."
+          },
+          "runtime_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeReference"
+            },
+            "description": "Verified complete current and retained local runtimes, sorted by language, nullable profile_id, digest. Empty means unavailable. Classroom release gate remains false."
           }
         },
         "additionalProperties": false,
@@ -6628,7 +8129,8 @@
           "alias",
           "languages",
           "supported_protocol_versions",
-          "classroom_available"
+          "classroom_available",
+          "runtime_profiles"
         ]
       },
       "Rights": {
@@ -7355,6 +8857,10 @@
                   "deadline": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "manifest_digest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
                   }
                 },
                 "required": [
@@ -7370,6 +8876,15 @@
               },
               "show_active": {
                 "type": "boolean"
+              },
+              "runtime": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/RuntimeReference"
+                  }
+                ],
+                "nullable": true,
+                "type": "object"
               }
             },
             "required": [
@@ -9812,6 +11327,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Exact prepared runtime digest. Required for protocol3; supplied protocol2 digests are validated. Legacy protocol2 omission retains its response shape."
           }
         },
         "required": [
@@ -9846,6 +11366,11 @@
             "type": "string",
             "writeOnly": false,
             "description": "Returned only to the client authorized to submit finish."
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Exact prepared runtime digest. Required for protocol3; supplied protocol2 digests are validated. Legacy protocol2 omission retains its response shape."
           }
         },
         "required": [
@@ -9988,6 +11513,11 @@
           "deadline": {
             "type": "string",
             "format": "date-time"
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Exact prepared runtime digest. Required for protocol3; supplied protocol2 digests are validated. Legacy protocol2 omission retains its response shape."
           }
         },
         "required": [
@@ -10767,13 +12297,21 @@
             "description": "Canonical LF UTF-8, no NUL or CR; effective max_document_bytes limit applies"
           },
           "runtime": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "python-base",
+              "python-numpy",
+              "python-ml"
+            ],
+            "description": "Optional approved current Python profile. Assignment pins the complete validated manifest, enables execution and locks language to Python; unsupported/incomplete/disallowed profiles409 runtime_unavailable. Private blocks without an explicit profile imply python-base."
           },
           "prelude": {
-            "type": "string"
+            "type": "string",
+            "description": "Private execution block, valid UTF-8 without NUL, at most64KiB UTF-8 bytes. Nonempty fixes Python and implies python-base when runtime omitted. Available only through authorized execution preparation; never bootstrap/public events."
           },
           "postlude": {
-            "type": "string"
+            "type": "string",
+            "description": "Private execution block, valid UTF-8 without NUL, at most64KiB UTF-8 bytes. Nonempty fixes Python and implies python-base when runtime omitted. Available only through authorized execution preparation; never bootstrap/public events."
           }
         },
         "description": "Create one room. Window edges must both be null/omitted or begin_at < end_at. max_users cannot exceed effective max_participants. Nonempty runtime/prelude/postlude currently return 409 runtime_unavailable until runtime assignment support is enabled. Content is stored at revision 0 without attributing an insertion."
@@ -11040,9 +12578,13 @@
             "nullable": true
           },
           "runtime": {
-            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicPreload"
+              }
+            ],
             "nullable": true,
-            "description": "Null in B4. B7 exposes public runtime reference only before_join with execution allowed; never private blocks/data."
+            "type": "object"
           }
         },
         "required": [
@@ -11190,6 +12732,238 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeReference": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "go",
+              "python"
+            ]
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "python-base",
+              "python-numpy",
+              "python-ml",
+              null
+            ]
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "manifest_url": {
+            "type": "string",
+            "pattern": "^/runtime/manifests/[a-f0-9]{64}\\.json$"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "language",
+          "profile_id",
+          "manifest_digest",
+          "manifest_url",
+          "download_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "PublicPreload": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "go",
+              "python"
+            ]
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "python-base",
+              "python-numpy",
+              "python-ml",
+              null
+            ]
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "manifest_url": {
+            "type": "string",
+            "pattern": "^/runtime/manifests/[a-f0-9]{64}\\.json$"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "preload_policy": {
+            "type": "object",
+            "properties": {
+              "preload_mode": {
+                "type": "string",
+                "enum": [
+                  "lazy",
+                  "parallel",
+                  "before_join"
+                ]
+              },
+              "preload_timeout_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 900000
+              },
+              "preload_retries": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "preload_mode",
+              "preload_timeout_ms",
+              "preload_retries"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "language",
+          "profile_id",
+          "manifest_digest",
+          "manifest_url",
+          "download_bytes",
+          "preload_policy"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionPreparation": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "$ref": "#/components/schemas/RuntimeReference"
+          },
+          "prelude": {
+            "type": "string"
+          },
+          "postlude": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtime",
+          "prelude",
+          "postlude"
+        ],
+        "additionalProperties": false
+      },
+      "RoomFileInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 52428800
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "size_bytes",
+          "sha256",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "FileInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 52428800
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "version": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "room",
+              "group"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "size_bytes",
+          "sha256",
+          "version",
+          "scope"
+        ],
+        "additionalProperties": false
+      },
+      "RoomFileList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/RoomFileInfo"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "FileList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/FileInfo"
+            }
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       }

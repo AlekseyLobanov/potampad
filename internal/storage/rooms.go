@@ -17,6 +17,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/webui"
 	"go.uber.org/zap"
 )
 
@@ -27,6 +28,7 @@ var (
 )
 
 type Rooms struct {
+	runtimes            *webui.RuntimeRegistry
 	notify              func(string)
 	now                 func() time.Time
 	driver              string
@@ -35,13 +37,17 @@ type Rooms struct {
 	snapshotCompression SnapshotCompression
 }
 
-func NewRooms(driver string, logger *zap.Logger, db *sql.DB) *Rooms {
-	return NewRoomsWithSnapshotCompression(driver, logger, db, SnapshotCompression{})
+func NewRooms(driver string, logger *zap.Logger, db *sql.DB, registries ...*webui.RuntimeRegistry) *Rooms {
+	store := NewRoomsWithSnapshotCompression(driver, logger, db, SnapshotCompression{})
+	if len(registries) > 0 && registries[0] != nil {
+		store.runtimes = registries[0]
+	}
+	return store
 }
 
 // NewRoomsWithSnapshotCompression selects encoding for snapshots written with edits.
 func NewRoomsWithSnapshotCompression(driver string, logger *zap.Logger, db *sql.DB, compression SnapshotCompression, notify ...func(string)) *Rooms {
-	store := &Rooms{now: time.Now, driver: driver, logger: logger.Named("rooms"), db: db, snapshotCompression: compression}
+	store := &Rooms{runtimes: webui.DefaultRuntimeRegistry(), now: time.Now, driver: driver, logger: logger.Named("rooms"), db: db, snapshotCompression: compression}
 	if len(notify) > 0 {
 		store.notify = notify[0]
 	}
