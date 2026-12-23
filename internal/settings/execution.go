@@ -47,9 +47,12 @@ func DefaultExecutionPolicy() ExecutionPolicy {
 }
 
 func (p ExecutionPolicy) Validate() error {
-	if (p.PreloadMode != preloadLazy && p.PreloadMode != "parallel" && p.PreloadMode != "before_join") ||
-		p.PreloadTimeout <= 0 || p.PreloadTimeout > MaxPreloadTimeout || p.PreloadRetries < 0 || p.PreloadRetries > maxPreloadRetries {
-		return fmt.Errorf("runtime preparation limits: %w", ErrInvalidPolicy)
+	var v Validation
+	v.Require(p.PreloadMode == preloadLazy || p.PreloadMode == "parallel" || p.PreloadMode == "before_join", "code_execution.preload_mode", "Environment preparation mode is unsupported.", "Choose lazy, parallel, or before_join.")
+	v.Require(p.PreloadTimeout > 0 && p.PreloadTimeout <= MaxPreloadTimeout, "code_execution.preload_timeout", "Preparation timeout must be between 1 and 900000 milliseconds.", "Enter a timeout of at most 15 minutes.")
+	v.Require(p.PreloadRetries >= 0 && p.PreloadRetries <= maxPreloadRetries, "code_execution.preload_retries", "Automatic retries must be between 0 and 5.", "Enter 0 to disable retries, or a whole number up to 5.")
+	if err := v.Err(ErrInvalidPolicy); err != nil {
+		return err
 	}
 	if p.ExecutionTimeout <= 0 || p.RuntimeLoadTimeout <= 0 || p.MinRunInterval < 0 ||
 		p.MaxOutputBytes <= 0 || p.MaxConcurrentRuns != 1 {

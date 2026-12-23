@@ -1,11 +1,12 @@
 package config
 
 import (
-	"fmt"
 	"math"
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
 const (
@@ -142,36 +143,41 @@ func (p Protection) Values() map[string]any {
 	return values
 }
 
-func (p Protection) validate() error {
-	if p.CoarseMultiplier < 1 || p.CoarseMultiplier > 100 {
-		return fmt.Errorf("coarse protection multiplier: %w", errInvalidConfig)
-	}
-	if p.TrackerCapacity < 1 || p.TrackerCapacity > 1000000 || p.IdleTTL < time.Second || p.IdleTTL > 24*time.Hour {
-		return fmt.Errorf("protection tracker limits: %w", errInvalidConfig)
-	}
-	for _, rate := range p.rateFields() {
-		if err := rate.validate(); err != nil {
-			return err
-		}
-	}
-	return p.PoW.validate()
-}
+const (
+	maxCoarseMultiplier = 100
+	maxTrackerCapacity  = 1000000
+	maxRate             = 1000000
+	minRate             = 0.01
+	maxBurst            = 100000
+	maxProofCost        = 1000000
+	maxProofConcurrency = 128
+	maxProofTTL         = 10 * time.Minute
+)
 
-func (r Rate) validate() error {
-	if math.IsNaN(r.PerMinute) || math.IsInf(r.PerMinute, 0) || r.PerMinute < 0.01 || r.PerMinute > 1000000 || r.Burst < 1 || r.Burst > 100000 {
-		return fmt.Errorf("protection rate: %w", errInvalidConfig)
+func (p Protection) validate() error {
+	var v settings.Validation
+	v.Require(p.CoarseMultiplier >= 1 && p.CoarseMultiplier <= maxCoarseMultiplier, "protection.coarse_multiplier", "Early IP budget multiplier is out of range.", "Enter a whole number between 1 and 100.")
+	v.Require(p.TrackerCapacity >= 1 && p.TrackerCapacity <= maxTrackerCapacity, "protection.tracker_capacity", "Tracked identity capacity is out of range.", "Enter a whole number between 1 and 1000000.")
+	v.Require(p.IdleTTL >= time.Second && p.IdleTTL <= 24*time.Hour, "protection.idle_ttl", "Idle identity retention is out of range.", "Enter 1000 to 86400000 milliseconds (1 second to 24 hours).")
+	for scope, rate := range p.rateFields() {
+		v.Require(!math.IsNaN(rate.PerMinute) && !math.IsInf(rate.PerMinute, 0) && rate.PerMinute >= minRate && rate.PerMinute <= maxRate, "protection.limits."+scope+".per_minute", "Requests per minute are out of range.", "Enter a number between 0.01 and 1000000; fractional rates are supported.")
+		v.Require(rate.Burst >= 1 && rate.Burst <= maxBurst, "protection.limits."+scope+".burst", "Burst requests are out of range.", "Enter a whole number between 1 and 100000.")
 	}
-	return nil
+	v.Add(p.PoW.validate())
+	return validateFields(v)
 }
 
 func (pow ProofOfWork) validate() error {
-	if pow.CreateCost < 1 || pow.CreateCost > 1000000 || pow.ExportCost < 1 || pow.ExportCost > 1000000 || pow.TTL < time.Second || pow.TTL > 10*time.Minute || pow.MaxConcurrent < 1 || pow.MaxConcurrent > 128 {
-		return fmt.Errorf("proof of work limits: %w", errInvalidConfig)
+	var v settings.Validation
+	for key, cost := range map[string]int{"create_cost": pow.CreateCost, "export_cost": pow.ExportCost} {
+		v.Require(cost >= 1 && cost <= maxProofCost, "protection.pow."+key, "Verification work factor is out of range.", "Enter a whole number between 1 and 1000000.")
 	}
-	if (pow.CreateEnabled || pow.ExportEnabled) && strings.TrimSpace(pow.Secret) == "" {
-		return fmt.Errorf("proof of work requires a secret: %w", errInvalidConfig)
+	v.Require(pow.TTL >= time.Second && pow.TTL <= maxProofTTL, "protection.pow.ttl", "Verification lifetime is out of range.", "Enter 1000 to 600000 milliseconds (1 second to 10 minutes).")
+	v.Require(pow.MaxConcurrent >= 1 && pow.MaxConcurrent <= maxProofConcurrency, "protection.pow.max_concurrent", "Concurrent server verifications are out of range.", "Enter a whole number between 1 and 128.")
+	for field, enabled := range map[string]bool{"create_enabled": pow.CreateEnabled, "export_enabled": pow.ExportEnabled} {
+		v.Require(!enabled || strings.TrimSpace(pow.Secret) != "", "protection.pow."+field, "Verification cannot be enabled because the server has no verification secret.", "Set protection.pow.secret_file in the server configuration, restart the backend, then enable verification again.")
 	}
-	return nil
+	return validateFields(v)
 }
 
 func protectionDefaults(values map[string]any) {

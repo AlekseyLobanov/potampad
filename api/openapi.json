@@ -4749,7 +4749,16 @@
               },
               "details": {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "properties": {
+                  "issues": {
+                    "type": "array",
+                    "description": "Field-level administrator settings validation and recovery guidance.",
+                    "items": {
+                      "$ref": "#/components/schemas/SettingsValidationIssue"
+                    }
+                  }
+                }
               }
             },
             "required": [
@@ -7525,6 +7534,11 @@
             "minimum": 1,
             "maximum": 100000,
             "nullable": true
+          },
+          "context_tracking_enabled": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Default for new rooms; null inherits TOML/environment."
           }
         },
         "additionalProperties": false,
@@ -7885,6 +7899,10 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 100000
+              },
+              "context_tracking_enabled": {
+                "type": "boolean",
+                "description": "Track ordinary participants in newly created rooms. Existing rooms retain their saved policy."
               }
             },
             "additionalProperties": false,
@@ -7917,7 +7935,8 @@
               "room_defaults.presence.cursor_idle_timeout",
               "code_execution.preload_mode",
               "code_execution.preload_timeout",
-              "code_execution.preload_retries"
+              "code_execution.preload_retries",
+              "context_tracking_enabled"
             ]
           },
           "base_values": {
@@ -9096,6 +9115,26 @@
             "description": "Effective editable defaults only. No configuration credentials, network settings or source metadata."
           }
         }
+      },
+      "SettingsValidationIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "message",
+          "hint"
+        ]
       }
     }
   }

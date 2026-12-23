@@ -9,6 +9,7 @@ import (
 // Values projects only editable, public options. Durations use milliseconds.
 func (s EditableSettings) Values() map[string]any {
 	values := settings.PolicyValues(s.RoomDefaults)
+	values["context_tracking_enabled"] = s.ContextTrackingEnabled
 	values["code_execution.preload_mode"] = s.CodeExecution.PreloadMode
 	values["code_execution.preload_timeout"] = s.CodeExecution.PreloadTimeout.Milliseconds()
 	values["code_execution.preload_retries"] = s.CodeExecution.PreloadRetries

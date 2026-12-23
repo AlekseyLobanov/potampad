@@ -233,7 +233,11 @@ func adminError(c *gin.Context, err error) {
 	case errors.Is(err, admin.ErrRateLimited):
 		writeAPIError(c, http.StatusTooManyRequests, "rate_limited", "Too many administrator login requests")
 	case errors.Is(err, admin.ErrInvalidSettings):
-		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid administrator settings")
+		if validation, ok := errors.AsType[*settings.ValidationError](err); ok {
+			writeAPIErrorDetails(c, http.StatusBadRequest, "invalid_request", "Review the highlighted settings and try again.", map[string]any{"issues": validation.Issues})
+		} else {
+			writeAPIError(c, http.StatusBadRequest, "invalid_request", "The settings request is incomplete. Reload settings and try again.")
+		}
 	default:
 		roomError(c, err)
 	}

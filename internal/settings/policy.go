@@ -152,10 +152,10 @@ func Resolve(base Policy, overrides Overrides) (Policy, error) {
 	for key, raw := range overrides {
 		field, ok := fields[key]
 		if !ok {
-			return Policy{}, fmt.Errorf("unknown field %q: %w", key, ErrInvalidPolicy)
+			return Policy{}, Invalid(key, "This setting is not supported.", "Reload settings and use a supported field.", ErrInvalidPolicy)
 		}
 		if err := decodeOverride(raw, field); err != nil {
-			return Policy{}, fmt.Errorf("override %q: %w", key, err)
+			return Policy{}, Invalid(key, "The value has the wrong type or is out of range.", "Use the field’s expected type; durations must be positive whole milliseconds.", ErrInvalidPolicy)
 		}
 	}
 	if err := base.validate(); err != nil {
@@ -259,38 +259,41 @@ func (p Policy) EffectiveSessionTTL() time.Duration {
 }
 
 func (p Policy) validate() error {
+	var v Validation
 	if p.CodeExecution != nil {
-		if err := p.CodeExecution.Validate(); err != nil {
-			return err
-		}
+		v.Add(p.CodeExecution.Validate())
 	}
-
-	if p.SchemaVersion != SchemaVersion || p.PolicyID == "" || p.TTL <= 0 ||
-		p.MaxParticipants < 1 || p.MaxDocumentBytes < 1 || p.MaxSelectionsPerClient < 1 {
-		return fmt.Errorf("room limits or version: %w", ErrInvalidPolicy)
+	v.Require(p.SchemaVersion == SchemaVersion, "room_defaults", "The policy version is unsupported.", "Reload settings using a compatible application version.")
+	v.Require(p.PolicyID != "", "room_defaults.policy_id", "Policy ID cannot be empty.", "Enter a policy name.")
+	v.Require(p.TTL > 0, "room_defaults.ttl", "Room retention must be positive.", "Enter a duration in milliseconds greater than zero.")
+	for key, value := range map[string]int{
+		"max_participants": p.MaxParticipants, "max_document_bytes": p.MaxDocumentBytes,
+		"max_selections_per_client": p.MaxSelectionsPerClient,
+	} {
+		v.Require(value >= 1, "room_defaults."+key, "The limit must be positive.", "Enter a whole number of at least 1.")
 	}
-	if err := p.validateTimings(); err != nil {
-		return err
-	}
-	if err := p.validateLanguages(); err != nil {
-		return err
-	}
-	return p.Analytics.validate()
+	v.Add(p.validateTimings())
+	v.Add(p.validateLanguages())
+	v.Add(p.Analytics.validate())
+	return v.Err(ErrInvalidPolicy)
 }
 
 func (p Policy) validateTimings() error {
-	if p.SessionTTL < 0 || p.SessionTTL > p.TTL {
-		return fmt.Errorf("session lifetime exceeds room policy: %w", ErrInvalidPolicy)
+	var v Validation
+	v.Require(p.SessionTTL >= 0 && p.SessionTTL <= p.TTL, "room_defaults.session_ttl", "Session lifetime cannot exceed room retention.", "Use zero for the default, or a lifetime no greater than room retention.")
+	for key, valid := range map[string]bool{
+		"sync.batch_interval": p.Sync.BatchInterval > 0, "sync.pending_warning": p.Sync.PendingWarning > 0,
+		"sync.max_batch_updates": p.Sync.MaxBatchUpdates >= 1, "sync.max_batch_bytes": p.Sync.MaxBatchBytes >= 1,
+		"history.snapshot_every_revisions": p.History.SnapshotEveryRevisions >= 1,
+		"history.group_pause":              p.History.GroupPause > 0, "history.group_max_age": p.History.GroupMaxAge > 0,
+		"presence.update_interval":     p.Presence.UpdateInterval > 0,
+		"presence.heartbeat_interval":  p.Presence.HeartbeatInterval > 0,
+		"presence.cursor_idle_timeout": p.Presence.CursorIdleTimeout >= time.Millisecond,
+	} {
+		v.Require(valid, "room_defaults."+key, "The value must be positive.", "Enter a whole number of at least 1; durations use milliseconds.")
 	}
-	if p.Sync.BatchInterval <= 0 || p.Sync.PendingWarning <= 0 || p.Sync.MaxBatchUpdates < 1 || p.Sync.MaxBatchBytes < 1 ||
-		p.History.SnapshotEveryRevisions < 1 || p.History.GroupPause <= 0 || p.History.GroupMaxAge <= 0 {
-		return fmt.Errorf("sync or history limits: %w", ErrInvalidPolicy)
-	}
-	if p.Presence.UpdateInterval <= 0 || p.Presence.HeartbeatInterval <= 0 || p.Presence.TTL <= p.Presence.HeartbeatInterval ||
-		p.Presence.CursorIdleTimeout < time.Millisecond {
-		return fmt.Errorf("presence limits: %w", ErrInvalidPolicy)
-	}
-	return nil
+	v.Require(p.Presence.TTL > p.Presence.HeartbeatInterval, "room_defaults.presence.ttl", "Presence lifetime must exceed its heartbeat interval.", "Increase presence lifetime or decrease the heartbeat interval.")
+	return v.Err(ErrInvalidPolicy)
 }
 
 func supportedLanguages() []string {
@@ -298,18 +301,15 @@ func supportedLanguages() []string {
 }
 
 func (p Policy) validateLanguages() error {
-	if !slices.Contains(p.AllowedLanguages, p.DefaultLanguage) {
-		return fmt.Errorf("default language not allowed: %w", ErrInvalidPolicy)
-	}
+	var v Validation
+	v.Require(slices.Contains(p.AllowedLanguages, p.DefaultLanguage), "room_defaults.default_language", "Default language must be allowed.", "Select an allowed language, or add it to Allowed languages.")
 	supported := supportedLanguages()
 	seen := make(map[string]bool, len(p.AllowedLanguages))
 	for _, language := range p.AllowedLanguages {
-		if !slices.Contains(supported, language) || seen[language] {
-			return fmt.Errorf("unsupported or duplicate language: %w", ErrInvalidPolicy)
-		}
+		v.Require(slices.Contains(supported, language) && !seen[language], "room_defaults.allowed_languages", "Allowed languages contain an unsupported or duplicate entry.", "Select each supported language at most once.")
 		seen[language] = true
 	}
-	return nil
+	return v.Err(ErrInvalidPolicy)
 }
 
 // WithTimelineDefaults fills settings absent from previously saved room policies.
@@ -323,18 +323,20 @@ func (a Analytics) WithTimelineDefaults() Analytics {
 }
 
 func (a Analytics) validate() error {
-	if a.EditsBucketSeconds <= 0 || a.TimelineMinorTickSeconds <= 0 ||
-		a.TimelineMajorTickSeconds <= a.TimelineMinorTickSeconds ||
-		a.TimelineMajorTickSeconds%a.TimelineMinorTickSeconds != 0 ||
-		int64(a.EditsBucketSeconds) > math.MaxInt64/int64(time.Second) ||
-		int64(a.TimelineMajorTickSeconds) > math.MaxInt64/int64(time.Second) {
-		return fmt.Errorf("timeline steps: %w", ErrInvalidPolicy)
+	var v Validation
+	maxSeconds := math.MaxInt64 / int64(time.Second)
+	v.Require(a.EditsBucketSeconds > 0 && int64(a.EditsBucketSeconds) <= maxSeconds, "room_defaults.analytics.edits_bucket_seconds", "Edit bucket duration is out of range.", "Enter positive whole seconds within the supported duration range.")
+	v.Require(a.TimelineMinorTickSeconds > 0, "room_defaults.analytics.timeline_minor_tick_seconds", "Minor tick duration must be positive.", "Enter whole seconds greater than zero.")
+	validMajor := a.TimelineMinorTickSeconds > 0 && a.TimelineMajorTickSeconds > a.TimelineMinorTickSeconds &&
+		a.TimelineMajorTickSeconds%a.TimelineMinorTickSeconds == 0 && int64(a.TimelineMajorTickSeconds) <= maxSeconds
+	v.Require(validMajor, "room_defaults.analytics.timeline_major_tick_seconds", "Major ticks must be a larger multiple of minor ticks.", "Use a multiple of the minor tick, for example 600 seconds with 300-second minor ticks.")
+	v.Require(a.Version != "", "room_defaults.analytics.version", "Analytics version cannot be empty.", "Enter an analytics version name.")
+	v.Require(a.LargeDeletionRatio > 0 && a.LargeDeletionRatio <= 1, "room_defaults.analytics.large_deletion_ratio", "Deletion ratio must be greater than 0 and at most 1.", "Use a fraction such as 0.3 for 30 percent.")
+	for key, valid := range map[string]bool{
+		"rapid_input_window": a.RapidInputWindow > 0, "inactivity": a.Inactivity > 0,
+		"large_addition_chars": a.LargeAdditionChars >= 1, "large_paste_chars": a.LargePasteChars >= 1, "rapid_input_chars": a.RapidInputChars >= 1,
+	} {
+		v.Require(valid, "room_defaults.analytics."+key, "The value must be positive.", "Enter a whole number of at least 1; durations use milliseconds.")
 	}
-
-	if a.Version == "" || a.RapidInputWindow <= 0 || a.Inactivity <= 0 ||
-		!(a.LargeDeletionRatio > 0 && a.LargeDeletionRatio <= 1) ||
-		a.LargeAdditionChars < 1 || a.LargePasteChars < 1 || a.RapidInputChars < 1 {
-		return fmt.Errorf("analytics limits: %w", ErrInvalidPolicy)
-	}
-	return nil
+	return v.Err(ErrInvalidPolicy)
 }

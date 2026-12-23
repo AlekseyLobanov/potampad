@@ -162,3 +162,35 @@ func TestPreloadAdminSettings(t *testing.T) {
 		t.Fatalf("reset mutated existing room: %d %s", saved.Code, saved.Body)
 	}
 }
+
+func TestAdminValidationDetails(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	router := roomRouterForDatabase(t, cfg, db, true)
+	session := browserCall(router, http.MethodPost, adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, nil)
+	cookie := responseCookie(t, session)
+	patch := `{"expected_version":0,"overrides":{"protection.pow.create_enabled":true,"room_defaults.max_participants":0}}`
+	got := browserCall(router, http.MethodPatch, adminSettingsPath, patch, cookie)
+	if got.Code != http.StatusBadRequest {
+		t.Fatalf("got %d %s", got.Code, got.Body)
+	}
+	var body struct {
+		Error struct {
+			Details struct {
+				Issues []struct{ Field, Message, Hint string }
+			}
+		}
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Error.Details.Issues) != 2 {
+		t.Fatalf("expected both field errors: %s", got.Body)
+	}
+	if !strings.Contains(got.Body.String(), "secret_file") || strings.Contains(got.Body.String(), cfg.Admin.Token) {
+		t.Fatal("missing recovery hint or exposed administrator token")
+	}
+	current := browserCall(router, http.MethodGet, adminSettingsPath, "", cookie)
+	if !strings.Contains(current.Body.String(), `"version":0`) {
+		t.Fatal("rejected patch changed settings")
+	}
+}

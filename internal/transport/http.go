@@ -175,12 +175,16 @@ type errorEnvelope struct {
 }
 
 func writeAPIError(c *gin.Context, status int, code, message string) {
+	writeAPIErrorDetails(c, status, code, message, map[string]any{})
+}
+
+func writeAPIErrorDetails(c *gin.Context, status int, code, message string, details map[string]any) {
 	if status == http.StatusTooManyRequests && c.Writer.Header().Get("Retry-After") == "" {
 		c.Header("Retry-After", "1")
 	}
 	c.Set(apiErrorCodeKey, code)
 	c.AbortWithStatusJSON(status, errorEnvelope{
-		Error:     apiError{Code: code, Message: message, Details: map[string]any{}},
+		Error:     apiError{Code: code, Message: message, Details: details},
 		RequestID: requestID(c),
 	})
 }
