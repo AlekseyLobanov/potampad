@@ -34,6 +34,7 @@ var (
 )
 
 type Config struct {
+	Alias           config.Alias
 	Runtime         *runtimeconfig.Provider
 	Token           string
 	ResolveSettings func(settings.Overrides) (config.EditableSettings, error)
@@ -44,6 +45,7 @@ type Session struct {
 }
 
 type Service struct {
+	alias    config.Alias
 	runtime  *runtimeconfig.Provider
 	repo     *storage.Rooms
 	resolve  func(settings.Overrides) (config.EditableSettings, error)
@@ -56,7 +58,7 @@ type Service struct {
 
 func NewService(cfg Config, repo *storage.Rooms) *Service {
 	return &Service{
-		runtime: cfg.Runtime, repo: repo, resolve: cfg.ResolveSettings, enabled: strings.TrimSpace(cfg.Token) != "",
+		alias: cfg.Alias, runtime: cfg.Runtime, repo: repo, resolve: cfg.ResolveSettings, enabled: strings.TrimSpace(cfg.Token) != "",
 		token: access.Hash(cfg.Token), sessions: make(map[access.Digest]time.Time),
 		limiter: protection.NewLimiter(func() config.Protection {
 			if cfg.Runtime != nil {

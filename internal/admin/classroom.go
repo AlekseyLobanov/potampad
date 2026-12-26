@@ -4,11 +4,16 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
 func (s *Service) CreateManagedRoom(ctx context.Context, p storage.Principal, key string, in storage.ManagedRoomInput) (storage.ManagedRoom, error) {
+	if s.alias.WordlistID != "" {
+		in.AliasRules = &alias.Rules{WordlistID: s.alias.WordlistID, WordCount: s.alias.WordCount, MinLength: s.alias.MinLength, MaxLength: s.alias.MaxLength}
+		in.AliasAttempts = s.alias.GenerationAttempts
+	}
 	in.ResolvePolicy = func(overrides settings.Overrides) (settings.Policy, error) {
 		cfg, err := s.resolve(overrides)
 		if err != nil {

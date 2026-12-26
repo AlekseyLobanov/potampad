@@ -85,7 +85,7 @@ func newAdminService(cfg config.Config, store *storage.Rooms, providers ...*runt
 	if len(providers) > 0 {
 		runtime = providers[0]
 	}
-	return admin.NewService(admin.Config{Runtime: runtime, Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
+	return admin.NewService(admin.Config{Alias: cfg.Alias, Runtime: runtime, Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
 }
 
 func newHTTPServer(cfg config.Config, router *gin.Engine, logger *zap.Logger) (*http.Server, error) {

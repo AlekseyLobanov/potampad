@@ -63,10 +63,14 @@ func NewGenerator(rules Rules) (*Generator, error) {
 	return &Generator{rules: rules, words: strings.Fields(dictionary)}, nil
 }
 
+func (g *Generator) GenerateWord() string {
+	return g.words[rand.IntN(len(g.words))]
+}
+
 func (g *Generator) Generate() string {
 	words := make([]string, g.rules.WordCount)
 	for i := range words {
-		words[i] = g.words[rand.IntN(len(g.words))]
+		words[i] = g.GenerateWord()
 	}
 	return strings.Join(words, "-")
 }

@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 
 	"github.com/AlekseyLobanov/potampad/internal/settings"
@@ -437,6 +439,90 @@ func TestClassroomCreateConcurrent(t *testing.T) {
 			}
 			if rooms != 1 || events != 1 || receipts != 1 || audits != 1 {
 				t.Fatalf("duplicate action rooms=%d events=%d receipts=%d audits=%d", rooms, events, receipts, audits)
+			}
+		})
+	}
+}
+
+func TestClassroomAlias(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			actor := Principal{Kind: PrincipalAdmin}
+			group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Group"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := ManagedRoomInput{GroupID: &group.ID, Policy: settings.DefaultPolicy()}
+			type result struct {
+				room ManagedRoom
+				err  error
+				key  string
+			}
+			results := make(chan result, 2)
+			for range 2 {
+				go func() {
+					key := newUUID(time.Now())
+					room, err := store.CreateManagedRoom(t.Context(), actor, key, in)
+					results <- result{room, err, key}
+				}()
+			}
+			first, second := <-results, <-results
+			if first.err != nil || second.err != nil {
+				t.Fatalf("create: %v / %v", first.err, second.err)
+			}
+			a, b := strings.Split(first.room.Alias, "-"), strings.Split(second.room.Alias, "-")
+			if len(a) != 4 || len(b) != 4 || a[0] != b[0] || first.room.Alias == second.room.Alias {
+				t.Fatalf("expected shared word and unique suffix: %s / %s", first.room.Alias, second.room.Alias)
+			}
+			replay, err := store.CreateManagedRoom(t.Context(), actor, first.key, in)
+			if err != nil || replay.Alias != first.room.Alias {
+				t.Fatalf("replay alias: %s, %v", replay.Alias, err)
+			}
+		})
+	}
+}
+
+func TestClassroomAliasReserved(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			actor := Principal{Kind: PrincipalAdmin}
+			group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Reserved"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(t.Context(), "UPDATE room_groups SET alias_prefix='word' WHERE id=$1", group.ID); err != nil {
+				t.Fatal(err)
+			}
+			words, err := os.ReadFile("../alias/words/en-common-v1.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := store.beginWrite(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			for word := range strings.FieldsSeq(string(words)) {
+				if err := reserveAlias(t.Context(), tx, "word-"+word); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			rules := alias.DefaultRules()
+			rules.WordCount = 1
+			in := ManagedRoomInput{GroupID: &group.ID, Policy: settings.DefaultPolicy(), AliasRules: &rules}
+			if _, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), in); !errors.Is(err, ErrAliasTaken) {
+				t.Fatalf("expected collision, got %v", err)
+			}
+			rules.MaxLength = 5
+			if _, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), in); !errors.Is(err, alias.ErrInvalidAlias) {
+				t.Fatalf("expected length error, got %v", err)
 			}
 		})
 	}

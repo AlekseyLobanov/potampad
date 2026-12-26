@@ -357,3 +357,46 @@ func assertMigratedLegacyParticipantOrigins(t *testing.T, store *Rooms) {
 		t.Fatal(err)
 	}
 }
+
+func TestClassroomAliasUpgrade(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := openRoomContractDB(t, driver)
+			store := NewRooms(driver, zap.NewNop(), db)
+			actor := Principal{Kind: PrincipalAdmin}
+			group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Legacy"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := ManagedRoomInput{GroupID: &group.ID, Policy: settings.DefaultPolicy()}
+			old, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldAlias := "class-" + old.ID
+			if _, err := db.ExecContext(t.Context(), "UPDATE rooms SET alias=$2 WHERE id=$1", old.ID, oldAlias); err != nil {
+				t.Fatal(err)
+			}
+			if err := MigrateTo(t.Context(), db, driver, 17, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := Migrate(t.Context(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+			existing, err := store.GetManagedRoom(t.Context(), old.ID)
+			if err != nil || existing.Alias != oldAlias {
+				t.Fatalf("legacy alias %q %v", existing.Alias, err)
+			}
+			if _, err := store.Availability(t.Context(), oldAlias); err != nil {
+				t.Fatal(err)
+			}
+			newRoom, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Availability(t.Context(), newRoom.Alias); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

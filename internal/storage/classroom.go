@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
@@ -24,13 +25,15 @@ var (
 )
 
 const (
-	ManagedWaiting   = "waiting"
-	ManagedScheduled = "scheduled"
-	ManagedRunning   = "running"
-	ManagedClosed    = "closed"
-	maxTitleRunes    = 200
-	maxNotesBytes    = 16 << 10
-	maxTimeLimitMS   = int64(365 * 24 * time.Hour / time.Millisecond)
+	ManagedWaiting              = "waiting"
+	ManagedScheduled            = "scheduled"
+	ManagedRunning              = "running"
+	ManagedClosed               = "closed"
+	maxTitleRunes               = 200
+	defaultManagedAliasAttempts = 10
+	minAliasWordWithSeparator   = 4
+	maxNotesBytes               = 16 << 10
+	maxTimeLimitMS              = int64(365 * 24 * time.Hour / time.Millisecond)
 )
 
 // ManagedRoomInput is the public room creation contract. Policy resolution is
@@ -48,6 +51,8 @@ type ManagedRoomInput struct {
 	Runtime       string                                            `json:"runtime"`
 	Prelude       string                                            `json:"prelude"`
 	Postlude      string                                            `json:"postlude"`
+	AliasRules    *alias.Rules                                      `json:"-"`
+	AliasAttempts int                                               `json:"-"`
 	Policy        settings.Policy                                   `json:"-"`
 	ResolvePolicy func(settings.Overrides) (settings.Policy, error) `json:"-"`
 }
@@ -153,14 +158,13 @@ func (s *Rooms) CreateManagedRoom(ctx context.Context, actor Principal, key stri
 	if err := validateManaged(in, policy); err != nil {
 		return ManagedRoom{}, err
 	}
-	if in.GroupID != nil {
-		if err := s.lockManagedCreationGroup(ctx, tx, actor, *in.GroupID); err != nil {
-			return ManagedRoom{}, err
-		}
+	roomAlias, err := s.reserveManagedAlias(ctx, tx, actor, in)
+	if err != nil {
+		return ManagedRoom{}, err
 	}
 	id := newUUID(now)
 	metadata := RoomMetadata{Title: in.Title, Notes: in.Notes, Version: 1}
-	room := ManagedRoom{RoomMetadata: metadata, ID: id, Alias: "class-" + id, GroupID: in.GroupID, Status: ManagedWaiting, CreatedAt: now, BeginAt: in.BeginAt, EndAt: in.EndAt, TimeLimitMS: in.TimeLimitMS, MaxUsers: in.MaxUsers, EffectivePolicy: settings.ProjectPolicy(policy, true)}
+	room := ManagedRoom{RoomMetadata: metadata, ID: id, Alias: roomAlias, GroupID: in.GroupID, Status: ManagedWaiting, CreatedAt: now, BeginAt: in.BeginAt, EndAt: in.EndAt, TimeLimitMS: in.TimeLimitMS, MaxUsers: in.MaxUsers, EffectivePolicy: settings.ProjectPolicy(policy, true)}
 	room.RoomURL = "/r/" + room.Alias
 	room.Summary.DeadlineAt = in.EndAt
 	room.Summary.SizeBytes = int64(len(in.Content))
@@ -212,9 +216,6 @@ func (s *Rooms) managedPolicy(ctx context.Context, tx *sql.Tx, in ManagedRoomInp
 }
 
 func (s *Rooms) persistManagedRoom(ctx context.Context, tx *sql.Tx, room ManagedRoom, in ManagedRoomInput, policy settings.Policy) error {
-	if err := reserveAlias(ctx, tx, room.Alias); err != nil {
-		return err
-	}
 	// Deliberately discard the random verifier secret: only an explicit reviewer
 	// link issuance can grant access to this room.
 	digest := access.Hash(access.ReviewerSecret(policy.ReviewerSecretLength))
@@ -254,4 +255,56 @@ func canonicalClassroomTime(value *time.Time) *time.Time {
 		return nil
 	}
 	return new(value.UTC().Truncate(time.Microsecond))
+}
+
+// reserveManagedAlias runs after acquiring the group write lock. Existing
+// rooms and previous creation receipts retain their original aliases.
+func (s *Rooms) reserveManagedAlias(ctx context.Context, tx *sql.Tx, actor Principal, in ManagedRoomInput) (string, error) {
+	rules := alias.DefaultRules()
+	if in.AliasRules != nil {
+		rules = *in.AliasRules
+	}
+	generator, err := alias.NewGenerator(rules)
+	if err != nil {
+		return "", fmt.Errorf("generate managed alias: %w", err)
+	}
+	prefix := generator.GenerateWord()
+	if in.GroupID != nil {
+		if err := s.lockManagedCreationGroup(ctx, tx, actor, *in.GroupID); err != nil {
+			return "", err
+		}
+		var saved sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT alias_prefix FROM room_groups WHERE id=$1", *in.GroupID).Scan(&saved); err != nil {
+			return "", fmt.Errorf("read group alias prefix: %w", err)
+		}
+		if saved.Valid {
+			prefix = saved.String
+		} else {
+			if _, err := tx.ExecContext(ctx, "UPDATE room_groups SET alias_prefix=$2 WHERE id=$1", *in.GroupID, prefix); err != nil {
+				return "", fmt.Errorf("assign group alias prefix: %w", err)
+			}
+		}
+	}
+	if len(prefix)+rules.WordCount*minAliasWordWithSeparator > rules.MaxLength {
+		return "", alias.ErrInvalidAlias
+	}
+	attempts := in.AliasAttempts
+	if attempts == 0 {
+		attempts = defaultManagedAliasAttempts
+	}
+	for range attempts {
+		candidate := prefix + "-" + generator.Generate()
+		if _, err := generator.Normalize(candidate); err != nil {
+			continue
+		}
+		err := reserveAlias(ctx, tx, candidate)
+		if errors.Is(err, ErrAliasTaken) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return candidate, nil
+	}
+	return "", ErrAliasTaken
 }
