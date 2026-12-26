@@ -104,3 +104,27 @@ func checkTaskPreviewReviewRoles(t *testing.T, driver string) {
 		t.Fatalf("closed preview %d", got.Code)
 	}
 }
+
+func TestTaskBlocksOrdinaryRoom(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			cfg, db := managementDatabase(t, driver)
+			router := roomRouterForDatabase(t, cfg, db, true)
+			created := browserCall(router, "POST", "/api/v1/rooms", `{"alias":"ordinary-task","display_name":"Reviewer"}`, nil)
+			if created.Code != 201 {
+				t.Fatalf("create ordinary room: %d %s", created.Code, created.Body)
+			}
+			cookie := responseCookie(t, created)
+			base := "/api/v1/rooms/ordinary-task"
+			if got := browserCall(router, "GET", base+"/task-blocks", "", cookie); got.Code != 200 || got.Body.String() != `{"prelude":"","postlude":""}` {
+				t.Fatalf("ordinary blocks: %d %s", got.Code, got.Body)
+			}
+			if got := browserCall(router, "DELETE", base+"/session", "", cookie); got.Code != 204 {
+				t.Fatalf("logout: %d", got.Code)
+			}
+			if got := browserCall(router, "GET", base+"/task-blocks", "", cookie); got.Code != 401 {
+				t.Fatalf("revoked blocks: %d", got.Code)
+			}
+		})
+	}
+}

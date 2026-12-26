@@ -28,7 +28,7 @@ type TaskBlocks struct {
 	Postlude string `json:"postlude"`
 }
 
-func (s *Rooms) previewAuthority(ctx context.Context, tx *sql.Tx, alias, token, grant string, allowClosed bool) (string, error) {
+func (s *Rooms) previewAuthority(ctx context.Context, tx *sql.Tx, alias, token, grant string) (string, error) {
 	var id string
 	if err := tx.QueryRowContext(ctx, "SELECT r.id FROM rooms r JOIN room_extensions e ON e.room_id=r.id WHERE r.alias=$1 AND EXISTS (SELECT 1 FROM management_audit a WHERE a.room_id=r.id AND a.action='room.created')", alias).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -57,7 +57,7 @@ func (s *Rooms) previewAuthority(ctx context.Context, tx *sql.Tx, alias, token, 
 	if err := s.checkExamGroup(ctx, tx, e, now); err != nil {
 		return "", err
 	}
-	if !allowClosed && e.state(now) == ManagedClosed {
+	if e.state(now) == ManagedClosed {
 		return "", access.ErrRoomClosed
 	}
 	return id, nil
@@ -69,7 +69,7 @@ func (s *Rooms) TaskPreview(ctx context.Context, alias, token, grant string) (Ta
 		return TaskPreview{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := s.previewAuthority(ctx, tx, alias, token, grant, false)
+	id, err := s.previewAuthority(ctx, tx, alias, token, grant)
 	if err != nil {
 		return TaskPreview{}, err
 	}
@@ -115,7 +115,7 @@ func (s *Rooms) TaskPreviewFile(ctx context.Context, alias, token, grant, name, 
 		return RoomFileInfo{}, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := s.previewAuthority(ctx, tx, alias, token, grant, false)
+	id, err := s.previewAuthority(ctx, tx, alias, token, grant)
 	if err != nil {
 		return RoomFileInfo{}, nil, err
 	}
@@ -141,10 +141,13 @@ func (s *Rooms) ReviewerTaskBlocks(ctx context.Context, alias, token string) (Ta
 		return TaskBlocks{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := s.previewAuthority(ctx, tx, alias, token, "", true)
+	account, err := s.account(ctx, tx, alias, access.Hash(token))
 	if err != nil {
 		return TaskBlocks{}, err
 	}
-	_, prelude, postlude, err := readPinned(ctx, tx, id)
+	if account.Session.Role != access.Reviewer {
+		return TaskBlocks{}, access.ErrReviewerRequired
+	}
+	_, prelude, postlude, err := readPinned(ctx, tx, account.Room.ID)
 	return TaskBlocks{Prelude: prelude, Postlude: postlude}, err
 }
