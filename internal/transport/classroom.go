@@ -1,8 +1,11 @@
 package transport
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -71,6 +74,22 @@ func (h *managementHTTP) createClassroomGroup(c *gin.Context) {
 }
 
 func (h *managementHTTP) createClassroomRoom(c *gin.Context) {
+	var raw json.RawMessage
+	if !decodeRoomJSONUnicode(c, &raw, false, maxClassroomBody, true) {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		writeAPIError(c, http.StatusBadRequest, invalidRequestCode, "Invalid request fields")
+		return
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	for _, key := range []string{"alias", "display_name", "session_mode"} {
+		if _, ok := fields[key]; ok {
+			h.createRoomGlobal(c)
+			return
+		}
+	}
 	var in storage.ManagedRoomInput
 	if !decodeRoomJSONUnicode(c, &in, false, maxClassroomBody, true) {
 		return

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
@@ -45,4 +46,12 @@ func (s *Service) ManagementReviewerLink(ctx context.Context, id string, p stora
 		return "", "", fmt.Errorf("create management reviewer link: %w", err)
 	}
 	return secret, url, nil
+}
+
+func (s *Service) ExportAsPrincipal(ctx context.Context, id string, principal storage.Principal, raw string, now time.Time) (export.Cut, error) {
+	cut, err := s.repo.ReadExportAsPrincipal(ctx, id, principal, raw, now)
+	if err != nil {
+		return export.Cut{}, fmt.Errorf("export management room: %w", err)
+	}
+	return cut, nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
+	"github.com/AlekseyLobanov/potampad/internal/protection"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 )
 
@@ -41,6 +42,10 @@ func (s *Service) StopRun(ctx context.Context, actor collaboration.Actor, id str
 	return reply, nil
 }
 
-func (s *Service) AllowExecution(actor collaboration.Actor) bool {
-	return s.rate.allow(fmt.Sprintf("execution:%s:%x", actor.Alias, actor.Token), time.Now(), entryRate)
+func (s *Service) AllowExecution(roomID, participantID string, terminal bool) protection.Decision {
+	scope := "execution"
+	if terminal {
+		scope = "execution_terminal"
+	}
+	return s.rate.Allow(scope, roomID+":"+participantID, time.Now())
 }

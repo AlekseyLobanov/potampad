@@ -5,10 +5,10 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
-	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
 )
@@ -20,10 +20,16 @@ const (
 
 func (h *roomHTTP) executionActor(c *gin.Context) (collaboration.Actor, bool) {
 	actor, ok := h.editActor(c, true)
-	if ok && !h.service.AllowExecution(actor) {
-		c.Header("Retry-After", "60")
-		roomError(c, room.ErrRateLimited)
-		ok = false
+	if ok {
+		state, verified := h.readAccount(c)
+		if !verified {
+			return actor, false
+		}
+		terminal := strings.HasSuffix(c.FullPath(), "/finish") || strings.HasSuffix(c.FullPath(), "/stop")
+		if decision := h.service.AllowExecution(state.Room.ID, state.Session.ParticipantID, terminal); !decision.Allowed {
+			roomError(c, decision.Err())
+			ok = false
+		}
 	}
 	return actor, ok
 }

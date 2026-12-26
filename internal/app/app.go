@@ -15,6 +15,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
 	"github.com/AlekseyLobanov/potampad/internal/room"
+	"github.com/AlekseyLobanov/potampad/internal/runtimeconfig"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/gin-gonic/gin"
@@ -36,7 +37,13 @@ const (
 
 func serverComponents() fx.Option {
 	return fx.Options(
-		fx.Provide(newRoomStore, newRoomService, newAdminService, newReadiness, presence.NewService, realtime.NewHub, newExportRouter, newClassroomStager, storage.NewClassroomExports, newHTTPServer),
+		fx.Provide(newRoomStore, newRuntimeProvider,
+			func(cfg config.Config, logger *zap.Logger, store *storage.Rooms, runtime *runtimeconfig.Provider) (*room.Service, error) {
+				return newRoomService(cfg, logger, store, runtime)
+			},
+			func(cfg config.Config, store *storage.Rooms, runtime *runtimeconfig.Provider) *admin.Service {
+				return newAdminService(cfg, store, runtime)
+			}, newReadiness, presence.NewService, realtime.NewHub, newExportRouter, newClassroomStager, storage.NewClassroomExports, newHTTPServer),
 		fx.Invoke(registerHTTP, registerOperations),
 	)
 }
@@ -55,9 +62,17 @@ func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Re
 	return storage.NewReadiness(cfg.Database.Driver, db, logger.Named("database"))
 }
 
-func newRoomService(cfg config.Config, logger *zap.Logger, store *storage.Rooms) (*room.Service, error) {
+func newRuntimeProvider(cfg config.Config, logger *zap.Logger, store *storage.Rooms) *runtimeconfig.Provider {
+	return runtimeconfig.New(cfg, logger, store)
+}
+
+func newRoomService(cfg config.Config, logger *zap.Logger, store *storage.Rooms, providers ...*runtimeconfig.Provider) (*room.Service, error) {
+	var runtime *runtimeconfig.Provider
+	if len(providers) > 0 {
+		runtime = providers[0]
+	}
 	service, err := room.NewService(room.Config{
-		Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings,
+		Runtime: runtime, Alias: cfg.Alias, ResolveSettings: cfg.ResolveSettings,
 	}, logger, store)
 	if err != nil {
 		return nil, fmt.Errorf("initialize room service: %w", err)
@@ -65,8 +80,12 @@ func newRoomService(cfg config.Config, logger *zap.Logger, store *storage.Rooms)
 	return service, nil
 }
 
-func newAdminService(cfg config.Config, store *storage.Rooms) *admin.Service {
-	return admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
+func newAdminService(cfg config.Config, store *storage.Rooms, providers ...*runtimeconfig.Provider) *admin.Service {
+	var runtime *runtimeconfig.Provider
+	if len(providers) > 0 {
+		runtime = providers[0]
+	}
+	return admin.NewService(admin.Config{Runtime: runtime, Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, store)
 }
 
 func newHTTPServer(cfg config.Config, router *gin.Engine, logger *zap.Logger) (*http.Server, error) {
@@ -95,6 +114,7 @@ type serverLifecycle struct {
 	Presence     *presence.Service
 	Hub          *realtime.Hub
 	Server       *http.Server
+	Runtime      *runtimeconfig.Provider
 }
 
 func registerHTTP(p serverLifecycle) {
@@ -107,20 +127,12 @@ func registerHTTP(p serverLifecycle) {
 	deadlinesDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
-		if p.Config.Database.AutoMigrate {
-			database.Info("applying database migrations")
-			if err := storage.Migrate(ctx, p.DB, p.Config.Database.Driver); err != nil {
-				return fmt.Errorf("auto-migrate database: %w", err)
-			}
-			database.Info("database migrations complete")
-		}
-		if err := reconcileDeadlines(ctx, p, database); err != nil {
+		if err := prepareServerStorage(ctx, p, database); err != nil {
 			return err
 		}
-		var listen net.ListenConfig
-		ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
+		ln, err := listenWithRuntime(ctx, p)
 		if err != nil {
-			return fmt.Errorf("listen: %w", err)
+			return err
 		}
 		go sweepRoomDeadlines(retentionCtx, p.Store, p.Hub, p.Logger.Named("room_deadlines"), deadlinesDone)
 		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
@@ -139,6 +151,7 @@ func registerHTTP(p serverLifecycle) {
 	}, OnStop: func(ctx context.Context) error {
 		logger.Info("HTTP shutdown started")
 		stopExportStaging(p.ExportStager, p.Logger)
+		runtimeErr := p.Runtime.Stop(ctx)
 		p.Rooms.StopStreams()
 		stopRetention()
 		close(historyStop)
@@ -159,7 +172,10 @@ func registerHTTP(p serverLifecycle) {
 		case <-ctx.Done():
 		}
 		if err := p.Server.Shutdown(ctx); err != nil {
-			return fmt.Errorf("shutdown HTTP listener: %w", err)
+			return errors.Join(fmt.Errorf("shutdown HTTP listener: %w", err), runtimeErr)
+		}
+		if runtimeErr != nil {
+			return fmt.Errorf("stop runtime settings: %w", runtimeErr)
 		}
 		logger.Info("HTTP shutdown complete")
 		return nil
@@ -262,7 +278,27 @@ func sweepRoomDeadlines(ctx context.Context, store *storage.Rooms, hub *realtime
 	}
 }
 
-func reconcileDeadlines(ctx context.Context, p serverLifecycle, database *zap.Logger) error {
+func listenWithRuntime(ctx context.Context, p serverLifecycle) (net.Listener, error) {
+	var listen net.ListenConfig
+	ln, err := listen.Listen(ctx, "tcp", p.Server.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	if err := p.Runtime.Start(ctx); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("start runtime configuration: %w", err)
+	}
+	return ln, nil
+}
+
+func prepareServerStorage(ctx context.Context, p serverLifecycle, database *zap.Logger) error {
+	if p.Config.Database.AutoMigrate {
+		database.Info("applying database migrations")
+		if err := storage.Migrate(ctx, p.DB, p.Config.Database.Driver); err != nil {
+			return fmt.Errorf("auto-migrate database: %w", err)
+		}
+		database.Info("database migrations complete")
+	}
 	if p.Readiness.Check(ctx) == nil {
 		if _, err := p.Store.ExpireRooms(ctx, time.Now(), p.Hub.Notify); err != nil {
 			database.Warn("room deadline startup reconciliation failed", zap.Error(err))

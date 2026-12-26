@@ -139,3 +139,11 @@ abandoned files. Staging failure disables the capability while existing-room
 flows continue; direct downloads return their canonical error. An interrupted
 response terminates without an error JSON suffix. Do not retry by interpreting a
 prior group list as the archive's finality or cut.
+
+Administrative settings validation uses HTTP 400 and the existing
+`invalid_request` code. `error.details.issues` contains objects with `field`
+(the editable dotted key), `message` and `hint`. Clients should preserve the
+draft and display these next to fields and in a linked summary. No submitted
+values or credentials are included in issues. The editable
+`context_tracking_enabled` boolean applies only to newly created rooms;
+`null` inherits the server configuration like other settings overrides.

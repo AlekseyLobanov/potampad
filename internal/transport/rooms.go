@@ -7,15 +7,18 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
+	"github.com/AlekseyLobanov/potampad/internal/protection"
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
@@ -28,6 +31,9 @@ import (
 const maxRoomBody = 16 << 10
 
 type roomHTTP struct {
+	protection    func() config.Protection
+	pow           *protection.PoW
+	administrator *admin.Service
 	service       *room.Service
 	origin        *url.URL
 	presence      *presence.Service
@@ -36,9 +42,15 @@ type roomHTTP struct {
 	presenceNames presenceNameLocks
 }
 
-func newRoomHTTP(service *room.Service, cfg config.Server) *roomHTTP {
-	origin, _ := url.Parse(cfg.PublicURL)
-	return &roomHTTP{service: service, origin: origin, presence: presence.NewService(), hub: realtime.NewHub()}
+func newRoomHTTP(service *room.Service, cfg config.Config) *roomHTTP {
+	origin, _ := url.Parse(cfg.Server.PublicURL)
+	policy := func() config.Protection {
+		if runtime := service.Runtime(); runtime != nil {
+			return runtime.Protection()
+		}
+		return cfg.Protection
+	}
+	return &roomHTTP{protection: policy, pow: protection.NewPoW(policy, cfg.Protection.PoW.Secret), service: service, origin: origin, presence: presence.NewService(), hub: realtime.NewHub()}
 }
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
@@ -52,12 +64,14 @@ func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodDelete, admissionsPath + "/:participant_id"}:                      h.revokeAdmission,
 		{http.MethodGet, reviewerMetadataPath}:                                        h.getReviewerMetadata,
 		{http.MethodPatch, reviewerMetadataPath}:                                      h.patchReviewerMetadata,
+		{http.MethodPost, roomChallengePath}:                                          h.challenge,
+		{http.MethodPost, challengePath}:                                              h.challenge,
 		{http.MethodPut, "/api/v1/rooms/:alias/execution/settings"}:                   h.setExecution,
 		{http.MethodPost, "/api/v1/rooms/:alias/runs"}:                                h.startRun,
 		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/finish"}:                     h.finishRun,
 		{http.MethodPost, "/api/v1/rooms/:alias/runs/:id/stop"}:                       h.stopRun,
 		{http.MethodPost, "/api/v1/rooms/:alias/sync-metrics"}:                        h.reportSyncMetrics,
-		{http.MethodPost, "/api/v1/rooms"}:                                            h.create,
+		{http.MethodPost, roomsPath}:                                                  h.create,
 		{http.MethodPost, "/api/v1/rooms/:alias/join"}:                                h.join,
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer"}:                            h.exchangeReviewer,
 		{http.MethodPost, "/api/v1/rooms/:alias/reviewer-links"}:                      h.reviewerLink,
@@ -145,6 +159,9 @@ func (h *roomHTTP) create(c *gin.Context) {
 		!h.allowMutation(c, req.SessionMode == bearerMode) {
 		return
 	}
+	if !h.requireProof(c, createAction, "") {
+		return
+	}
 	result, token, err := h.service.Create(c.Request.Context(), req, c.ClientIP())
 	if err != nil {
 		roomError(c, err)
@@ -152,7 +169,7 @@ func (h *roomHTTP) create(c *gin.Context) {
 	}
 	requestLog(c).Named("room").Info("room created", zap.String("room_id", result.Room.ID), zap.String("source", "public"))
 	if req.SessionMode != bearerMode {
-		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt)
 	}
 	writeRoomJSON(c, http.StatusCreated, result)
 }
@@ -182,7 +199,7 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 		return
 	}
 	if token != "" && req.SessionMode != bearerMode {
-		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt, false)
+		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt)
 	}
 	h.examChanged(c.Request.Context(), c.Param("alias"))
 	writeRoomJSON(c, http.StatusOK, result)
@@ -344,6 +361,7 @@ func roomError(c *gin.Context, err error) {
 		return
 	}
 	c.Header("Cache-Control", noStore)
+	setRateRetry(c, err)
 	status, code, message := roomOutcome(err)
 	if status >= http.StatusInternalServerError && c.Request.Context().Err() == nil {
 		fields := append(logging.FailureFields(err), zap.Int("status", status), zap.String("code", code))
@@ -434,4 +452,10 @@ func examOutcome(err error) (int, string, string) {
 		return http.StatusConflict, "window_not_started", "Room has not opened yet"
 	}
 	return 0, "", ""
+}
+
+func setRateRetry(c *gin.Context, err error) {
+	if rate, ok := errors.AsType[protection.RateError](err); ok {
+		c.Header("Retry-After", strconv.FormatInt(protection.RetrySeconds(rate.RetryAfter), 10))
+	}
 }

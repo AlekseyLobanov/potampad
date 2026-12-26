@@ -222,11 +222,20 @@ AND (context_connection_at IS NULL OR context_connection_at<$1)`, s.timestamp(no
 }
 
 func readReviewIntervals(ctx context.Context, tx *sql.Tx, cut historyCut) ([]history.ContextInterval, error) {
+	// Old End Room writes omitted ended_at. A finished server disconnect with
+	// no end can only come from that path: server recoveries always record it.
+	// Its end_seq identifies the whole closure group without reviving earlier
+	// browser intervals whose unknown end came from missed or initial signals.
 	rows, err := tx.QueryContext(ctx, `
-SELECT id,participant_id,display_name,kind,source,observed_at,started_at,
-       CASE WHEN end_seq<=$2 THEN ended_at END,
-       end_seq IS NOT NULL AND end_seq<=$2,start_seq
-FROM review_intervals WHERE room_id=$1 AND start_seq<=$2 ORDER BY start_seq,id`, cut.state.Room.ID, cut.review)
+SELECT i.id,i.client_id,i.participant_id,i.display_name,i.kind,i.source,i.observed_at,i.started_at,
+       CASE WHEN i.end_seq<=$2 THEN COALESCE(i.ended_at,
+           CASE WHEN r.final_event_seq<=$3 AND i.end_seq IN (
+               SELECT end_seq FROM review_intervals WHERE room_id=$1
+               AND kind='room_connection_lost' AND source='server' AND ended_at IS NULL
+           ) THEN r.closed_at END) END,
+       i.end_seq IS NOT NULL AND i.end_seq<=$2,i.start_seq
+FROM review_intervals i JOIN rooms r ON r.id=i.room_id
+WHERE i.room_id=$1 AND i.start_seq<=$2 ORDER BY i.start_seq,i.id`, cut.state.Room.ID, cut.review, cut.event)
 	if err != nil {
 		return nil, fmt.Errorf("read context intervals: %w", err)
 	}
@@ -236,7 +245,7 @@ FROM review_intervals WHERE room_id=$1 AND start_seq<=$2 ORDER BY start_seq,id`,
 		var interval history.ContextInterval
 		var observed timestampValue
 		var start, end *timestampValue
-		if err := rows.Scan(&interval.ID, &interval.Participant, &interval.DisplayName, &interval.Kind, &interval.Source,
+		if err := rows.Scan(&interval.ID, &interval.ClientID, &interval.Participant, &interval.DisplayName, &interval.Kind, &interval.Source,
 			&observed, &start, &end, &interval.Finished, &interval.Seq); err != nil {
 			return nil, fmt.Errorf("scan context interval: %w", err)
 		}
@@ -330,8 +339,8 @@ SELECT EXISTS(SELECT 1 FROM review_intervals WHERE room_id=$1 AND id=$2 AND star
 	return nil
 }
 
-// closeReviewIntervals freezes context at End Room without guessing when a
-// browser signal ended. A pending gap is kept only if it outlasted the grace.
+// closeReviewIntervals ends tracking at End Room. This boundary does not imply
+// that focus or connectivity recovered. Pending gaps shorter than the grace are discarded.
 func (s *Rooms) closeReviewIntervals(ctx context.Context, tx *sql.Tx, roomID string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM review_intervals WHERE room_id=$1 AND start_seq IS NULL AND observed_at>$2`,
@@ -351,8 +360,8 @@ SELECT EXISTS(SELECT 1 FROM review_intervals WHERE room_id=$1 AND end_seq IS NUL
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE review_intervals SET start_seq=COALESCE(start_seq,$1),end_seq=$1 WHERE room_id=$2 AND end_seq IS NULL`,
-		seq, roomID); err != nil {
+UPDATE review_intervals SET start_seq=COALESCE(start_seq,$1),end_seq=$1,ended_at=$2 WHERE room_id=$3 AND end_seq IS NULL`,
+		seq, s.timestamp(now), roomID); err != nil {
 		return fmt.Errorf("freeze context at room closure: %w", err)
 	}
 	return nil

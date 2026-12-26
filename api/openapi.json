@@ -80,15 +80,41 @@
             "$ref": "#/components/responses/Unavailable"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "State/alias conflict or proof_expired. For expired verification obtain a new challenge and resubmit explicitly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "501": {
             "$ref": "#/components/responses/NotImplemented"
+          },
+          "428": {
+            "description": "Verification required (proof_required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/csrf"
+          },
+          {
+            "name": "X-PotamPad-Proof",
+            "in": "header",
+            "description": "Base64 JSON ALTCHA payload, required when server protection is enabled. Single-use and action-scoped. Ordinary room Bearer credentials do not exempt a request.",
+            "schema": {
+              "type": "string",
+              "maxLength": 12288
+            }
           }
         ],
         "requestBody": {
@@ -2072,8 +2098,42 @@
           },
           "501": {
             "$ref": "#/components/responses/NotImplemented"
+          },
+          "428": {
+            "description": "Verification required (proof_required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "State/alias conflict or proof_expired. For expired verification obtain a new challenge and resubmit explicitly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-PotamPad-Proof",
+            "in": "header",
+            "description": "Base64 JSON ALTCHA payload, required when server protection is enabled. Single-use and action-scoped. Ordinary room Bearer credentials do not exempt a request.",
+            "schema": {
+              "type": "string",
+              "maxLength": 12288
+            }
+          }
+        ]
       }
     },
     "/api/v1/admin/session": {
@@ -4877,7 +4937,7 @@
         ]
       },
       "post": {
-        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events. Cached same-key creation responses require current management authority and current group availability. If the group is expired (now >= expires_at) or deleting, matching replay returns 404 room_not_found even before physical cleanup. Changed canonical body remains 409 idempotency_conflict before this availability check. This guard never reruns creation or changes payload, gone, finished_at or the original 24h receipt boundary; physical resource cleanup performs data-free tombstoning.",
+        "description": "All responses use Cache-Control: no-store. Cookie mutations require matching Origin and X-PotamPad-CSRF: 1. API tokens are checked on each request; expires_at is exclusive. Invalid or expired API credentials return 401 with error.code=invalid_token. Authentication failures are limited per source address; successful requests do not consume the failure budget. 429 includes Retry-After in seconds. Title and Notes are private and never enter participant bootstrap, errors, or events. Cached same-key creation responses require current management authority and current group availability. If the group is expired (now >= expires_at) or deleting, matching replay returns 404 room_not_found even before physical cleanup. Changed canonical body remains 409 idempotency_conflict before this availability check. This guard never reruns creation or changes payload, gone, finished_at or the original 24h receipt boundary; physical resource cleanup performs data-free tombstoning. Ordinary room creation is selected by alias, display_name or session_mode; otherwise managed creation applies.",
         "security": [
           {
             "adminCookie": []
@@ -4912,7 +4972,8 @@
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "$ref": "#/components/responses/RateLimited"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
@@ -4930,12 +4991,25 @@
                     "no-store"
                   ]
                 }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Opaque HttpOnly session cookie when cookie mode was requested."
               }
             },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ManagedRoom"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ManagedRoom"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CreateRoomResponse"
+                    }
+                  ]
                 }
               }
             }
@@ -4958,7 +5032,8 @@
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "$ref": "#/components/responses/Conflict"
           }
         },
         "operationId": "createManagedRoom",
@@ -4983,7 +5058,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ManagedRoomCreate"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ManagedRoomCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateRoomRequest"
+                  }
+                ]
               }
             }
           }
@@ -8405,6 +8487,216 @@
           }
         }
       }
+    },
+    "/api/v1/manage/rooms/{id}/history/export": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/managementRoomID"
+        }
+      ],
+      "get": {
+        "operationId": "exportManagementHistory",
+        "summary": "Export room history as an authenticated global principal without proof of work",
+        "security": [
+          {
+            "adminCookie": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Closed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/protection/challenge": {
+      "post": {
+        "operationId": "issueProtectionChallenge",
+        "summary": "Issue an action-scoped ALTCHA v2 challenge or report a verified exemption",
+        "description": "Creation is public. Export requires a room reviewer session; delegated/admin contexts are exempt. Cookie requests require Origin and X-PotamPad-CSRF: 1. No proof or credential belongs in a query string.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "create",
+                      "export"
+                    ]
+                  },
+                  "alias": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current server decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "required"
+                  ],
+                  "properties": {
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "challenge": {
+                      "type": "object",
+                      "description": "Official ALTCHA v2 challenge; expiry in Unix seconds"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/protection/challenge": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/path_alias"
+        }
+      ],
+      "post": {
+        "operationId": "issueRoomExportChallenge",
+        "summary": "Issue an export challenge within the room cookie path",
+        "description": "Creation is public. Export requires a room reviewer session; delegated/admin contexts are exempt. Cookie requests require Origin and X-PotamPad-CSRF: 1. No proof or credential belongs in a query string.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "export"
+                    ]
+                  },
+                  "alias": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current server decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "required"
+                  ],
+                  "properties": {
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "challenge": {
+                      "type": "object",
+                      "description": "Official ALTCHA v2 challenge; expiry in Unix seconds"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8837,7 +9129,16 @@
               },
               "details": {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "properties": {
+                  "issues": {
+                    "type": "array",
+                    "description": "Field-level administrator settings validation and recovery guidance.",
+                    "items": {
+                      "$ref": "#/components/schemas/SettingsValidationIssue"
+                    }
+                  }
+                }
               }
             },
             "required": [
@@ -9450,13 +9751,21 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "refresh_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "default": 5000
           }
         },
         "additionalProperties": false,
         "required": [
           "snapshot_every_revisions",
           "group_pause_ms",
-          "group_max_age_ms"
+          "group_max_age_ms",
+          "refresh_interval_ms"
         ]
       },
       "AnalyticsSettings": {
@@ -11520,10 +11829,205 @@
             "maximum": 5,
             "default": 2,
             "nullable": true
+          },
+          "protection.tracker_capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.idle_ttl": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 86400000,
+            "nullable": true
+          },
+          "protection.coarse_multiplier": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "nullable": true
+          },
+          "protection.pow.create_enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "protection.pow.export_enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "protection.pow.create_cost": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.pow.export_cost": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.pow.ttl": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "nullable": true
+          },
+          "protection.pow.max_concurrent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "nullable": true
+          },
+          "protection.limits.create.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.create.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.join.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.join.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.reviewer.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.reviewer.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.reviewer_link.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.reviewer_link.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.admin_login.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.admin_login.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.api_auth.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.api_auth.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.telemetry.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.telemetry.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.execution.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.execution.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.execution_terminal.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.execution_terminal.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.challenge.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.challenge.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "protection.limits.verify.per_minute": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000,
+            "nullable": true
+          },
+          "protection.limits.verify.burst": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "context_tracking_enabled": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Default for new rooms; null inherits TOML/environment."
+          },
+          "room_defaults.history.refresh_interval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "nullable": true,
+            "default": 5000
           }
         },
         "additionalProperties": false,
-        "description": "Dotted TOML field names. Null resets to the lower layer. Duration overrides use milliseconds."
+        "description": "Dotted TOML field names. Null resets to the lower layer. Duration overrides use milliseconds. Global protection options apply server-wide; signing secrets and refresh scheduling are not editable."
       },
       "AdminSettings": {
         "type": "object",
@@ -11729,6 +12233,168 @@
                 "minimum": 0,
                 "maximum": 5,
                 "default": 2
+              },
+              "protection.tracker_capacity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "protection.idle_ttl": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 86400000
+              },
+              "protection.coarse_multiplier": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "protection.pow.create_enabled": {
+                "type": "boolean"
+              },
+              "protection.pow.export_enabled": {
+                "type": "boolean"
+              },
+              "protection.pow.create_cost": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "protection.pow.export_cost": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "protection.pow.ttl": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 600000
+              },
+              "protection.pow.max_concurrent": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 128
+              },
+              "protection.limits.create.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.create.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.join.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.join.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.reviewer.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.reviewer.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.reviewer_link.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.reviewer_link.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.admin_login.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.admin_login.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.api_auth.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.api_auth.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.telemetry.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.telemetry.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.execution.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.execution.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.execution_terminal.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.execution_terminal.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.challenge.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.challenge.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "protection.limits.verify.per_minute": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              },
+              "protection.limits.verify.burst": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "context_tracking_enabled": {
+                "type": "boolean",
+                "description": "Track ordinary participants in newly created rooms. Existing rooms retain their saved policy."
+              },
+              "room_defaults.history.refresh_interval": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "default": 5000
               }
             },
             "additionalProperties": false,
@@ -11761,7 +12427,9 @@
               "room_defaults.presence.cursor_idle_timeout",
               "code_execution.preload_mode",
               "code_execution.preload_timeout",
-              "code_execution.preload_retries"
+              "code_execution.preload_retries",
+              "context_tracking_enabled",
+              "room_defaults.history.refresh_interval"
             ]
           },
           "base_values": {
@@ -11790,6 +12458,14 @@
                 "admin"
               ]
             }
+          },
+          "active_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activation_pending": {
+            "type": "boolean",
+            "description": "Persisted revision has not yet been applied by the runtime settings provider."
           }
         },
         "additionalProperties": false,
@@ -12653,7 +13329,8 @@
           "ended_at": {
             "type": "string",
             "format": "date-time",
-            "nullable": true
+            "nullable": true,
+            "description": "End of the tracked interval. End Room closes ongoing tracking at room.closed_at; this does not imply focus or connectivity recovered."
           },
           "finished": {
             "type": "boolean"
@@ -12661,6 +13338,10 @@
           "review_seq": {
             "type": "integer",
             "minimum": 0
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Sync instance observed by this interval. Different tabs have independent context."
           }
         },
         "required": [
@@ -12673,7 +13354,8 @@
           "started_at",
           "ended_at",
           "finished",
-          "review_seq"
+          "review_seq",
+          "client_id"
         ]
       },
       "ReviewData": {
@@ -14058,6 +14740,26 @@
             "nullable": true
           }
         }
+      },
+      "SettingsValidationIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "message",
+          "hint"
+        ]
       }
     }
   }

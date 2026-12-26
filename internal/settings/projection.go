@@ -32,7 +32,12 @@ func ProjectPolicy(p Policy, canReview bool) map[string]any {
 		result["code_execution"] = p.CodeExecution.project()
 	}
 	if canReview {
+		refresh := p.History.RefreshInterval
+		if refresh == 0 {
+			refresh = defaultHistoryRefreshInterval // Saved policies can predate configurable refresh.
+		}
 		result["history"] = map[string]int64{
+			"refresh_interval_ms":      refresh.Milliseconds(),
 			"snapshot_every_revisions": int64(p.History.SnapshotEveryRevisions),
 			"group_pause_ms":           p.History.GroupPause.Milliseconds(),
 			"group_max_age_ms":         p.History.GroupMaxAge.Milliseconds(),

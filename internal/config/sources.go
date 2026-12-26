@@ -151,7 +151,7 @@ func parseDuration(raw string) (time.Duration, error) {
 
 func secretField(key string) bool {
 	switch key {
-	case "database.dsn", "database.dsn_file", "admin.token", "admin.token_file":
+	case "database.dsn", "database.dsn_file", "admin.token", "admin.token_file", "protection.pow.secret", "protection.pow.secret_file":
 		return true
 	default:
 		return false

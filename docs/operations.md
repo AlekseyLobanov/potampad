@@ -124,3 +124,19 @@ runs in temporary directories. PostgreSQL contract tests write synthetic
 rooms, so use a separate test database. CI configures its own PostgreSQL
 service and requires the DSN. The restart and restore test creates and
 removes two temporary databases, so provision the test role with `CREATEDB`.
+
+## Participant context defaults and verification prerequisites
+
+`context_tracking_enabled` may be set through TOML, environment, or the
+administration settings page. A stored administrative override takes precedence;
+resetting it inherits configuration. Changing it only affects newly created
+rooms. Ordinary participants report page visibility and focus when enabled;
+reviewers are excluded. Server-observed connection gaps shorter than two
+seconds are filtered.
+
+To require creation/export verification, configure `protection.pow.secret_file`
+on the server first and restart the backend, then enable the appropriate
+verification switch in administration. This secret is deployment-only and is
+never returned or accepted by the settings API. A missing secret produces a
+field-level validation error with recovery instructions; the patch is rejected
+without partially changing other settings.

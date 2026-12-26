@@ -14,6 +14,9 @@ func (h *roomHTTP) exportHistory(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !h.requireProof(c, exportAction, c.Param("alias")) {
+		return
+	}
 	if h.metrics != nil {
 		started := time.Now()
 		defer h.metrics.export.observe(started)
@@ -23,10 +26,14 @@ func (h *roomHTTP) exportHistory(c *gin.Context) {
 		roomError(c, err)
 		return
 	}
+	h.writeHistoryExport(c, cut)
+}
+
+func (h *roomHTTP) writeHistoryExport(c *gin.Context, cut export.Cut) {
 	c.Header("Content-Type", "application/json")
 	c.Header("Cache-Control", noStore)
 	c.Header("Content-Disposition", "attachment; filename=potampad-history.json")
-	logger := requestLog(c).Named("export").With(zap.String("room_id", cut.RoomID))
+	logger := requestLog(c).Named(exportAction).With(zap.String("room_id", cut.RoomID))
 	logger.Info("history export started", zap.Int64("revision", cut.Boundary.Revision), zap.Int64("event_seq", cut.Boundary.EventSeq))
 	c.Status(http.StatusOK)
 	if err := export.Write(c.Request.Context(), c.Writer, cut); err != nil {

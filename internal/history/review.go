@@ -39,6 +39,7 @@ type ContextSignal struct {
 }
 
 type ContextInterval struct {
+	ClientID    string     `json:"client_id"`
 	ID          string     `json:"id"`
 	Participant string     `json:"participant_id"`
 	DisplayName string     `json:"display_name"`
