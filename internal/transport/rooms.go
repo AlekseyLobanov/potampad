@@ -55,6 +55,9 @@ func newRoomHTTP(service *room.Service, cfg config.Config) *roomHTTP {
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
 	return map[route]gin.HandlerFunc{
+		{http.MethodPost, taskPreviewPath}:                                            h.taskPreview,
+		{http.MethodPost, taskPreviewPath + "/files/:filename"}:                       h.taskPreviewFile,
+		{http.MethodGet, taskBlocksPath}:                                              h.reviewerTaskBlocks,
 		{http.MethodGet, roomFilesPath}:                                               h.listRoomFiles,
 		{http.MethodGet, roomFilesPath + "/:filename"}:                                h.getRoomFile,
 		{http.MethodGet, executionPreparationPath}:                                    h.executionPreparation,

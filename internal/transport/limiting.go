@@ -20,7 +20,7 @@ func (h *roomHTTP) admissionMiddleware(c *gin.Context) {
 		scope = createAction
 	case strings.HasSuffix(path, "/join"):
 		scope = "join"
-	case strings.HasSuffix(path, "/reviewer"):
+	case reviewerAdmissionPath(path):
 		scope = "reviewer"
 	case strings.HasSuffix(path, "/reviewer-links"):
 		scope = "reviewer_link"
@@ -43,4 +43,8 @@ func (h *roomHTTP) admissionMiddleware(c *gin.Context) {
 		}
 	}
 	c.Next()
+}
+
+func reviewerAdmissionPath(path string) bool {
+	return strings.HasSuffix(path, "/reviewer") || path == taskPreviewPath || path == taskPreviewPath+"/files/:filename"
 }

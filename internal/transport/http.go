@@ -203,6 +203,9 @@ type route struct{ method, path string }
 
 func plannedRoutes() []route {
 	return []route{
+		{http.MethodPost, taskPreviewPath},
+		{http.MethodPost, taskPreviewPath + "/files/:filename"},
+		{http.MethodGet, taskBlocksPath},
 		{http.MethodGet, managementPath + "/groups/:id/artifacts.zip"},
 		{http.MethodGet, managementPath + "/rooms/:id/artifacts/:kind"},
 		{http.MethodPost, managementGroupsPath + "/:id/actions"},

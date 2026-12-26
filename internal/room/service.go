@@ -34,6 +34,9 @@ const maxNameLength = 40
 const bearerSession = "bearer"
 
 type repository interface {
+	TaskPreview(context.Context, string, string, string) (storage.TaskPreview, error)
+	TaskPreviewFile(context.Context, string, string, string, string, string, string) (storage.RoomFileInfo, []byte, error)
+	ReviewerTaskBlocks(context.Context, string, string) (storage.TaskBlocks, error)
 	RoomFiles(context.Context, collaboration.Actor) ([]storage.RoomFileInfo, error)
 	RoomFile(context.Context, collaboration.Actor, string) (storage.RoomFileInfo, []byte, error)
 	ExecutionPreparation(context.Context, collaboration.Actor) (storage.ExecutionPreparation, error)

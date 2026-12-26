@@ -8747,6 +8747,242 @@
           }
         }
       }
+    },
+    "/api/v1/rooms/{alias}/task-preview": {
+      "post": {
+        "summary": "Read initial task for local reviewer testing",
+        "description": "Read-only, no session creation, admission, timer, history, file freeze or run registration. Cache-Control: no-store. Origin and CSRF required for cookie requests.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "grant": {
+                    "type": "string",
+                    "description": "Reviewer grant in body, optional for full reviewer session."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "document": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "language": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "enum": [
+                            0
+                          ]
+                        },
+                        "event_seq": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "runtime": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "policy": {
+                      "type": "object"
+                    },
+                    "prelude": {
+                      "type": "string"
+                    },
+                    "postlude": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "execution_enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid reviewer grant or session"
+          },
+          "403": {
+            "description": "Full reviewer required or invalid Origin"
+          },
+          "404": {
+            "description": "Room or file unavailable"
+          },
+          "409": {
+            "description": "Task snapshot changed"
+          },
+          "410": {
+            "description": "Room closed"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/task-preview/files/{filename}": {
+      "post": {
+        "summary": "Read a file from the preview manifest",
+        "description": "Read-only, no session creation, admission, timer, history, file freeze or run registration. Cache-Control: no-store. Origin and CSRF required for cookie requests.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "grant": {
+                    "type": "string",
+                    "description": "Reviewer grant in body, optional for full reviewer session."
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "sha256"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized read",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid reviewer grant or session"
+          },
+          "403": {
+            "description": "Full reviewer required or invalid Origin"
+          },
+          "404": {
+            "description": "Room or file unavailable"
+          },
+          "409": {
+            "description": "Task snapshot changed"
+          },
+          "410": {
+            "description": "Room closed"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{alias}/task-blocks": {
+      "get": {
+        "summary": "Read private Python blocks as a full reviewer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/path_alias"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private code blocks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "prelude": {
+                      "type": "string"
+                    },
+                    "postlude": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid reviewer grant or session"
+          },
+          "403": {
+            "description": "Full reviewer required or invalid Origin"
+          },
+          "404": {
+            "description": "Room or file unavailable"
+          },
+          "409": {
+            "description": "Task snapshot changed"
+          },
+          "410": {
+            "description": "Room closed"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
     }
   },
   "components": {
