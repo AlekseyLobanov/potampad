@@ -4706,6 +4706,31 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "status",
+                "activity"
+              ]
+            },
+            "description": "Sort across the entire filtered selection before pagination. Activity is last edit time, missing values last. Title falls back to alias."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "description": "Required with sort. The cursor is bound to the sorting mode."
           }
         ]
       }
@@ -4933,6 +4958,31 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "status",
+                "activity"
+              ]
+            },
+            "description": "Sort across the entire filtered selection before pagination. Activity is last edit time, missing values last. Title falls back to alias."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "description": "Required with sort. The cursor is bound to the sorting mode."
           }
         ]
       },

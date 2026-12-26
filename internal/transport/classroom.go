@@ -156,7 +156,7 @@ func classroomPage(c *gin.Context) (storage.ClassroomPage, bool) {
 		writeAPIError(c, http.StatusBadRequest, "invalid_request", "Invalid page limit")
 		return storage.ClassroomPage{}, false
 	}
-	return storage.ClassroomPage{Limit: limit + 1, Cursor: c.Query("cursor"), GroupID: c.Param("id"), Status: c.Query("status"), Alias: c.Query("alias")}, true
+	return storage.ClassroomPage{Limit: limit + 1, Cursor: c.Query("cursor"), GroupID: c.Param("id"), Status: c.Query("status"), Alias: c.Query("alias"), Sort: c.Query("sort"), Direction: c.Query("direction")}, true
 }
 
 func (h *managementHTTP) listClassroomGroups(c *gin.Context) {
@@ -195,7 +195,7 @@ func (h *managementHTTP) listClassroomRooms(c *gin.Context) {
 	var next *string
 	if len(rooms) == page.Limit {
 		last := rooms[len(rooms)-2]
-		cursor := storage.ClassroomCursor(last.CreatedAt, last.ID)
+		cursor := storage.ManagedRoomCursor(page, last)
 		next = &cursor
 		rooms = rooms[:len(rooms)-1]
 	}

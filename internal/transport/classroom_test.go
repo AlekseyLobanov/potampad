@@ -2,12 +2,15 @@ package transport
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"go.uber.org/zap"
 )
 
 func TestClassroomManagementHTTP(t *testing.T) {
@@ -175,4 +178,38 @@ func checkClassroomMalformedPatchUUID(t *testing.T, driver, resource string) {
 		t.Fatal(err)
 	}
 	call("PATCH", "/api/v1/manage/"+resource+"/bad-id", `{"expected_version":1,"notes":"private"}`, token.Secret, nil, false, 404)
+}
+
+func TestClassroomRoomSort(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			cfg, db := managementDatabase(t, driver)
+			router := roomRouterForDatabase(t, cfg, db, true)
+			call := managementCallerFor(t, router)
+			admin := responseCookie(t, call("POST", adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, "", nil, true, 200))
+			store := storage.NewRooms(driver, zap.NewNop(), db)
+			actor := storage.Principal{Kind: storage.PrincipalAdmin}
+			group, err := store.CreateRoomGroup(t.Context(), actor, "019b3f00-0000-7000-8000-000000000001", storage.GroupInput{Title: "Sort"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, title := range []string{"B", "A"} {
+				_, err := store.CreateManagedRoom(t.Context(), actor, fmt.Sprintf("019b3f00-0000-7000-8000-%012d", i+2), storage.ManagedRoomInput{GroupID: &group.ID, Title: title, Policy: settings.DefaultPolicy()})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := managementGroupsPath + "/" + group.ID + "/rooms"
+			got := call("GET", path+"?sort=title&direction=asc&limit=1", "", "", admin, true, 200)
+			var page struct {
+				Items []storage.ManagedRoom `json:"items"`
+				Next  string                `json:"next_cursor"`
+			}
+			if err := json.Unmarshal(got.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0].Title != "A" || page.Next == "" {
+				t.Fatalf("page %s %v", got.Body, err)
+			}
+			call("GET", path+"?sort=status&direction=asc&cursor="+page.Next, "", "", admin, true, 400)
+			call("GET", managementRoomsPath+"?sort=title&direction=desc", "", "", admin, true, 200)
+		})
+	}
 }

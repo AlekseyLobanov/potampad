@@ -527,3 +527,128 @@ func TestClassroomAliasReserved(t *testing.T) {
 		})
 	}
 }
+
+func TestClassroomRoomSort(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) { checkClassroomRoomSort(t, driver) })
+	}
+}
+
+func checkClassroomRoomSort(t *testing.T, driver string) {
+	t.Helper()
+	db := openRoomContractDB(t, driver)
+	store := NewRooms(driver, zap.NewNop(), db)
+	actor := Principal{Kind: PrincipalAdmin}
+	group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Sort"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 51 {
+		title := "same"
+		if i == 50 {
+			title = "AAA"
+		}
+		if _, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), ManagedRoomInput{GroupID: &group.ID, Title: title, Policy: settings.DefaultPolicy()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, direction := range []string{"asc", "desc"} {
+		p := ClassroomPage{Limit: 50, GroupID: group.ID, Sort: "title", Direction: direction}
+		first, err := store.ListManagedRooms(t.Context(), p)
+		if err != nil || len(first) != 50 {
+			t.Fatalf("first page: %d %v", len(first), err)
+		}
+		if direction == "asc" && first[0].Title != "AAA" || direction == "desc" && first[0].Title != "same" {
+			t.Fatal("incorrect title order")
+		}
+		p.Cursor = ManagedRoomCursor(p, first[len(first)-1])
+		second, err := store.ListManagedRooms(t.Context(), p)
+		if err != nil || len(second) != 1 {
+			t.Fatalf("second page: %d %v", len(second), err)
+		}
+		for _, r := range first {
+			if r.ID == second[0].ID {
+				t.Fatal("duplicate room")
+			}
+		}
+		p.Sort = "activity"
+		if _, err := store.ListManagedRooms(t.Context(), p); !errors.Is(err, collaboration.ErrInvalidCursor) {
+			t.Fatalf("stale cursor: %v", err)
+		}
+	}
+}
+
+func TestClassroomRoomSortActivityStatus(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) { checkClassroomRoomSortActivityStatus(t, driver) })
+	}
+}
+
+func checkClassroomRoomSortActivityStatus(t *testing.T, driver string) {
+	t.Helper()
+	db := openRoomContractDB(t, driver)
+	store := NewRooms(driver, zap.NewNop(), db)
+	actor := Principal{Kind: PrincipalAdmin}
+	group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Activity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin, end := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+	inputs := []ManagedRoomInput{
+		{GroupID: &group.ID, Policy: settings.DefaultPolicy(), BeginAt: &begin, EndAt: &end},
+		{GroupID: &group.ID, Policy: settings.DefaultPolicy()},
+		{GroupID: &group.ID, Policy: settings.DefaultPolicy()},
+	}
+	rooms := make([]ManagedRoom, 0, len(inputs))
+	for _, in := range inputs {
+		room, err := store.CreateManagedRoom(t.Context(), actor, newUUID(time.Now()), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rooms = append(rooms, room)
+	}
+	join := seatJoin(rooms[2], "sort student")
+	if _, err := store.Join(t.Context(), join); err != nil {
+		t.Fatal(err)
+	}
+	_, client, err := store.BootstrapVersion(t.Context(), join.Alias, join.Token, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := editRequest(client, `[[0,"edited"]]`)
+	req.ProtocolVersion = 3
+	if _, err := collaboration.NewService(store).PushBatch(t.Context(), collaboration.Actor{Alias: join.Alias, Token: join.Token}, req); err != nil {
+		t.Fatal(err)
+	}
+	checkActivityStatusPages(t, store, group.ID, rooms)
+}
+
+func checkActivityStatusPages(t *testing.T, store *Rooms, groupID string, rooms []ManagedRoom) {
+	t.Helper()
+	for _, direction := range []string{"asc", "desc"} {
+		for _, sort := range []string{"activity", "status"} {
+			page := ClassroomPage{GroupID: groupID, Limit: 1, Sort: sort, Direction: direction}
+			first, err := store.ListManagedRooms(t.Context(), page)
+			if err != nil || len(first) != 1 {
+				t.Fatalf("first %v %v", first, err)
+			}
+			want := rooms[2].ID
+			if sort == "status" && direction == "asc" {
+				want = rooms[0].ID
+			}
+			if first[0].ID != want {
+				t.Fatalf("%s %s first got %s want %s", sort, direction, first[0].ID, want)
+			}
+			page.Cursor = ManagedRoomCursor(page, first[0])
+			second, err := store.ListManagedRooms(t.Context(), page)
+			if err != nil || len(second) != 1 || second[0].ID == first[0].ID {
+				t.Fatalf("second %v %v", second, err)
+			}
+			page.Cursor = ManagedRoomCursor(page, second[0])
+			third, err := store.ListManagedRooms(t.Context(), page)
+			if err != nil || len(third) != 1 || third[0].ID == first[0].ID || third[0].ID == second[0].ID {
+				t.Fatalf("third %v %v", third, err)
+			}
+		}
+	}
+}
