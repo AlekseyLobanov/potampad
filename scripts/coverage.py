@@ -30,23 +30,29 @@ def parse_profile(text: str) -> dict[str, Coverage]:
     if not lines or lines[0] not in {"mode: set", "mode: count", "mode: atomic"}:
         raise ValueError("missing or invalid Go coverage header")
     result: dict[str, Coverage] = {}
-    seen: set[str] = set()
+    samples: dict[str, tuple[str, int, int]] = {}
     for number, line in enumerate(lines[1:], 2):
         match = BLOCK.fullmatch(line)
         if match is None:
             raise ValueError(f"invalid coverage block on line {number}: {line!r}")
         filename, statements, count = match.groups()
         block = line.rsplit(" ", 2)[0]
-        if block in seen:
-            raise ValueError(f"duplicate coverage block on line {number}")
-        seen.add(block)
+        weight, executions = int(statements), int(count)
+        if block in samples:
+            _, previous_weight, previous_count = samples[block]
+            if weight != previous_weight:
+                raise ValueError(f"conflicting statement count on line {number}")
+            # Match go tool cover: one statement denominator per location,
+            # even when separate instrumented test binaries emit that location.
+            executions = previous_count | executions if lines[0] == "mode: set" else previous_count + executions
+        samples[block] = (filename, weight, executions)
+    for filename, weight, executions in samples.values():
         package, separator, _ = filename.rpartition("/")
         if not separator:
             raise ValueError(f"missing package in {filename!r}")
-        weight = int(statements)
         coverage = result.setdefault(package, Coverage())
         coverage.total += weight
-        if int(count) > 0:
+        if executions > 0:
             coverage.covered += weight
     return result
 
