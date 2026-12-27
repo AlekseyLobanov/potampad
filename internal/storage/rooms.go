@@ -35,6 +35,7 @@ type Rooms struct {
 	logger              *zap.Logger
 	db                  *sql.DB
 	snapshotCompression SnapshotCompression
+	metricsObserver     func(string, time.Duration, error)
 }
 
 func NewRooms(driver string, logger *zap.Logger, db *sql.DB, registries ...*webui.RuntimeRegistry) *Rooms {
@@ -82,7 +83,8 @@ func (s *Rooms) AliasReserved(ctx context.Context, alias string) (bool, error) {
 
 // Create stores the alias reservation, complete policy snapshot, creator
 // access, initial head, and creation event atomically.
-func (s *Rooms) Create(ctx context.Context, in CreateInput) (Room, error) {
+func (s *Rooms) Create(ctx context.Context, in CreateInput) (_ Room, metricsErr error) {
+	defer s.observeStorage("create", time.Now(), &metricsErr)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	room := Room{
 		ID: newUUID(now), Alias: in.Alias, Status: access.OpenStatus, ReviewerID: newUUID(now), SessionID: newUUID(now),

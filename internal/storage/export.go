@@ -17,7 +17,10 @@ import (
 
 const exportPageSize = 100
 
-func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (export.Cut, error) {
+func (s *Rooms) ReadExport(ctx context.Context, actor collaboration.Actor) (_ export.Cut, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("export", time.Now(), &metricsErr)
+	}
 	tx, err := s.beginRead(ctx)
 	if err != nil {
 		return export.Cut{}, err

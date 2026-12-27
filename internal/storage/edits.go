@@ -16,7 +16,10 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/history"
 )
 
-func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (collaboration.BatchResult, error) {
+func (s *Rooms) CommitBatch(ctx context.Context, actor collaboration.Actor, batch collaboration.Batch) (_ collaboration.BatchResult, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("write", time.Now(), &metricsErr)
+	}
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return collaboration.BatchResult{}, err

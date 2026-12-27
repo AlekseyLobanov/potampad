@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/admin"
+	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
@@ -26,7 +27,8 @@ const (
 
 type adminHTTP struct {
 	*roomHTTP
-	admin *admin.Service
+	admin         *admin.Service
+	metricsConfig config.Metrics
 }
 
 func (h *adminHTTP) handlers() map[route]gin.HandlerFunc {
@@ -34,6 +36,8 @@ func (h *adminHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPost, adminSessionPath}:               h.login,
 		{http.MethodGet, adminSessionPath}:                h.getSession,
 		{http.MethodDelete, adminSessionPath}:             h.logout,
+		{http.MethodGet, adminMetricsPath}:                h.getMetrics,
+		{http.MethodGet, adminMetricsHistoryPath}:         h.getMetricsHistory,
 		{http.MethodGet, adminSettingsPath}:               h.getSettings,
 		{http.MethodPatch, adminSettingsPath}:             h.patchSettings,
 		{http.MethodGet, adminRoomsPath}:                  h.listRooms,

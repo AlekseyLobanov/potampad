@@ -87,6 +87,12 @@ inactivity = "120s"
 enabled = true
 path = "/metrics"
 
+[metrics.history]
+enabled = true
+sample_interval = "5s"
+retention = "6h"
+max_memory = "3MB"
+
 [code_execution]
 preload_mode = "lazy"
 preload_timeout = "300s"

@@ -77,7 +77,55 @@ reach the configured scrape path. The default is `/metrics`. To configure
 another static path, set `metrics.path` in TOML or use
 `POTAMPAD_METRICS_PATH` when the TOML value is absent. API, health and UI
 paths are reserved. Configure the scraper and proxy with the same path.
-Set `metrics.enabled = false` to disable both scraping and browser reporting.
+Set `metrics.enabled = false` to disable scraping, browser reporting and the
+embedded dashboard's metric collection. The Administration Info tab remains
+available and displays collection status.
+
+The exporter is also the source of the embedded dashboard. History is collected
+once per interval in the backend process and is available to authenticated
+administrators independently of open browser tabs. Configure the history at
+startup:
+
+```toml
+[metrics.history]
+enabled = true
+sample_interval = "5s"
+retention = "6h"
+max_memory = "3MB"
+```
+
+The corresponding environment variables are `POTAMPAD_METRICS_HISTORY_ENABLED`,
+`POTAMPAD_METRICS_HISTORY_SAMPLE_INTERVAL`,
+`POTAMPAD_METRICS_HISTORY_RETENTION`, and `POTAMPAD_METRICS_HISTORY_MAX_MEMORY`.
+Memory size strings accept decimal and binary units, including `KB`, `MB`,
+`GB`, `KiB`, `MiB`, and `GiB`. History evicts older snapshots once either the
+age or retained numeric buffer memory limit is reached. The exporter catalogue
+is shared with current metrics and has bounded labels. All history is lost on
+process restart. `metrics.history.enabled = false` disables history while
+retaining scrape and current values. Restart the backend to change these
+settings. The read-only configuration appears in Administration Settings.
+
+The dashboard exposes process uptime, CPU time, resident memory, Go heap,
+goroutines and GC; CPU percentage refers to a single core. Local disk space
+is measured for the application data volume. These are process and local
+filesystem observations. The database readiness probe is cached, and database
+size is measured once per five minutes. SQLite reads the main and WAL file
+sizes; PostgreSQL calls `pg_database_size(current_database())` with a bounded
+execution timeout. The last successful measurement timestamp indicates freshness.
+The connection pool includes open, idle, in-use, max and wait statistics.
+Storage operation counters and histograms measure complete operations (write,
+read, bootstrap, history, export, create and join), including transaction
+cleanup, with bounded success/rejected/error outcomes.
+
+HTTP counters use fixed route groups and status classes. Ordinary request
+latency excludes established WebSocket and SSE stream lifetimes; their
+handshake is counted when opened. Active streams and payload byte counts
+are emitted by transport. HTTP byte totals measure actual body bytes read
+and written, WebSocket byte totals measure message payloads and SSE byte totals
+measure serialized events and heartbeats. They exclude transport framing and
+TLS/TCP overhead; SSE/WS payloads are counted once. Rates are calculated from
+counter deltas. Presence counts live clients and participants deduplicated
+within each room, without collecting identifying labels.
 
 `potampad_batches_total` distinguishes `committed`, `duplicate` and
 `rejected` outcomes. Rejections carry a bounded `reason` label. The batch

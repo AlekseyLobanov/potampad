@@ -79,6 +79,9 @@ type streamMetrics struct {
 }
 
 type serviceMetrics struct {
+	extra                            *monitoringMetrics
+	history                          *metricsHistory
+	catalog                          *metricCatalog
 	settings                         interface{ WriteMetrics(*strings.Builder) }
 	hub                              *realtime.Hub
 	dbStats                          func() sql.DBStats
@@ -100,7 +103,7 @@ func newServiceMetrics(hub *realtime.Hub, stats func() sql.DBStats, driver strin
 		"room_not_found", "session_required", "invalid_reviewer_secret", "reviewer_required", "room_closed",
 		"client_forbidden", "storage_unavailable", "internal_error",
 	}
-	m := &serviceMetrics{hub: hub, dbStats: stats, driver: driver, batches: make(map[string]*atomic.Uint64)}
+	m := &serviceMetrics{hub: hub, dbStats: stats, driver: driver, batches: make(map[string]*atomic.Uint64), catalog: newMetricCatalog()}
 	for _, transport := range []string{transportHTTP, transportWS} {
 		for _, outcome := range []string{"committed", "duplicate"} {
 			m.batches[batchLabels(transport, outcome, "")] = &atomic.Uint64{}
@@ -170,7 +173,7 @@ func (m *serviceMetrics) stream(transport string, replayed bool, started time.Ti
 	return stream
 }
 
-func (m *serviceMetrics) serve(c *gin.Context) {
+func (m *serviceMetrics) exposition() string {
 	var out strings.Builder
 	if m.settings != nil {
 		m.settings.WriteMetrics(&out)
@@ -201,8 +204,15 @@ func (m *serviceMetrics) serve(c *gin.Context) {
 		writeScalar(&out, "potampad_db_pool_wait_total", "counter", labels, stats.WaitCount)
 		writeScalar(&out, "potampad_db_pool_wait_seconds_total", "counter", labels, stats.WaitDuration.Seconds())
 	}
+	if m.extra != nil {
+		m.extra.write(&out)
+	}
+	return out.String()
+}
+
+func (m *serviceMetrics) serve(c *gin.Context) {
 	c.Header("Cache-Control", noStore)
-	c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(out.String()))
+	c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(m.exposition()))
 }
 
 func writeScalar(out *strings.Builder, name, kind, labels string, value any) {

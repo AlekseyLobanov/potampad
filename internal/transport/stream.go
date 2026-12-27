@@ -27,6 +27,7 @@ type eventStream struct {
 	response http.ResponseWriter
 	control  *http.ResponseController
 	logger   *zap.Logger
+	traffic  *trafficObservations
 }
 
 func newEventStream(response gin.ResponseWriter, logger *zap.Logger) eventStream {
@@ -85,6 +86,8 @@ func (h *roomHTTP) events(c *gin.Context) {
 	c.Header("Cache-Control", noStore)
 	c.Header("X-Accel-Buffering", "no")
 	stream := newEventStream(c.Writer, logger)
+	stream.traffic = h.metrics.openTraffic(c, networkSSE, http.StatusOK)
+	defer stream.traffic.close()
 	if !stream.write("bootstrap", ": connected\n\n") || !sendPage(c.Request.Context(), stream, first) {
 		return
 	}
@@ -256,6 +259,7 @@ func (s eventStream) heartbeat(_ context.Context) bool {
 func (s eventStream) send(_ context.Context, kind, id string, value any) bool {
 	data, err := json.Marshal(value)
 	if err != nil {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, "encode", err)
 		return false
 	}
@@ -268,6 +272,7 @@ func (s eventStream) send(_ context.Context, kind, id string, value any) bool {
 
 func (s eventStream) write(stage, value string) (written bool) {
 	if err := s.control.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}
@@ -275,15 +280,23 @@ func (s eventStream) write(stage, value string) (written bool) {
 	// server's final chunk when an otherwise idle stream ends.
 	defer func() {
 		if err := s.control.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			s.traffic.failure(err)
 			logStreamIOFailure(s.logger, stage, err)
 			written = false
 		}
 	}()
-	if _, err := fmt.Fprint(s.response, value); err != nil {
+	n, err := fmt.Fprint(s.response, value)
+	if err != nil {
+		if s.traffic != nil {
+			s.traffic.sent.Add(uint64(max(n, 0)))
+		}
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}
+	s.traffic.send(n)
 	if err := s.control.Flush(); err != nil {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, stage, err)
 		return false
 	}

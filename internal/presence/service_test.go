@@ -308,3 +308,24 @@ func TestPollingYieldsToConcurrentStream(t *testing.T) {
 		t.Fatal("idle stream emitted a duplicate leave or retained an empty room")
 	}
 }
+
+func TestMonitoringCounts(t *testing.T) {
+	s := NewService()
+	now := time.Now()
+	policy := Policy{MaxParticipants: 4, MaxSelections: 1, MaxDocumentBytes: 16, UpdateInterval: time.Millisecond, TTL: time.Minute}
+	for _, who := range []Identity{
+		{Room: "a", ClientID: "tab1", ParticipantID: "person"},
+		{Room: "a", ClientID: "tab2", ParticipantID: "person"},
+		{Room: "b", ClientID: "tab3", ParticipantID: "person"},
+	} {
+		if _, _, err := s.Connect(who, policy, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if participants, clients := s.Counts(now); participants != 2 || clients != 3 {
+		t.Fatalf("count: %d %d", participants, clients)
+	}
+	if participants, clients := s.Counts(now.Add(time.Minute)); participants != 0 || clients != 0 {
+		t.Fatalf("expired: %d %d", participants, clients)
+	}
+}

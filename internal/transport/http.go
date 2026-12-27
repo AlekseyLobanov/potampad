@@ -47,7 +47,19 @@ func NewRouter(cfg config.Config, db Pinger, services ...*room.Service) *gin.Eng
 }
 
 func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, exports ...*storage.ClassroomExports) *gin.Engine {
-	return newRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), exports...)
+	router, _ := NewManagedAppRouter(cfg, db, service, administrator, live, hub, ready, logger, nil, exports...)
+	return router
+}
+
+// NewManagedAppRouter returns the router and a context-owned metrics worker.
+// The caller starts the worker only once and cancels it at shutdown.
+func NewManagedAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, store *storage.Rooms, exports ...*storage.ClassroomExports) (*gin.Engine, func(context.Context)) {
+	router, metrics := buildRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), db, exports...)
+	if metrics == nil {
+		return router, func(context.Context) {}
+	}
+	metrics.extra.bindStore(store)
+	return router, metrics.run
 }
 
 func poolStats(db Pinger) func() sql.DBStats {
@@ -58,12 +70,25 @@ func poolStats(db Pinger) func() sql.DBStats {
 }
 
 func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, exports ...*storage.ClassroomExports) *gin.Engine {
+	router, _ := buildRouter(cfg, ready, stats, service, administrator, live, hub, logger, nil, exports...)
+	return router
+}
+
+func buildRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, db *sql.DB, exports ...*storage.ClassroomExports) (*gin.Engine, *serviceMetrics) {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		_ = r.SetTrustedProxies(nil)
 		logger.Warn("trusted proxies disabled", zap.String("reason", "invalid_proxy_configuration"),
 			zap.Int("configured_proxy_count", len(cfg.Server.TrustedProxies)))
+	}
+	roomHandlers := configuredRoomHTTP(service, cfg, ready, stats, live, hub, db)
+	var metrics *serviceMetrics
+	if roomHandlers != nil {
+		metrics = roomHandlers.metrics
+		if metrics != nil {
+			r.Use(metrics.extra.middleware)
+		}
 	}
 	r.Use(recoverRequests(logger), validateDatasetPath)
 	// Do not install Gin's request logger: request paths and data can be private.
@@ -78,27 +103,15 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 		c.JSON(http.StatusOK, gin.H{statusKey: "ready"})
 	})
 	var handlers map[route]gin.HandlerFunc
-	var roomHandlers *roomHTTP
-	if service != nil {
-		roomHandlers = newRoomHTTP(service, cfg)
-		if hub != nil {
-			roomHandlers.hub = hub
-		}
-		if live != nil {
-			roomHandlers.presence = live
-		}
+	if roomHandlers != nil {
 		handlers = roomHandlers.handlers()
 		r.Use(roomHandlers.admissionMiddleware)
-		if cfg.Metrics.Enabled {
-			roomHandlers.metrics = newServiceMetrics(roomHandlers.hub, stats, cfg.Database.Driver)
-			if runtime := service.Runtime(); runtime != nil {
-				roomHandlers.metrics.settings = runtime
-			}
-			r.GET(cfg.Metrics.Endpoint(), roomHandlers.metrics.serve)
+		if metrics != nil {
+			r.GET(cfg.Metrics.Endpoint(), metrics.serve)
 		}
 		if administrator != nil {
 			roomHandlers.administrator = administrator
-			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator}
+			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator, metricsConfig: cfg.Metrics}
 			maps.Copy(handlers, adminHandlers.handlers())
 			management := &managementHTTP{adminHTTP: &adminHandlers, adminEnabled: func() bool { return strings.TrimSpace(cfg.Admin.Token) != "" }}
 			maps.Copy(handlers, management.handlers())
@@ -132,7 +145,31 @@ func newRouter(cfg config.Config, ready func(context.Context) error, stats func(
 		}
 		static.ServeHTTP(c.Writer, c.Request)
 	})
-	return r
+	return r, metrics
+}
+
+func configuredRoomHTTP(service *room.Service, cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, live *presence.Service, hub *realtime.Hub, db *sql.DB) *roomHTTP {
+	if service == nil {
+		return nil
+	}
+	h := newRoomHTTP(service, cfg)
+	if hub != nil {
+		h.hub = hub
+	}
+	if live != nil {
+		h.presence = live
+	}
+	if cfg.Metrics.Enabled {
+		h.metrics = newServiceMetrics(h.hub, stats, cfg.Database.Driver)
+		h.metrics.extra = newMonitoringMetrics(cfg, ready, h.presence, db)
+		if runtime := service.Runtime(); runtime != nil {
+			h.metrics.settings = runtime
+		}
+		if cfg.Metrics.History.Enabled {
+			h.metrics.history = newMetricsHistory(cfg.Metrics.History, h.metrics.catalog)
+		}
+	}
+	return h
 }
 
 func capabilitiesHandler(cfg config.Config, service *room.Service, classroom ...func() bool) gin.HandlerFunc {
@@ -296,6 +333,8 @@ func plannedRoutes() []route {
 		{http.MethodPost, adminSessionPath},
 		{http.MethodGet, adminSessionPath},
 		{http.MethodDelete, adminSessionPath},
+		{http.MethodGet, adminMetricsPath},
+		{http.MethodGet, adminMetricsHistoryPath},
 		{http.MethodGet, "/api/v1/admin/settings"},
 		{http.MethodPatch, "/api/v1/admin/settings"},
 		{http.MethodGet, "/api/v1/admin/rooms"},

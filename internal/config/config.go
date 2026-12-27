@@ -16,6 +16,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/dustin/go-humanize"
 	"github.com/spf13/viper"
 )
 
@@ -112,8 +113,38 @@ type Creation struct {
 }
 
 type Metrics struct {
-	Enabled bool   `mapstructure:"enabled"`
-	Path    string `mapstructure:"path"`
+	Enabled bool              `mapstructure:"enabled"`
+	Path    string            `mapstructure:"path"`
+	History MetricsHistory    `mapstructure:"history"`
+	Sources map[string]string `mapstructure:"-"`
+}
+
+// MetricsHistory controls the in-process history retention, independently of scraping.
+type MetricsHistory struct {
+	Enabled        bool          `mapstructure:"enabled"`
+	SampleInterval time.Duration `mapstructure:"sample_interval"`
+	Retention      time.Duration `mapstructure:"retention"`
+	MaxMemory      string        `mapstructure:"max_memory"`
+	MaxMemoryBytes int           `mapstructure:"-"`
+}
+
+const (
+	defaultMetricsInterval  = 5 * time.Second
+	defaultMetricsRetention = 6 * time.Hour
+	defaultMetricsMemory    = "3MB"
+	maxMetricsInterval      = 5 * time.Minute
+)
+
+func (h *MetricsHistory) validate() error {
+	if h.SampleInterval < time.Second || h.SampleInterval > maxMetricsInterval || h.Retention < 2*h.SampleInterval {
+		return fmt.Errorf("metrics.history: sample_interval must be 1s to 5m and retention at least two intervals: %w", errInvalidConfig)
+	}
+	size, err := humanize.ParseBytes(strings.TrimSpace(h.MaxMemory))
+	if err != nil || size == 0 || size > math.MaxInt {
+		return fmt.Errorf("metrics.history.max_memory must be a positive byte size: %w", errInvalidConfig)
+	}
+	h.MaxMemoryBytes = int(size)
+	return nil
 }
 
 const DefaultMetricsPath = "/metrics"
@@ -178,10 +209,14 @@ func Load(path string) (Config, error) {
 	cfg.Database.DSN = dsn
 	cfg.Admin.Token = adminToken
 	cfg.Protection.PoW.Secret = powSecret
+	if err := cfg.Metrics.History.validate(); err != nil {
+		return Config{}, err
+	}
 	if cfg.RuntimeConfig.RefreshInterval < time.Second || cfg.RuntimeConfig.RefreshInterval > time.Hour || cfg.RuntimeConfig.RefreshTimeout < time.Millisecond || cfg.RuntimeConfig.RefreshTimeout > time.Minute {
 		return Config{}, fmt.Errorf("runtime settings schedule: %w", errInvalidConfig)
 	}
 	cfg.sources = sources
+	cfg.Metrics.Sources = metricsSources(sources)
 	if cfg.RoomDefaults.SessionTTL == 0 && sources["room_defaults.session_ttl"] != sourceDefault {
 		return Config{}, fmt.Errorf("session lifetime must be positive: %w", errInvalidConfig)
 	}
@@ -445,6 +480,10 @@ func defaults() map[string]any {
 	values[reviewerLengthKey] = access.MinReviewerLength
 	values["metrics.enabled"] = true
 	values["metrics.path"] = DefaultMetricsPath
+	values["metrics.history.enabled"] = true
+	values["metrics.history.sample_interval"] = defaultMetricsInterval
+	values["metrics.history.retention"] = defaultMetricsRetention
+	values["metrics.history.max_memory"] = defaultMetricsMemory
 	values[creationKey] = true
 	return values
 }

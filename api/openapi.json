@@ -2281,6 +2281,128 @@
         ]
       }
     },
+    "/api/v1/admin/metrics": {
+      "get": {
+        "operationId": "getAdminMetrics",
+        "summary": "Read current Prometheus metrics and history status",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMetricsSnapshot"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/metrics/history": {
+      "get": {
+        "operationId": "getAdminMetricsHistory",
+        "summary": "Read retained Prometheus samples within a time range",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMetricsHistory"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Duration in Go format (for example 5s or 5000ms)."
+            }
+          },
+          {
+            "name": "metrics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Optional comma-separated metric names or histogram family names."
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/admin/settings": {
       "get": {
         "operationId": "getAdminSettings",
@@ -9370,6 +9492,182 @@
       }
     },
     "schemas": {
+      "AdminMetricPoint": {
+        "type": "object",
+        "required": [
+          "name",
+          "labels",
+          "type",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "AdminMetricSeries": {
+        "type": "object",
+        "required": [
+          "name",
+          "labels",
+          "type",
+          "values"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "nullable": true
+            }
+          }
+        }
+      },
+      "AdminMetricsSnapshot": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "history_enabled",
+          "history_configured_enabled",
+          "path",
+          "sources",
+          "sample_interval_ms",
+          "retention_ms",
+          "max_memory_bytes",
+          "used_memory_bytes",
+          "oldest_at",
+          "newest_at",
+          "collected_at",
+          "limit",
+          "series"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "history_enabled": {
+            "type": "boolean"
+          },
+          "history_configured_enabled": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sample_interval_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retention_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_memory_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "used_memory_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldest_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "newest_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "collected_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "limit": {
+            "type": "string",
+            "description": "Last eviction limit, if any (memory or time)."
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMetricPoint"
+            }
+          }
+        }
+      },
+      "AdminMetricsHistory": {
+        "type": "object",
+        "required": [
+          "timestamps",
+          "series",
+          "step_ms",
+          "oldest_at",
+          "newest_at"
+        ],
+        "properties": {
+          "timestamps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMetricSeries"
+            }
+          },
+          "step_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldest_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "newest_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
       "ChangeSet": {
         "type": "array",
         "items": {

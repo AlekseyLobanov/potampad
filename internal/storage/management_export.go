@@ -15,7 +15,10 @@ import (
 // ReadExportAsPrincipal rechecks global API credentials in the same read
 // snapshot as the export. Revocation after snapshot establishment does not
 // interrupt that export. An admin principal must already be verified by admin.
-func (s *Rooms) ReadExportAsPrincipal(ctx context.Context, id string, principal Principal, raw string, now time.Time) (export.Cut, error) {
+func (s *Rooms) ReadExportAsPrincipal(ctx context.Context, id string, principal Principal, raw string, now time.Time) (_ export.Cut, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("export", time.Now(), &metricsErr)
+	}
 	if !validID(id) {
 		return export.Cut{}, ErrRoomNotFound
 	}

@@ -179,7 +179,8 @@ WHERE r.alias=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>$
 	return result, nil
 }
 
-func (s *Rooms) Join(ctx context.Context, in JoinInput) (Joined, error) {
+func (s *Rooms) Join(ctx context.Context, in JoinInput) (_ Joined, metricsErr error) {
+	defer s.observeStorage("join", time.Now(), &metricsErr)
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return Joined{}, err
@@ -449,7 +450,10 @@ func (s *Rooms) Bootstrap(ctx context.Context, alias string, token access.Digest
 	return s.BootstrapVersion(ctx, alias, token, collaboration.LegacyProtocol)
 }
 
-func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access.Digest, version int) (RoomAccess, string, error) {
+func (s *Rooms) BootstrapVersion(ctx context.Context, alias string, token access.Digest, version int) (_ RoomAccess, _ string, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("bootstrap", time.Now(), &metricsErr)
+	}
 	if version < collaboration.LegacyProtocol || version > collaboration.ClassroomProtocol {
 		return RoomAccess{}, "", collaboration.ErrUpgradeRequired
 	}

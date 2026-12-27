@@ -305,3 +305,31 @@ func TestMetricsPath(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsHistory(t *testing.T) {
+	isolateEnv(t)
+	cfg, err := Load(writeConfig(t, ""))
+	if err != nil || !cfg.Metrics.History.Enabled || cfg.Metrics.History.SampleInterval != 5*time.Second || cfg.Metrics.History.Retention != 6*time.Hour || cfg.Metrics.History.MaxMemoryBytes != 3_000_000 {
+		t.Fatalf("default history %+v: %v", cfg.Metrics.History, err)
+	}
+	for _, tc := range []struct {
+		size string
+		want int
+	}{{"10Kb", 10000}, {"256 KB", 256000}, {"3MiB", 3 * 1024 * 1024}, {"1Gb", 1_000_000_000}, {"42", 42}} {
+		cfg, err = Load(writeConfig(t, "[metrics.history]\nmax_memory = \""+tc.size+"\""))
+		if err != nil || cfg.Metrics.History.MaxMemoryBytes != tc.want {
+			t.Fatalf("%s: %v, %v", tc.size, cfg.Metrics.History, err)
+		}
+	}
+	for _, value := range []string{`max_memory = "0"`, `max_memory = "-5MB"`, `max_memory = "7XYZ"`, `max_memory = "99999999999999999999GB"`, `sample_interval = "0s"`, `sample_interval = "10m"`, `retention = "1s"`} {
+		if _, err := Load(writeConfig(t, "[metrics.history]\n"+value)); err == nil {
+			t.Fatalf("accepted %s", value)
+		}
+	}
+	t.Setenv("POTAMPAD_METRICS_HISTORY_MAX_MEMORY", "1MiB")
+	t.Setenv("POTAMPAD_METRICS_HISTORY_ENABLED", "false")
+	cfg, err = Load(writeConfig(t, ""))
+	if err != nil || cfg.Metrics.History.Enabled || cfg.Metrics.History.MaxMemoryBytes != 1024*1024 {
+		t.Fatalf("environment: %+v %v", cfg.Metrics.History, err)
+	}
+}

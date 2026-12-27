@@ -198,3 +198,13 @@ func readSecretFile(file string) (string, error) {
 	}
 	return strings.TrimRight(string(contents), "\r\n"), nil
 }
+
+func metricsSources(sources map[string]string) map[string]string {
+	result := make(map[string]string)
+	for key, source := range sources {
+		if strings.HasPrefix(key, "metrics.") {
+			result[key] = source
+		}
+	}
+	return result
+}

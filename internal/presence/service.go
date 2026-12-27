@@ -375,3 +375,22 @@ func leave(entry Entry) Notice {
 		Payload: map[string]string{"participant_id": entry.ParticipantID, "client_id": entry.Client.ClientID},
 	}
 }
+
+// Counts returns live participants (deduplicated per room) and clients without
+// changing presence state or exposing identifiers.
+func (s *Service) Counts(now time.Time) (participants, clients int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	people := make(map[string]struct{})
+	for _, room := range s.rooms {
+		clear(people)
+		for _, client := range room {
+			if live(client, now) {
+				people[client.entry.ParticipantID] = struct{}{}
+				clients++
+			}
+		}
+		participants += len(people)
+	}
+	return participants, clients
+}

@@ -22,7 +22,10 @@ type historyCut struct {
 	state                   RoomAccess
 }
 
-func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q history.Query) (any, error) {
+func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q history.Query) (_ any, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("history", time.Now(), &metricsErr)
+	}
 	tx, err := s.beginRead(ctx)
 	if err != nil {
 		return nil, err

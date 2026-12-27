@@ -55,7 +55,10 @@ func (s *Rooms) ReadReceipt(ctx context.Context, actor collaboration.Actor, clie
 	return receipt, err
 }
 
-func (s *Rooms) ReadSync(ctx context.Context, actor collaboration.Actor, clientID string, after int64, limit int) (collaboration.SyncPage, error) {
+func (s *Rooms) ReadSync(ctx context.Context, actor collaboration.Actor, clientID string, after int64, limit int) (_ collaboration.SyncPage, metricsErr error) {
+	if s.metricsObserver != nil {
+		defer s.observeStorage("read", time.Now(), &metricsErr)
+	}
 	tx, err := s.beginRead(ctx)
 	if err != nil {
 		return collaboration.SyncPage{}, err

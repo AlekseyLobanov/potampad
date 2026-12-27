@@ -42,8 +42,17 @@ func newClassroomStager(lifecycle fx.Lifecycle, cfg config.Config, logger *zap.L
 	return stage
 }
 
-func newExportRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, exports *storage.ClassroomExports) *gin.Engine {
-	return transport.NewAppRouter(cfg, db, service, administrator, live, hub, ready, logger, exports)
+type metricsWorker func(context.Context)
+
+type routerComponents struct {
+	fx.Out
+	Router  *gin.Engine
+	Metrics metricsWorker
+}
+
+func newExportRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, store *storage.Rooms, exports *storage.ClassroomExports) routerComponents {
+	router, run := transport.NewManagedAppRouter(cfg, db, service, administrator, live, hub, ready, logger, store, exports)
+	return routerComponents{Router: router, Metrics: run}
 }
 
 func classroomExportDirectory(cfg config.Config) (string, error) {

@@ -35,22 +35,26 @@ type socketCommand struct {
 }
 
 type socketStream struct {
-	conn   *websocket.Conn
-	logger *zap.Logger
+	conn    *websocket.Conn
+	logger  *zap.Logger
+	traffic *trafficObservations
 }
 
 func (s socketStream) send(ctx context.Context, _, _ string, value any) bool {
 	raw, err := json.Marshal(value)
 	if err != nil {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, "encode", err)
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, streamWriteTimeout)
 	defer cancel()
 	if err := s.conn.Write(ctx, websocket.MessageText, raw); err != nil {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, "write", err)
 		return false
 	}
+	s.traffic.send(len(raw))
 	return true
 }
 
@@ -58,6 +62,7 @@ func (s socketStream) heartbeat(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, streamWriteTimeout)
 	defer cancel()
 	if err := s.conn.Ping(ctx); err != nil {
+		s.traffic.failure(err)
 		logStreamIOFailure(s.logger, "heartbeat", err)
 		return false
 	}
@@ -111,7 +116,8 @@ func (h *roomHTTP) webSocket(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	conn.SetReadLimit(int64(account.Policy.Sync.MaxBatchBytes) + socketEnvelopeBytes)
-	stream := socketStream{conn: conn, logger: logger}
+	stream := socketStream{conn: conn, logger: logger, traffic: h.metrics.openTraffic(c, networkWS, http.StatusSwitchingProtocols)}
+	defer stream.traffic.close()
 	names.Lock()
 	if names.epoch.Load() != nameEpoch {
 		current, err := h.service.Account(ctx, roomName, credential.raw)
@@ -162,10 +168,15 @@ func readSocket(ctx context.Context, cancel context.CancelFunc, stream socketStr
 			kind, data, err := stream.conn.Read(ctx)
 			if err != nil {
 				if ctx.Err() == nil {
+					status := websocket.CloseStatus(err)
+					if status != websocket.StatusNormalClosure && status != websocket.StatusGoingAway {
+						stream.traffic.failure(err)
+					}
 					logSocketReadFailure(stream.logger, err)
 				}
 				return
 			}
+			stream.traffic.receive(len(data))
 			if kind != websocket.MessageText {
 				stream.logger.Debug("WebSocket stream interrupted", zap.String("stage", "read"), zap.String("reason", "non_text_message"))
 				return
