@@ -96,7 +96,7 @@ sqlite_path = %q
 
 [[logging.outputs]]
 format = "json"
-level = "info"
+level = "debug"
 path = %q
 `, filepath.Join(dir, "test.db"), logPath)
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
@@ -132,7 +132,7 @@ path = %q
 		defer ticker.Stop()
 		for {
 			data, _ := os.ReadFile(logPath)
-			if bytes.Contains(data, []byte("HTTP listening")) {
+			if bytes.Contains(data, []byte("HTTP listening")) && bytes.Contains(data, []byte(`"logger":"app.fx","msg":"started"`)) {
 				break
 			}
 			select {

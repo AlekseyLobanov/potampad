@@ -196,6 +196,14 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 		return
 	}
 	previous := requestCredential(c, req.SessionMode)
+	// An explicit reviewer grant uses the personal room identity. The separate
+	// administrative review cookie must not shadow it or supply its fixed name.
+	if reviewer && !previous.bearer && req.SessionMode != bearerMode {
+		previous.raw = ""
+		if value, err := c.Cookie(roomCookie); err == nil && len(value) <= maxTokenLength {
+			previous.raw = value
+		}
+	}
 	result, token, err := h.service.Enter(c.Request.Context(), c.Param("alias"), previous.raw, c.ClientIP(), req, reviewer)
 	if err != nil {
 		roomError(c, err)
@@ -203,6 +211,11 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 	}
 	if token != "" && req.SessionMode != bearerMode {
 		h.writeSessionCookie(c, result.Room.Alias, token, result.Session.ExpiresAt)
+	}
+	if reviewer && req.SessionMode != bearerMode {
+		if _, err := c.Cookie(reviewCookie); err == nil {
+			writeRoomCookie(c, reviewCookie, result.Room.Alias, "", time.Time{}, true)
+		}
 	}
 	h.examChanged(c.Request.Context(), c.Param("alias"))
 	writeRoomJSON(c, http.StatusOK, result)
