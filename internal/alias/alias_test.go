@@ -20,7 +20,7 @@ func TestDictionary(t *testing.T) {
 		t.Fatal(err)
 	}
 	if metadata.ID != DefaultWordlistID || metadata.License != "CC-BY-4.0" ||
-		!strings.HasPrefix(metadata.Source, "https://www.eff.org/") || len(generator.words) != metadata.Count || metadata.Count != 1294 {
+		!strings.HasPrefix(metadata.Source, "https://www.eff.org/") || len(generator.words) != metadata.Count || metadata.Count != 1300 {
 		t.Fatalf("invalid dictionary provenance: %+v", metadata)
 	}
 	seen := checkWords(t, generator.words)
