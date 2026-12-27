@@ -58,10 +58,14 @@ For an HTTP origin with this flag enabled, browser session cookies omit Secure;
 HttpOnly, SameSite and Origin/CSRF checks remain in effect. HTTPS origins retain
 Secure cookies even with the flag enabled. The setting affects all browser
 sessions, including administrative review. The HTTP connection exposes admin
-tokens, sessions and room data to the network. Browser code execution still
-requires a secure context for runtime integrity checks, as does proof-of-work
-verification for non-exempt public creation and exports. When returning to HTTPS,
-set the flag back to false, configure the HTTPS origin, close the plain HTTP
+tokens, sessions and room data to the network. Browser code execution (Python
+and Go) continues to check runtime and dataset SHA-256 digests using WebAssembly
+on HTTP. Proof-of-work verification for public
+creation and exports requires a secure browser context. Disable both
+`protection.pow.create_enabled` and `protection.pow.export_enabled` in TOML/env
+and stored administrator settings before switching to LAN HTTP; the settings
+page and configuration validation explain the HTTPS prerequisite. When returning
+to HTTPS, set the flag back to false, configure the HTTPS origin, close the plain HTTP
 listener to clients, and rotate the admin token. Have browser users clear cookies
 for the old HTTP deployment and sign in or join again. Previously issued room
 sessions can remain valid until revoked or expired.

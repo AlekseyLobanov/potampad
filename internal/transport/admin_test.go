@@ -55,6 +55,7 @@ func checkAdminSessionCookieSecurity(t *testing.T, origin string, allow, secure 
 	call(http.MethodPost, adminSessionPath, body, "https://wrong.example", nil, 403)
 	login := call(http.MethodPost, adminSessionPath, body, origin, nil, 200)
 	cookie := responseCookie(t, login)
+	checkHTTPProofOfWorkSettings(t, origin, secure, cookie, call)
 	renew := call(http.MethodGet, adminSessionPath, "", origin, cookie, 200)
 	if renewed := responseCookie(t, renew); renewed.Name != adminCookie || renewed.Path != adminCookiePath {
 		t.Fatal("administrator session was not renewed")
@@ -86,6 +87,28 @@ func checkAdminSessionCookieSecurity(t *testing.T, origin string, allow, secure 
 		t.Fatal("logout must clear both admin cookie paths")
 	}
 	call(http.MethodGet, adminSessionPath, "", origin, cookie, 401)
+}
+
+func checkHTTPProofOfWorkSettings(t *testing.T, origin string, secure bool, cookie *http.Cookie, call func(string, string, string, string, *http.Cookie, int) *httptest.ResponseRecorder) {
+	t.Helper()
+	settingsResponse := call(http.MethodGet, adminSettingsPath, "", origin, cookie, 200)
+	if secure {
+		if strings.Contains(settingsResponse.Body.String(), `"proof_of_work_unavailable"`) {
+			t.Fatal("verification transport restriction was applied to a secure origin")
+		}
+		return
+	}
+	if !strings.Contains(settingsResponse.Body.String(), `"proof_of_work_unavailable":"Proof-of-work verification requires HTTPS`) {
+		t.Fatal("HTTP verification availability is missing from admin settings")
+	}
+	patch := `{"expected_version":0,"overrides":{"protection.pow.create_enabled":true,"protection.pow.export_enabled":true}}`
+	rejected := call(http.MethodPatch, adminSettingsPath, patch, origin, cookie, 400)
+	if strings.Count(rejected.Body.String(), "Proof-of-work verification requires HTTPS") != 2 {
+		t.Fatalf("expected both verification field errors: %s", rejected.Body)
+	}
+	if current := call(http.MethodGet, adminSettingsPath, "", origin, cookie, 200); !strings.Contains(current.Body.String(), `"version":0`) {
+		t.Fatal("rejected verification settings were persisted")
+	}
 }
 
 func TestAdminScopes(t *testing.T) {

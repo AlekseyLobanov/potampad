@@ -10,6 +10,11 @@ import (
 )
 
 const (
+	ProofOfWorkHTTPSMessage = "Proof-of-work verification requires HTTPS (browser Web Crypto is unavailable on LAN HTTP)."
+	ProofOfWorkHTTPSHint    = "Disable verification in configuration and administrator settings before switching to LAN HTTP, or restore an HTTPS server.public_url and restart the backend."
+)
+
+const (
 	defaultTrackerCapacity  = 4096
 	defaultIdleTTL          = 5 * time.Minute
 	defaultProofTTL         = 2 * time.Minute
@@ -154,7 +159,7 @@ const (
 	maxProofTTL         = 10 * time.Minute
 )
 
-func (p Protection) validate() error {
+func (p Protection) validate(unavailable string) error {
 	var v settings.Validation
 	v.Require(p.CoarseMultiplier >= 1 && p.CoarseMultiplier <= maxCoarseMultiplier, "protection.coarse_multiplier", "Early IP budget multiplier is out of range.", "Enter a whole number between 1 and 100.")
 	v.Require(p.TrackerCapacity >= 1 && p.TrackerCapacity <= maxTrackerCapacity, "protection.tracker_capacity", "Tracked identity capacity is out of range.", "Enter a whole number between 1 and 1000000.")
@@ -163,11 +168,11 @@ func (p Protection) validate() error {
 		v.Require(!math.IsNaN(rate.PerMinute) && !math.IsInf(rate.PerMinute, 0) && rate.PerMinute >= minRate && rate.PerMinute <= maxRate, "protection.limits."+scope+".per_minute", "Requests per minute are out of range.", "Enter a number between 0.01 and 1000000; fractional rates are supported.")
 		v.Require(rate.Burst >= 1 && rate.Burst <= maxBurst, "protection.limits."+scope+".burst", "Burst requests are out of range.", "Enter a whole number between 1 and 100000.")
 	}
-	v.Add(p.PoW.validate())
+	v.Add(p.PoW.validate(unavailable))
 	return validateFields(v)
 }
 
-func (pow ProofOfWork) validate() error {
+func (pow ProofOfWork) validate(unavailable string) error {
 	var v settings.Validation
 	for key, cost := range map[string]int{"create_cost": pow.CreateCost, "export_cost": pow.ExportCost} {
 		v.Require(cost >= 1 && cost <= maxProofCost, "protection.pow."+key, "Verification work factor is out of range.", "Enter a whole number between 1 and 1000000.")
@@ -175,7 +180,11 @@ func (pow ProofOfWork) validate() error {
 	v.Require(pow.TTL >= time.Second && pow.TTL <= maxProofTTL, "protection.pow.ttl", "Verification lifetime is out of range.", "Enter 1000 to 600000 milliseconds (1 second to 10 minutes).")
 	v.Require(pow.MaxConcurrent >= 1 && pow.MaxConcurrent <= maxProofConcurrency, "protection.pow.max_concurrent", "Concurrent server verifications are out of range.", "Enter a whole number between 1 and 128.")
 	for field, enabled := range map[string]bool{"create_enabled": pow.CreateEnabled, "export_enabled": pow.ExportEnabled} {
-		v.Require(!enabled || strings.TrimSpace(pow.Secret) != "", "protection.pow."+field, "Verification cannot be enabled because the server has no verification secret.", "Set protection.pow.secret_file in the server configuration, restart the backend, then enable verification again.")
+		if unavailable != "" {
+			v.Require(!enabled, "protection.pow."+field, unavailable, ProofOfWorkHTTPSHint)
+		} else {
+			v.Require(!enabled || strings.TrimSpace(pow.Secret) != "", "protection.pow."+field, "Verification cannot be enabled because the server has no verification secret.", "Set protection.pow.secret_file in the server configuration, restart the backend, then enable verification again.")
+		}
 	}
 	return validateFields(v)
 }
