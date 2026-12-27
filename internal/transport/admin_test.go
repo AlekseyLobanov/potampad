@@ -8,6 +8,86 @@ import (
 	"testing"
 )
 
+func TestAdminSessionCookieSecurity(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin  string
+		allow, secure bool
+	}{
+		{"default HTTPS", testOrigin, false, true},
+		{"opt-in HTTPS", testOrigin, true, true},
+		{"default localhost", "http://localhost:8080", false, true},
+		{"opt-in LAN HTTP", "http://192.168.10.2:8080", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAdminSessionCookieSecurity(t, tc.origin, tc.allow, tc.secure)
+		})
+	}
+}
+
+func checkAdminSessionCookieSecurity(t *testing.T, origin string, allow, secure bool) {
+	t.Helper()
+	cfg, db := roomTestDatabase(t)
+	cfg.Server.PublicURL = origin
+	cfg.Server.AllowInsecureHTTP = allow
+	router := roomRouterForDatabase(t, cfg, db, true)
+	call := func(method, path, body, requestOrigin string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", requestOrigin)
+		req.Header.Set(csrfHeader, "1")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d %s, want %d", method, path, w.Code, w.Body, status)
+		}
+		for _, issued := range w.Result().Cookies() {
+			if issued.Secure != secure || !issued.HttpOnly || issued.SameSite != http.SameSiteStrictMode {
+				t.Fatalf("unexpected cookie flags: %+v", issued)
+			}
+		}
+		return w
+	}
+	body := `{"token":"` + cfg.Admin.Token + `"}`
+	call(http.MethodPost, adminSessionPath, body, "https://wrong.example", nil, 403)
+	login := call(http.MethodPost, adminSessionPath, body, origin, nil, 200)
+	cookie := responseCookie(t, login)
+	renew := call(http.MethodGet, adminSessionPath, "", origin, cookie, 200)
+	if renewed := responseCookie(t, renew); renewed.Name != adminCookie || renewed.Path != adminCookiePath {
+		t.Fatal("administrator session was not renewed")
+	}
+	creation := call(http.MethodPost, adminRoomsPath, `{"alias":"http-check","display_name":"Admin"}`, origin, cookie, 201)
+	const roomPath = "/api/v1/rooms/http-check"
+	owner := responseCookie(t, creation)
+	if owner.Name != roomCookie || owner.Path != roomPath {
+		t.Fatal("room creation did not issue a room-scoped cookie")
+	}
+	var created struct{ Room struct{ ID string } }
+	if err := json.Unmarshal(creation.Body.Bytes(), &created); err != nil || created.Room.ID == "" {
+		t.Fatalf("room creation returned no ID: %v", err)
+	}
+	review := call(http.MethodPost, adminRoomsPath+"/"+created.Room.ID+"/review", "", origin, cookie, 201)
+	delegate := responseCookie(t, review)
+	if delegate.Name != reviewCookie || delegate.Path != roomPath {
+		t.Fatal("review did not issue a room-scoped delegated cookie")
+	}
+	call(http.MethodGet, roomPath+"/session", "", origin, delegate, 200)
+	for _, session := range []*http.Cookie{delegate, owner} {
+		removed := responseCookie(t, call(http.MethodDelete, roomPath+"/session", "", origin, session, 204))
+		if removed.Name != session.Name || removed.Path != roomPath || removed.MaxAge >= 0 {
+			t.Fatal("room logout did not remove the session cookie")
+		}
+	}
+	logout := call(http.MethodDelete, adminSessionPath, "", origin, cookie, 204)
+	if len(logout.Result().Cookies()) != 2 {
+		t.Fatal("logout must clear both admin cookie paths")
+	}
+	call(http.MethodGet, adminSessionPath, "", origin, cookie, 401)
+}
+
 func TestAdminScopes(t *testing.T) {
 	cfg, db := roomTestDatabase(t)
 	router := roomRouterForDatabase(t, cfg, db, true)

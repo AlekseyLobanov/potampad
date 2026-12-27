@@ -68,9 +68,10 @@ func (a Archive) validate() error {
 }
 
 type Server struct {
-	Listen         string   `mapstructure:"listen"`
-	PublicURL      string   `mapstructure:"public_url"`
-	TrustedProxies []string `mapstructure:"trusted_proxies"`
+	Listen            string   `mapstructure:"listen"`
+	PublicURL         string   `mapstructure:"public_url"`
+	AllowInsecureHTTP bool     `mapstructure:"allow_insecure_http"`
+	TrustedProxies    []string `mapstructure:"trusted_proxies"`
 }
 
 const DefaultPostgresMaxConnections = 24
@@ -314,7 +315,7 @@ func (cfg Config) validateRuntime() error {
 	if cfg.Server.Listen == "" || len(cfg.Logging.Outputs) == 0 {
 		return fmt.Errorf("server or logging: %w", errInvalidConfig)
 	}
-	if err := validatePublicURL(cfg.Server.PublicURL); err != nil {
+	if err := validatePublicURL(cfg.Server.PublicURL, cfg.Server.AllowInsecureHTTP); err != nil {
 		return err
 	}
 	for _, proxy := range cfg.Server.TrustedProxies {
@@ -378,14 +379,14 @@ func validMetricsPath(value string) bool {
 	}
 }
 
-func validatePublicURL(raw string) error {
+func validatePublicURL(raw string, allowInsecureHTTP bool) error {
 	origin, err := url.Parse(raw)
 	if err != nil || origin.Hostname() == "" || origin.User != nil ||
 		(origin.Scheme != "http" && origin.Scheme != "https") || origin.RawQuery != "" ||
 		origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") {
 		return fmt.Errorf("public URL must be an HTTP origin: %w", errInvalidConfig)
 	}
-	if origin.Scheme == "http" {
+	if origin.Scheme == "http" && !allowInsecureHTTP {
 		host := origin.Hostname()
 		ip, _ := netip.ParseAddr(host)
 		if !strings.EqualFold(host, "localhost") && !ip.IsLoopback() {
@@ -420,6 +421,7 @@ func defaults() map[string]any {
 	values["code_execution.max_concurrent_runs"] = execution.MaxConcurrentRuns
 	values["server.listen"] = "0.0.0.0:8080"
 	values["server.public_url"] = "http://localhost:8080"
+	values["server.allow_insecure_http"] = false
 	values["server.trusted_proxies"] = []string{}
 	values["logging.outputs"] = []Output{{Format: "json", Level: "info", Path: "stderr"}}
 	values["archive.active_snapshots"] = false

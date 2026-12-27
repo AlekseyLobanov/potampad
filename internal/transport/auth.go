@@ -84,17 +84,18 @@ func originPort(u *url.URL) string {
 }
 
 func (h *roomHTTP) writeSessionCookie(c *gin.Context, alias, value string, expiry time.Time) {
-	writeRoomCookie(c, roomCookie, alias, value, expiry, false)
+	h.writeRoomCookie(c, roomCookie, alias, value, expiry, false)
 }
 
-func writeRoomCookie(c *gin.Context, name, alias, value string, expiry time.Time, remove bool) {
-	writeCookie(c, name, "/api/v1/rooms/"+alias, value, expiry, remove)
+func (h *roomHTTP) writeRoomCookie(c *gin.Context, name, alias, value string, expiry time.Time, remove bool) {
+	h.writeCookie(c, name, "/api/v1/rooms/"+alias, value, expiry, remove)
 }
 
-func writeCookie(c *gin.Context, name, path, value string, expiry time.Time, remove bool) {
+func (h *roomHTTP) writeCookie(c *gin.Context, name, path, value string, expiry time.Time, remove bool) {
+	//nolint:gosec // G124: Secure is disabled only for an explicitly opted-in HTTP public origin.
 	cookie := &http.Cookie{
 		Name: name, Value: value, Path: path,
-		HttpOnly: true, Secure: true,
+		HttpOnly: true, Secure: !h.insecureCookies,
 		SameSite: http.SameSiteStrictMode, Expires: expiry,
 	}
 	if remove {

@@ -31,15 +31,16 @@ import (
 const maxRoomBody = 16 << 10
 
 type roomHTTP struct {
-	protection    func() config.Protection
-	pow           *protection.PoW
-	administrator *admin.Service
-	service       *room.Service
-	origin        *url.URL
-	presence      *presence.Service
-	hub           *realtime.Hub
-	metrics       *serviceMetrics
-	presenceNames presenceNameLocks
+	protection      func() config.Protection
+	pow             *protection.PoW
+	administrator   *admin.Service
+	service         *room.Service
+	origin          *url.URL
+	insecureCookies bool
+	presence        *presence.Service
+	hub             *realtime.Hub
+	metrics         *serviceMetrics
+	presenceNames   presenceNameLocks
 }
 
 func newRoomHTTP(service *room.Service, cfg config.Config) *roomHTTP {
@@ -50,7 +51,15 @@ func newRoomHTTP(service *room.Service, cfg config.Config) *roomHTTP {
 		}
 		return cfg.Protection
 	}
-	return &roomHTTP{protection: policy, pow: protection.NewPoW(policy, cfg.Protection.PoW.Secret), service: service, origin: origin, presence: presence.NewService(), hub: realtime.NewHub()}
+	return &roomHTTP{
+		protection:      policy,
+		pow:             protection.NewPoW(policy, cfg.Protection.PoW.Secret),
+		service:         service,
+		origin:          origin,
+		insecureCookies: cfg.Server.AllowInsecureHTTP && origin != nil && origin.Scheme == "http",
+		presence:        presence.NewService(),
+		hub:             realtime.NewHub(),
+	}
 }
 
 func (h *roomHTTP) handlers() map[route]gin.HandlerFunc {
@@ -214,7 +223,7 @@ func (h *roomHTTP) enter(c *gin.Context, reviewer bool) {
 	}
 	if reviewer && req.SessionMode != bearerMode {
 		if _, err := c.Cookie(reviewCookie); err == nil {
-			writeRoomCookie(c, reviewCookie, result.Room.Alias, "", time.Time{}, true)
+			h.writeRoomCookie(c, reviewCookie, result.Room.Alias, "", time.Time{}, true)
 		}
 	}
 	h.examChanged(c.Request.Context(), c.Param("alias"))
@@ -301,7 +310,7 @@ func (h *roomHTTP) logout(c *gin.Context) {
 		return
 	}
 	if !actor.bearer {
-		writeRoomCookie(c, actor.cookie, c.Param("alias"), "", time.Unix(0, 0), true)
+		h.writeRoomCookie(c, actor.cookie, c.Param("alias"), "", time.Unix(0, 0), true)
 	}
 	c.Status(http.StatusNoContent)
 }

@@ -199,6 +199,31 @@ func TestPublicURLRequiresHTTPSOutsideLoopback(t *testing.T) {
 	}
 }
 
+func TestAllowInsecureHTTP(t *testing.T) {
+	isolateEnv(t)
+	t.Chdir(t.TempDir())
+	cfg, err := Load("")
+	if err != nil || cfg.Server.AllowInsecureHTTP {
+		t.Fatalf("default insecure HTTP flag: %v, %v", cfg.Server.AllowInsecureHTTP, err)
+	}
+	const lan = "[server]\npublic_url = 'http://192.168.10.2:8080'\n"
+	cfg, err = Load(writeConfig(t, lan+"allow_insecure_http = true"))
+	if err != nil || !cfg.Server.AllowInsecureHTTP {
+		t.Fatalf("explicit HTTP opt-in: %v, %v", cfg.Server.AllowInsecureHTTP, err)
+	}
+	t.Setenv("POTAMPAD_SERVER_ALLOW_INSECURE_HTTP", "true")
+	cfg, err = Load(writeConfig(t, lan))
+	if err != nil || !cfg.Server.AllowInsecureHTTP {
+		t.Fatalf("environment HTTP opt-in: %v, %v", cfg.Server.AllowInsecureHTTP, err)
+	}
+	if _, err := Load(writeConfig(t, lan+"allow_insecure_http = false")); err == nil {
+		t.Fatal("explicit TOML false must override environment opt-in")
+	}
+	if _, err := Load(writeConfig(t, "[server]\npublic_url = 'http://192.168.10.2:8080/path'")); err == nil {
+		t.Fatal("HTTP opt-in accepted an invalid origin")
+	}
+}
+
 func TestInvalidSources(t *testing.T) {
 	isolateEnv(t)
 	t.Chdir(t.TempDir())

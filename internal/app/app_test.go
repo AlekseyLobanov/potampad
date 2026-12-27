@@ -129,6 +129,33 @@ func TestClassroomDeadlineStartup(t *testing.T) {
 	}
 }
 
+func TestInsecureHTTPStartupWarning(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg, err := config.Load("../../config.example.toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Server.Listen = "127.0.0.1:0"
+		cfg.Server.PublicURL = "https://pad.example"
+		cfg.Server.AllowInsecureHTTP = enabled
+		cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "warning.db")
+		cfg.Database.AutoMigrate = true
+		db := openTestDatabase(t, cfg)
+		core, logs := observer.New(zap.WarnLevel)
+		a := fx.New(serverComponents(), fx.Supply(cfg, zap.New(core), db), fx.NopLogger)
+		if err := a.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		warnings := logs.FilterMessage("Insecure HTTP access is enabled; HTTP requests may expose credentials and session data")
+		if (warnings.Len() == 1) != enabled || warnings.Len() > 1 {
+			t.Fatalf("allow_insecure_http=%v: got %d startup warnings", enabled, warnings.Len())
+		}
+	}
+}
+
 func TestRuntimeConfigurationMustLoadBeforeHTTP(t *testing.T) {
 	cfg, err := config.Load("../../config.example.toml")
 	if err != nil {
