@@ -127,6 +127,9 @@ func registerHTTP(p serverLifecycle) {
 	deadlinesDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
+		if p.Config.Server.AllowInsecureHTTP {
+			logger.Warn("Insecure HTTP access is enabled; HTTP requests may expose credentials and session data", zap.String("public_url", p.Config.Server.PublicURL))
+		}
 		if err := prepareServerStorage(ctx, p, database); err != nil {
 			return err
 		}

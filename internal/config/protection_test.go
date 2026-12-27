@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,49 @@ func TestProtectionConfiguration(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "private-test-secret") {
 		t.Fatal("secret escaped")
+	}
+}
+
+func TestProofOfWorkRequiresSecurePublicOrigin(t *testing.T) {
+	isolateEnv(t)
+	for _, tc := range []struct {
+		origin      string
+		unavailable bool
+	}{
+		{"http://192.168.10.2:8080", true},
+		{"http://pad.example", true},
+		{"http://localhost:8080", false},
+		{"http://127.0.0.1:8080", false},
+		{"http://[::1]:8080", false},
+		{"https://pad.example", false},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			cfg, err := Load(writeConfig(t, "[server]\npublic_url = '"+tc.origin+"'\nallow_insecure_http = true"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Protection.PoW.Secret = "synthetic-secret"
+			base, err := cfg.ResolveSettings(nil)
+			if err != nil || (base.ProofOfWorkUnavailable != "") != tc.unavailable {
+				t.Fatalf("verification availability: %q, %v", base.ProofOfWorkUnavailable, err)
+			}
+			for _, key := range []string{"protection.pow.create_enabled", "protection.pow.export_enabled"} {
+				_, err := cfg.ResolveSettings(settings.Overrides{key: json.RawMessage("true")})
+				if !tc.unavailable && err != nil {
+					t.Fatal(err)
+				}
+				if tc.unavailable {
+					invalid, ok := errors.AsType[*settings.ValidationError](err)
+					if !ok || len(invalid.Issues) != 1 || invalid.Issues[0].Field != key || !strings.Contains(invalid.Issues[0].Message, "HTTPS") {
+						t.Fatalf("missing HTTPS validation: %v", err)
+					}
+				}
+			}
+		})
+	}
+	_, err := Load(writeConfig(t, "[server]\npublic_url='http://192.168.10.2:8080'\nallow_insecure_http=true\n[protection.pow]\ncreate_enabled=true\nsecret='synthetic-secret'"))
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("HTTP startup with verification: %v", err)
 	}
 }
 

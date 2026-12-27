@@ -12,8 +12,11 @@ header. The JSON API offers bearer tokens only when explicitly requested and
 keeps cookie credentials out of bearer responses. Trusted proxy headers are
 disabled at this stage.
 
-Session cookies always use Secure. A loopback public origin supports local
-development over HTTP. Other public origins require HTTPS.
+Session cookies use Secure by default. A loopback public origin supports local
+development over HTTP. Other public origins require HTTPS unless the operator
+explicitly enables `server.allow_insecure_http`. This deployment-only flag
+defaults to false and logs a warning at startup when enabled. Cookies omit
+Secure only for an opted-in HTTP public origin.
 
 An access token does not grant another participant's editor client. Bootstrap
 creates a new client and records its initial text and event floor together.

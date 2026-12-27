@@ -119,13 +119,14 @@ func (s *Service) Logout(token string) {
 }
 
 type Settings struct {
-	ActiveVersion     *int64            `json:"active_version,omitempty"`
-	ActivationPending bool              `json:"activation_pending,omitempty"`
-	Version           int64             `json:"version"`
-	Values            map[string]any    `json:"values"`
-	Sources           map[string]string `json:"sources"`
-	BaseValues        map[string]any    `json:"base_values"`
-	BaseSources       map[string]string `json:"base_sources"`
+	ActiveVersion          *int64            `json:"active_version,omitempty"`
+	ActivationPending      bool              `json:"activation_pending,omitempty"`
+	ProofOfWorkUnavailable string            `json:"proof_of_work_unavailable,omitempty"`
+	Version                int64             `json:"version"`
+	Values                 map[string]any    `json:"values"`
+	Sources                map[string]string `json:"sources"`
+	BaseValues             map[string]any    `json:"base_values"`
+	BaseSources            map[string]string `json:"base_sources"`
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
@@ -172,7 +173,7 @@ func (s *Service) project(defaults storage.AdminDefaults) (Settings, error) {
 		pending = version < defaults.Version
 	}
 	return Settings{
-		ActiveVersion: active, ActivationPending: pending,
+		ActiveVersion: active, ActivationPending: pending, ProofOfWorkUnavailable: result.ProofOfWorkUnavailable,
 		Version: defaults.Version, Values: editableValues(result), Sources: result.Sources,
 		BaseValues: editableValues(base), BaseSources: base.Sources,
 	}, nil

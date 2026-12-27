@@ -44,10 +44,31 @@ least 10 seconds for shutdown.
 Use HTTP on localhost or a loopback address for local development. For clients
 on a LAN or the public internet, terminate HTTPS using a certificate trusted
 by those clients. Set `server.public_url` to the canonical HTTPS origin,
-including the port when it differs from 443. Browser session cookies are Secure.
+including the port when it differs from 443. Browser session cookies are Secure
+by default.
 Set an explicit `server.trusted_proxies` list of proxy addresses or CIDRs when
 forwarded client addresses are needed for rate limiting. Restrict direct access
 to the backend listener. Origin checks use `server.public_url`.
+
+For a trusted LAN deployment that explicitly accepts unencrypted traffic, set
+`server.allow_insecure_http = true` (or `POTAMPAD_SERVER_ALLOW_INSECURE_HTTP=true`
+when absent from TOML) and set `server.public_url` to the canonical HTTP origin.
+The default is false. Startup logs a warning whenever the flag is enabled.
+For an HTTP origin with this flag enabled, browser session cookies omit Secure;
+HttpOnly, SameSite and Origin/CSRF checks remain in effect. HTTPS origins retain
+Secure cookies even with the flag enabled. The setting affects all browser
+sessions, including administrative review. The HTTP connection exposes admin
+tokens, sessions and room data to the network. Browser code execution (Python
+and Go) continues to check runtime and dataset SHA-256 digests using WebAssembly
+on HTTP. Proof-of-work verification for public
+creation and exports requires a secure browser context. Disable both
+`protection.pow.create_enabled` and `protection.pow.export_enabled` in TOML/env
+and stored administrator settings before switching to LAN HTTP; the settings
+page and configuration validation explain the HTTPS prerequisite. When returning
+to HTTPS, set the flag back to false, configure the HTTPS origin, close the plain HTTP
+listener to clients, and rotate the admin token. Have browser users clear cookies
+for the old HTTP deployment and sign in or join again. Previously issued room
+sessions can remain valid until revoked or expired.
 
 Example NGINX configuration inside the TLS virtual host. Set the certificate
 and server name for the deployment. Place the map in the `http` block.

@@ -12752,6 +12752,10 @@
           "activation_pending": {
             "type": "boolean",
             "description": "Persisted revision has not yet been applied by the runtime settings provider."
+          },
+          "proof_of_work_unavailable": {
+            "type": "string",
+            "description": "Reason why verification cannot be enabled for the deployment's public origin, when applicable."
           }
         },
         "additionalProperties": false,

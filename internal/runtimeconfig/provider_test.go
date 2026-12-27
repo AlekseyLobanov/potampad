@@ -168,6 +168,33 @@ func TestProviderStartupFailure(t *testing.T) {
 	}
 }
 
+func TestStoredVerificationPreventsHTTPStartupWithRecoveryHint(t *testing.T) {
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.PublicURL = "http://192.168.10.2:8080"
+	cfg.Server.AllowInsecureHTTP = true
+	const privateKey = "private-stored-key"
+	repo := &settingsRepo{data: storage.AdminDefaults{Version: 1, Overrides: settings.Overrides{
+		"protection.pow.create_enabled": json.RawMessage("true"), privateKey: json.RawMessage("true"),
+	}}}
+	core, logs := observer.New(zap.DebugLevel)
+	p := New(cfg, zap.New(core), repo)
+	err = p.Start(t.Context())
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), config.ProofOfWorkHTTPSHint) || strings.Contains(err.Error(), privateKey) {
+		t.Fatalf("unsafe or unhelpful startup error: %v", err)
+	}
+	failures := logs.FilterMessage("runtime settings refresh failed").All()
+	if len(failures) != 1 || failures[0].ContextMap()["verification_error"] != config.ProofOfWorkHTTPSMessage {
+		t.Fatal("missing verification startup log")
+	}
+	raw, err := json.Marshal(failures[0].ContextMap())
+	if err != nil || strings.Contains(string(raw), privateKey) {
+		t.Fatal("validation log exposes stored override keys")
+	}
+}
+
 type blockedRepo struct {
 	entered, release chan struct{}
 	once             sync.Once
