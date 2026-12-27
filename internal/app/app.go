@@ -129,6 +129,9 @@ func registerHTTP(p serverLifecycle) {
 	historyDone := make(chan struct{})
 	metricsDone := make(chan struct{})
 	p.Lifecycle.Append(fx.Hook{OnStart: func(ctx context.Context) error {
+		if p.Config.Server.AllowInsecureHTTP {
+			logger.Warn("Insecure HTTP access is enabled; HTTP requests may expose credentials and session data", zap.String("public_url", p.Config.Server.PublicURL))
+		}
 		if err := prepareServerStorage(ctx, p, database); err != nil {
 			return err
 		}
@@ -140,12 +143,7 @@ func registerHTTP(p serverLifecycle) {
 		go sweepHistory(context.WithoutCancel(ctx), p.Store, p.Hub, p.Logger.Named("deadlines"), historyStop, historyDone)
 		go sweepRetention(retentionCtx, p.Store, p.Presence, p.Hub, p.Logger.Named("retention"), retentionDone)
 		go sweepArchive(retentionCtx, p.Store, p.Config.Archive, p.Logger.Named("archive"), archiveDone)
-		go func() {
-			defer close(metricsDone)
-			if p.Metrics != nil {
-				p.Metrics(retentionCtx)
-			}
-		}()
+		go p.Metrics.run(retentionCtx, metricsDone)
 		logger.Info("HTTP listening", zap.String("address", ln.Addr().String()))
 		go func() {
 			if err := p.Server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

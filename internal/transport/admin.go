@@ -87,8 +87,8 @@ func (h *adminHTTP) login(c *gin.Context) {
 		session, raw, err := h.admin.Login(req.Token, c.ClientIP(), time.Now())
 		if err == nil {
 			logger.Info("administrator login succeeded")
-			writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
-			writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
+			h.writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+			h.writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
 			writeRoomJSON(c, http.StatusOK, session)
 			return
 		}
@@ -99,8 +99,8 @@ func (h *adminHTTP) login(c *gin.Context) {
 
 func (h *adminHTTP) getSession(c *gin.Context) {
 	if session, raw, ok := h.authenticate(c, false); ok {
-		writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
-		writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
+		h.writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+		h.writeCookie(c, adminCookie, adminCookiePath, raw, session.ExpiresAt, false)
 		writeRoomJSON(c, http.StatusOK, session)
 	}
 }
@@ -109,8 +109,8 @@ func (h *adminHTTP) logout(c *gin.Context) {
 	if _, raw, ok := h.authenticate(c, true); ok {
 		h.admin.Logout(raw)
 		requestLog(c).Named("admin").Info("administrator logged out")
-		writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
-		writeCookie(c, adminCookie, adminCookiePath, "", time.Unix(0, 0), true)
+		h.writeCookie(c, adminCookie, adminPath, "", time.Unix(0, 0), true)
+		h.writeCookie(c, adminCookie, adminCookiePath, "", time.Unix(0, 0), true)
 		c.Status(http.StatusNoContent)
 	}
 }
@@ -205,7 +205,7 @@ func (h *adminHTTP) delegate(c *gin.Context) {
 		adminError(c, err)
 		return
 	}
-	writeRoomCookie(c, reviewCookie, joined.Room.Alias, token, joined.Session.ExpiresAt, false)
+	h.writeRoomCookie(c, reviewCookie, joined.Room.Alias, token, joined.Session.ExpiresAt, false)
 	writeRoomJSON(c, http.StatusCreated, gin.H{
 		"room": room.Info(joined.Room), "session": joined.Session, "room_url": "/r/" + joined.Room.Alias,
 	})

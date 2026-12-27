@@ -69,9 +69,10 @@ func (a Archive) validate() error {
 }
 
 type Server struct {
-	Listen         string   `mapstructure:"listen"`
-	PublicURL      string   `mapstructure:"public_url"`
-	TrustedProxies []string `mapstructure:"trusted_proxies"`
+	Listen            string   `mapstructure:"listen"`
+	PublicURL         string   `mapstructure:"public_url"`
+	AllowInsecureHTTP bool     `mapstructure:"allow_insecure_http"`
+	TrustedProxies    []string `mapstructure:"trusted_proxies"`
 }
 
 const DefaultPostgresMaxConnections = 24
@@ -240,6 +241,7 @@ func Load(path string) (Config, error) {
 type EditableSettings struct {
 	ContextTrackingEnabled bool                `json:"context_tracking_enabled"`
 	Protection             Protection          `json:"protection"`
+	ProofOfWorkUnavailable string              `json:"proof_of_work_unavailable,omitempty"`
 	CodeExecution          PreparationSettings `json:"code_execution"`
 	RoomDefaults           settings.Policy     `json:"room_defaults"`
 	Reviewer               Reviewer            `json:"reviewer"`
@@ -261,7 +263,7 @@ func (cfg Config) ResolveSettings(overrides settings.Overrides) (EditableSetting
 	if cfg.RoomDefaults.CodeExecution != nil {
 		execution = *cfg.RoomDefaults.CodeExecution
 	}
-	result := EditableSettings{ContextTrackingEnabled: cfg.ContextTrackingEnabled, Protection: cfg.Protection, Creation: cfg.Creation, Reviewer: cfg.Reviewer, Sources: make(map[string]string, len(cfg.sources)), CodeExecution: PreparationSettings{
+	result := EditableSettings{ContextTrackingEnabled: cfg.ContextTrackingEnabled, Protection: cfg.Protection, ProofOfWorkUnavailable: cfg.Server.proofOfWorkUnavailable(), Creation: cfg.Creation, Reviewer: cfg.Reviewer, Sources: make(map[string]string, len(cfg.sources)), CodeExecution: PreparationSettings{
 		PreloadMode: execution.PreloadMode, PreloadTimeout: execution.PreloadTimeout, PreloadRetries: execution.PreloadRetries,
 	}}
 	for key, source := range cfg.sources {
@@ -349,7 +351,7 @@ func (cfg Config) validateRuntime() error {
 	if cfg.Server.Listen == "" || len(cfg.Logging.Outputs) == 0 {
 		return fmt.Errorf("server or logging: %w", errInvalidConfig)
 	}
-	if err := validatePublicURL(cfg.Server.PublicURL); err != nil {
+	if err := validatePublicURL(cfg.Server.PublicURL, cfg.Server.AllowInsecureHTTP); err != nil {
 		return err
 	}
 	for _, proxy := range cfg.Server.TrustedProxies {
@@ -413,21 +415,34 @@ func validMetricsPath(value string) bool {
 	}
 }
 
-func validatePublicURL(raw string) error {
+func validatePublicURL(raw string, allowInsecureHTTP bool) error {
 	origin, err := url.Parse(raw)
 	if err != nil || origin.Hostname() == "" || origin.User != nil ||
 		(origin.Scheme != "http" && origin.Scheme != "https") || origin.RawQuery != "" ||
 		origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") {
 		return fmt.Errorf("public URL must be an HTTP origin: %w", errInvalidConfig)
 	}
-	if origin.Scheme == "http" {
-		host := origin.Hostname()
-		ip, _ := netip.ParseAddr(host)
-		if !strings.EqualFold(host, "localhost") && !ip.IsLoopback() {
-			return fmt.Errorf("public URL requires HTTPS outside localhost: %w", errInvalidConfig)
-		}
+	if remoteHTTP(origin) && !allowInsecureHTTP {
+		return fmt.Errorf("public URL requires HTTPS outside localhost: %w", errInvalidConfig)
 	}
 	return nil
+}
+
+func remoteHTTP(origin *url.URL) bool {
+	if origin == nil || origin.Scheme != "http" {
+		return false
+	}
+	host := origin.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return !strings.EqualFold(host, "localhost") && !ip.IsLoopback()
+}
+
+func (s Server) proofOfWorkUnavailable() string {
+	origin, _ := url.Parse(s.PublicURL)
+	if remoteHTTP(origin) {
+		return ProofOfWorkHTTPSMessage
+	}
+	return ""
 }
 
 const (
@@ -455,6 +470,7 @@ func defaults() map[string]any {
 	values["code_execution.max_concurrent_runs"] = execution.MaxConcurrentRuns
 	values["server.listen"] = "0.0.0.0:8080"
 	values["server.public_url"] = "http://localhost:8080"
+	values["server.allow_insecure_http"] = false
 	values["server.trusted_proxies"] = []string{}
 	values["logging.outputs"] = []Output{{Format: "json", Level: "info", Path: "stderr"}}
 	values["archive.active_snapshots"] = false
@@ -492,7 +508,7 @@ func (cfg Config) validateEditable(result EditableSettings) error {
 	var v settings.Validation
 	v.Require(result.Creation.PublicCreationEnabled || strings.TrimSpace(cfg.Admin.Token) != "", creationKey, "Disabling public creation requires an administrator token.", "Configure admin.token_file on the server and restart before disabling public room creation.")
 	v.Require(result.Reviewer.SecretLength >= access.MinReviewerLength && result.Reviewer.SecretLength <= access.MaxReviewerLength, reviewerLengthKey, "Reviewer secret length is out of range.", fmt.Sprintf("Enter a whole number between %d and %d.", access.MinReviewerLength, access.MaxReviewerLength))
-	v.Add(result.Protection.validate())
+	v.Add(result.Protection.validate(result.ProofOfWorkUnavailable))
 	return validateFields(v)
 }
 

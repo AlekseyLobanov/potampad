@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/logging"
 	"go.uber.org/zap"
@@ -165,8 +166,26 @@ func (p *Provider) failure(stage, trigger string, err error, started time.Time, 
 	} else {
 		fields = append(fields, zap.Any("active_revision", nil))
 	}
+	if proofOfWorkHTTPSFailure(err) {
+		fields = append(fields, zap.String("verification_error", config.ProofOfWorkHTTPSMessage), zap.String("hint", config.ProofOfWorkHTTPSHint))
+	}
 	p.logger.Error("runtime settings refresh failed", fields...)
 	return err
+}
+
+// Only fixed, allowlisted validation messages cross the startup/logging boundary.
+// Other validation errors can contain private keys from stored overrides.
+func proofOfWorkHTTPSFailure(err error) bool {
+	invalid, ok := errors.AsType[*settings.ValidationError](err)
+	if !ok {
+		return false
+	}
+	for _, issue := range invalid.Issues {
+		if (issue.Field == "protection.pow.create_enabled" || issue.Field == "protection.pow.export_enabled") && issue.Message == config.ProofOfWorkHTTPSMessage {
+			return true
+		}
+	}
+	return false
 }
 
 func refreshTrigger(trigger string) string {
@@ -185,6 +204,9 @@ func (p *Provider) Start(ctx context.Context) error {
 		return nil
 	}
 	if err := p.Refresh(ctx, startupTrigger); err != nil {
+		if proofOfWorkHTTPSFailure(err) {
+			return fmt.Errorf("initialize runtime settings: %w: %s %s", ErrUnavailable, config.ProofOfWorkHTTPSMessage, config.ProofOfWorkHTTPSHint)
+		}
 		return fmt.Errorf("initialize runtime settings: %w", ErrUnavailable)
 	}
 	worker, cancel := context.WithCancel(context.WithoutCancel(ctx))

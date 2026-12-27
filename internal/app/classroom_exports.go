@@ -44,6 +44,13 @@ func newClassroomStager(lifecycle fx.Lifecycle, cfg config.Config, logger *zap.L
 
 type metricsWorker func(context.Context)
 
+func (w metricsWorker) run(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	if w != nil {
+		w(ctx)
+	}
+}
+
 type routerComponents struct {
 	fx.Out
 	Router  *gin.Engine
