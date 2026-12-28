@@ -1,11 +1,14 @@
 package transport
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/gin-gonic/gin"
@@ -147,7 +150,12 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 	var err error
 	switch {
 	case strings.HasSuffix(path, "/overview"):
-		value, err = repo.ReviewGroupOverview(ctx, scope, c.Query("window"))
+		var result storage.GroupReviewOverview
+		result, err = repo.ReviewGroupOverview(ctx, scope, c.Query("window"))
+		if err == nil {
+			err = pageGroupReview(c, &result)
+		}
+		value = result
 	case strings.HasSuffix(path, "/history/at-time"):
 		at, parseErr := time.Parse(time.RFC3339Nano, c.Query("at"))
 		if parseErr != nil {
@@ -208,4 +216,22 @@ type groupReviewPatchRequest struct {
 
 func (r groupReviewPatchRequest) groupPatch() storage.GroupReviewPatch {
 	return storage.GroupReviewPatch{ExpectedVersion: *r.ExpectedVersion, Title: r.Title, Notes: r.Notes, BeginAt: r.BeginAt, EndAt: r.EndAt, TimeLimitMS: r.TimeLimitMS, MaxUsers: r.MaxUsers}
+}
+
+func pageGroupReview(c *gin.Context, result *storage.GroupReviewOverview) error {
+	p := storage.GroupReviewPage{Window: c.Query("window"), Sort: c.Query("sort"), Direction: c.Query("direction"), Search: c.Query("search"), Filter: c.Query("filter"), Cursor: c.Query("cursor")}
+	if raw, ok := c.GetQuery("limit"); ok {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 {
+			return collaboration.ErrInvalidRequest
+		}
+		p.Limit = limit
+	}
+	if p.Sort == "" && p.Direction == "" && p.Search == "" && p.Filter == "" && p.Cursor == "" && p.Limit == 0 {
+		return nil // One compact snapshot for the MVP's stable client-side order.
+	}
+	if err := result.Page(p); err != nil {
+		return fmt.Errorf("page group review: %w", err)
+	}
+	return nil
 }

@@ -104,6 +104,14 @@ func (c *analyticsCache) remove(element *list.Element) {
 	}
 }
 
+func (c *analyticsCache) discard(key string, builtAt time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element := c.entries[key]; element != nil && element.Value.(*analyticsCacheEntry).builtAt.Equal(builtAt) {
+		c.remove(element)
+	}
+}
+
 func (c *analyticsCache) get(key string, now time.Time, target any) bool {
 	if c == nil || !c.stats.Config.Enabled {
 		return false

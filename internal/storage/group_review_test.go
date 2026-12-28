@@ -142,8 +142,16 @@ func TestGroupReviewIntervals(t *testing.T) {
 	hidden := make([]reviewInterval, 0, 3)
 	hidden = append(hidden, reviewInterval{start: at(60), end: at(120)}, reviewInterval{start: at(90), end: at(180)})
 	result := summarizeIntervals(hidden, start, at(600))
-	if result.Count != 1 || result.DurationMS != 120000 {
+	if result.Count != 1 || result.DurationMS != 120000 || result.Fraction == nil || *result.Fraction != 0.2 || result.RatePerTenMinutes == nil || *result.RatePerTenMinutes != 1 {
 		t.Fatalf("hidden: %+v", result)
+	}
+	focus := summarizeIntervals([]reviewInterval{{start: at(50), end: at(120)}}, start, at(600))
+	if focus.DurationMS != 70000 {
+		t.Fatalf("focus: %+v", focus)
+	}
+	zero := summarizeIntervals(nil, start, at(600))
+	if zero.Fraction == nil || *zero.Fraction != 0 || zero.RatePerTenMinutes == nil || *zero.RatePerTenMinutes != 0 {
+		t.Fatalf("measured zero: %+v", zero)
 	}
 	combined := summarizeIntervals(append(hidden, reviewInterval{start: at(50), end: at(120)}), start, at(600))
 	if combined.DurationMS != 130000 {
@@ -155,8 +163,39 @@ func TestGroupReviewIntervals(t *testing.T) {
 	}
 }
 
+func TestGroupReviewIntervalEdges(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	row := GroupReviewRow{end: at(600)}
+	if _, ok := normalizeGroupInterval(&row, "room_connection_lost", timestampValue{at(599)}, nil, nil, false); ok {
+		t.Fatal("one-second server gap counted")
+	}
+	gap, ok := normalizeGroupInterval(&row, "room_connection_lost", timestampValue{at(590)}, nil, nil, false)
+	ongoing := summarizeIntervals([]reviewInterval{gap}, start, at(600))
+	if !ok || ongoing.CurrentMS != 10000 || ongoing.Count != 1 {
+		t.Fatalf("pending server gap: %+v", ongoing)
+	}
+	row.ClosedAt = new(at(600))
+	closed, ok := normalizeGroupInterval(&row, "page_hidden", timestampValue{at(590)}, &timestampValue{at(590)}, nil, false)
+	clipped := summarizeIntervals([]reviewInterval{closed}, start, at(600))
+	if !ok || clipped.DurationMS != 10000 || clipped.CurrentMS != 0 {
+		t.Fatalf("closed context episode: %+v", clipped)
+	}
+	unknown := summarizeIntervals([]reviewInterval{{start: at(590), unknown: true}}, start, at(600))
+	if !unknown.Incomplete || unknown.Count != 1 || unknown.DurationMS != 0 || unknown.Fraction != nil || unknown.RatePerTenMinutes != nil {
+		t.Fatalf("incomplete context: %+v", unknown)
+	}
+}
+
 func TestGroupReviewQueryBound(t *testing.T) {
-	store, _, group := seatRoom(t, "sqlite", nil)
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) { checkGroupReviewQueryBound(t, driver) })
+	}
+}
+
+func checkGroupReviewQueryBound(t *testing.T, driver string) {
+	t.Helper()
+	store, _, group := seatRoom(t, driver, nil)
 	ctx := t.Context()
 	scope := GroupReviewScope{GroupID: group.ID}
 	for n := 2; n <= 50; n++ {
@@ -185,5 +224,48 @@ func TestGroupReviewQueryBound(t *testing.T) {
 	}
 	if delta := store.AnalyticsCacheStats().OverviewQueries - before.OverviewQueries; delta != 3 {
 		t.Fatalf("warm queries=%d, want 3", delta)
+	}
+}
+
+func TestGroupReviewCoalescing(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) { checkGroupReviewCoalescing(t, driver) })
+	}
+}
+
+func checkGroupReviewCoalescing(t *testing.T, driver string) {
+	t.Helper()
+	s, _, group := seatRoom(t, driver, nil)
+	for range 9 {
+		if _, err := s.CreateManagedRoom(t.Context(), Principal{Kind: PrincipalAdmin}, newUUID(time.Now()), ManagedRoomInput{GroupID: &group.ID, Policy: settings.DefaultPolicy()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	s.now = func() time.Time { return now }
+	s.ConfigureAnalyticsCache(cacheFixtureConfig(true))
+	scope := GroupReviewScope{GroupID: group.ID}
+	const readers = 10
+	start := make(chan struct{})
+	results := make(chan error, readers)
+	for range readers {
+		go func() {
+			<-start
+			_, err := s.ReviewGroupOverview(t.Context(), scope, "15m")
+			results <- err
+		}()
+	}
+	close(start)
+	for range readers {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats := s.AnalyticsCacheStats()
+	// One six-query builder. A cold follower reads authorization before waiting
+	// and then performs the three-query warm path on a fresh transaction.
+	const maxQueries = 6 + (readers-1)*4
+	if stats.Builds != 1 || stats.Hits != readers-1 || stats.OverviewQueries > maxQueries {
+		t.Fatalf("coalescing: %+v", stats)
 	}
 }

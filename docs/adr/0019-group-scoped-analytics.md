@@ -38,3 +38,21 @@ completed analytics results and numeric group snapshots; incremental exact
 history continuation remains an optimization candidate requiring a compact
 fact representation and eviction-aware state. The advancing-cut cache path
 itself did not show a measurable regression in this diagnostic.
+
+In a synchronized five-reviewer diagnostic, claiming the group calculation
+only after retrieving room metadata scanned fewer rows but did not reduce
+aggregate SQL time. The follow-up claims a cold group/window calculation
+immediately after the shared-database authority check. Followers close their
+read transaction, wait, and reauthorize before fetching fresh room metadata.
+A freshly calculated membership fingerprint includes room IDs, first entry,
+closure, and context recording policy. It gates cache use and invalidation;
+a snapshot never supplies facts newer than its own event and review cuts.
+
+A two-process PostgreSQL diagnostic with fifty independently writing rooms
+and five alternating reviewers measured 2.617 seconds aggregate overview SQL
+time without caching and 1.109 seconds with caching (57.6% lower), while all
+3,000 accepted edits and final exact history results matched in each profile.
+The enabled-cache overview p95 was 58.90 ms and confirmation p95 was 14.66 ms,
+compared with 14.08 ms without observers. These short measurements support
+the bounded group-result policy; longer repeated profiles are recorded by
+the integration benchmark protocol.

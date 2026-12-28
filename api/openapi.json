@@ -9526,6 +9526,65 @@
               ],
               "default": "15m"
             }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "status",
+                "last_edit",
+                "hidden",
+                "disconnected",
+                "unfocused",
+                "runs",
+                "elapsed",
+                "remaining"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ],
         "responses": {
@@ -10632,6 +10691,65 @@
                 "all"
               ],
               "default": "15m"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "status",
+                "last_edit",
+                "hidden",
+                "disconnected",
+                "unfocused",
+                "runs",
+                "elapsed",
+                "remaining"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ],
@@ -18420,6 +18538,19 @@
                   "type": "integer",
                   "format": "int64",
                   "minimum": 0
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "unfocused": {
+                  "type": "boolean"
+                },
+                "disconnected": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -18517,6 +18648,30 @@
                 "type": "integer",
                 "format": "int64",
                 "minimum": 0
+              },
+              "context": {
+                "type": "object",
+                "properties": {
+                  "hidden": {
+                    "$ref": "#/components/schemas/GroupReviewContextAggregate"
+                  },
+                  "unfocused": {
+                    "$ref": "#/components/schemas/GroupReviewContextAggregate"
+                  },
+                  "outside_focus": {
+                    "$ref": "#/components/schemas/GroupReviewContextAggregate"
+                  },
+                  "disconnected": {
+                    "$ref": "#/components/schemas/GroupReviewContextAggregate"
+                  }
+                },
+                "required": [
+                  "hidden",
+                  "unfocused",
+                  "outside_focus",
+                  "disconnected"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -18525,7 +18680,8 @@
               "active",
               "disconnected",
               "closed",
-              "context_measured"
+              "context_measured",
+              "context"
             ],
             "additionalProperties": false
           },
@@ -18533,6 +18689,14 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -18541,7 +18705,9 @@
           "rights",
           "rows",
           "totals",
-          "refresh_ms"
+          "refresh_ms",
+          "matched",
+          "next_cursor"
         ],
         "additionalProperties": false
       },
@@ -18722,6 +18888,34 @@
           "overview_queries",
           "overview_rows_read",
           "overview_sql_ns"
+        ],
+        "additionalProperties": false
+      },
+      "GroupReviewContextAggregate": {
+        "type": "object",
+        "properties": {
+          "rooms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "measured": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fraction": {
+            "type": "number",
+            "nullable": true
+          },
+          "median_duration_ms": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "rooms",
+          "measured",
+          "fraction",
+          "median_duration_ms"
         ],
         "additionalProperties": false
       }

@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	groupReviewShortWindow = 15 * time.Minute
-	groupReviewRefresh     = 5 * time.Second
-	groupReviewMaxBuckets  = 120
-	groupReviewRateWindow  = 10 * time.Minute
+	groupReviewShortWindow     = 15 * time.Minute
+	groupReviewDefaultWindow   = "15m"
+	groupReviewContextComplete = "complete"
+	groupReviewRefresh         = 5 * time.Second
+	groupReviewMaxBuckets      = 120
+	groupReviewRateWindow      = 10 * time.Minute
 )
 
 type ReviewIntervalSummary struct {
@@ -52,35 +54,60 @@ type GroupReviewRow struct {
 	start, end     time.Time
 }
 
+type GroupReviewEditBucket struct {
+	analytics.EditBucket
+	Runs         int  `json:"runs,omitempty"`
+	Hidden       bool `json:"hidden,omitempty"`
+	Unfocused    bool `json:"unfocused,omitempty"`
+	Disconnected bool `json:"disconnected,omitempty"`
+}
+
 type GroupReviewFacts struct {
-	FactsEventSeq  int64                  `json:"facts_through_event_seq"`
-	FactsReviewSeq int64                  `json:"facts_through_review_seq"`
-	RunCount       int                    `json:"run_count_window"`
-	Revisions      int64                  `json:"revision_count_window"`
-	ContextQuality string                 `json:"context_quality"`
-	Hidden         ReviewIntervalSummary  `json:"hidden"`
-	Unfocused      ReviewIntervalSummary  `json:"unfocused"`
-	OutsideFocus   ReviewIntervalSummary  `json:"outside_focus"`
-	Disconnected   ReviewIntervalSummary  `json:"disconnected"`
-	Edits          []analytics.EditBucket `json:"edits"`
+	FactsEventSeq  int64                   `json:"facts_through_event_seq"`
+	FactsReviewSeq int64                   `json:"facts_through_review_seq"`
+	RunCount       int                     `json:"run_count_window"`
+	Revisions      int64                   `json:"revision_count_window"`
+	ContextQuality string                  `json:"context_quality"`
+	Hidden         ReviewIntervalSummary   `json:"hidden"`
+	Unfocused      ReviewIntervalSummary   `json:"unfocused"`
+	OutsideFocus   ReviewIntervalSummary   `json:"outside_focus"`
+	Disconnected   ReviewIntervalSummary   `json:"disconnected"`
+	Edits          []GroupReviewEditBucket `json:"edits"`
+}
+
+type GroupReviewContextAggregate struct {
+	Rooms            int      `json:"rooms"`
+	Measured         int      `json:"measured"`
+	Fraction         *float64 `json:"fraction"`
+	MedianDurationMS *float64 `json:"median_duration_ms"`
+}
+
+type GroupReviewContextTotals struct {
+	Hidden       GroupReviewContextAggregate `json:"hidden"`
+	Unfocused    GroupReviewContextAggregate `json:"unfocused"`
+	OutsideFocus GroupReviewContextAggregate `json:"outside_focus"`
+	Disconnected GroupReviewContextAggregate `json:"disconnected"`
 }
 
 type GroupReviewTotals struct {
-	Rooms           int `json:"rooms"`
-	Started         int `json:"started"`
-	Active          int `json:"active"`
-	Disconnected    int `json:"disconnected"`
-	Closed          int `json:"closed"`
-	ContextMeasured int `json:"context_measured"`
+	Rooms           int                      `json:"rooms"`
+	Started         int                      `json:"started"`
+	Active          int                      `json:"active"`
+	Disconnected    int                      `json:"disconnected"`
+	Closed          int                      `json:"closed"`
+	ContextMeasured int                      `json:"context_measured"`
+	Context         GroupReviewContextTotals `json:"context"`
 }
 
 type GroupReviewOverview struct {
-	AsOf      time.Time          `json:"as_of"`
-	Group     RoomGroup          `json:"group"`
-	Rights    GroupReviewSession `json:"rights"`
-	Rows      []GroupReviewRow   `json:"rows"`
-	Totals    GroupReviewTotals  `json:"totals"`
-	RefreshMS int                `json:"refresh_ms"`
+	AsOf       time.Time          `json:"as_of"`
+	Group      RoomGroup          `json:"group"`
+	Rights     GroupReviewSession `json:"rights"`
+	Rows       []GroupReviewRow   `json:"rows"`
+	Totals     GroupReviewTotals  `json:"totals"`
+	RefreshMS  int                `json:"refresh_ms"`
+	Matched    int                `json:"matched"`
+	NextCursor *string            `json:"next_cursor"`
 }
 
 func (s *Rooms) ReviewGroupOverview(ctx context.Context, scope GroupReviewScope, window string) (GroupReviewOverview, error) {
@@ -97,11 +124,11 @@ func (s *Rooms) ReviewGroupOverview(ctx context.Context, scope GroupReviewScope,
 func (s *Rooms) reviewGroupOverview(ctx context.Context, scope GroupReviewScope, window string) (GroupReviewOverview, error) {
 	var length time.Duration
 	switch window {
-	case "", "15m":
+	case "", groupReviewDefaultWindow:
 		length = groupReviewShortWindow
 	case "60m":
 		length = time.Hour
-	case "all":
+	case reviewAll:
 	default:
 		return GroupReviewOverview{}, collaboration.ErrInvalidRequest
 	}
@@ -117,6 +144,11 @@ func (s *Rooms) reviewGroupOverview(ctx context.Context, scope GroupReviewScope,
 	if err != nil {
 		return GroupReviewOverview{}, err
 	}
+	lookup, err := s.startGroupReviewCache(rights.GroupID, window, now)
+	if err != nil {
+		return GroupReviewOverview{}, err
+	}
+	defer lookup.close()
 	started = time.Now()
 	group, err := s.readRoomGroup(ctx, tx, rights.GroupID, now)
 	s.observeOverviewSQL(started, 1)
@@ -128,10 +160,11 @@ func (s *Rooms) reviewGroupOverview(ctx context.Context, scope GroupReviewScope,
 	if err := s.readGroupReviewRows(ctx, tx, &result, length); err != nil {
 		return GroupReviewOverview{}, err
 	}
-	if err := s.cachedGroupReviewFacts(ctx, tx, &result, window); err != nil {
+	if err := s.cachedGroupReviewFacts(ctx, tx, &result, &lookup); err != nil {
 		return GroupReviewOverview{}, err
 	}
 	updateGroupReviewTotals(&result, now)
+	result.Matched = len(result.Rows)
 	return result, nil
 }
 
@@ -160,12 +193,45 @@ func updateGroupReviewTotals(result *GroupReviewOverview, now time.Time) {
 			result.Totals.Disconnected++
 			row.Status = "connection_lost"
 		} else if row.Status != ManagedClosed && row.Hidden.CurrentMS > 0 {
-			row.Status = "page_hidden"
+			row.Status = reviewPageHidden
 		}
-		if row.ContextQuality == "complete" {
+		if row.ContextQuality == groupReviewContextComplete && row.Hidden.Fraction != nil {
 			result.Totals.ContextMeasured++
 		}
 	}
+	result.Totals.Context = GroupReviewContextTotals{
+		Hidden:       reviewContextAggregate(result.Rows, func(r GroupReviewRow) ReviewIntervalSummary { return r.Hidden }),
+		Unfocused:    reviewContextAggregate(result.Rows, func(r GroupReviewRow) ReviewIntervalSummary { return r.Unfocused }),
+		OutsideFocus: reviewContextAggregate(result.Rows, func(r GroupReviewRow) ReviewIntervalSummary { return r.OutsideFocus }),
+		Disconnected: reviewContextAggregate(result.Rows, func(r GroupReviewRow) ReviewIntervalSummary { return r.Disconnected }),
+	}
+}
+
+func reviewContextAggregate(rows []GroupReviewRow, selectSummary func(GroupReviewRow) ReviewIntervalSummary) GroupReviewContextAggregate {
+	var result GroupReviewContextAggregate
+	var durations []int64
+	for _, row := range rows {
+		if row.ContextQuality != groupReviewContextComplete {
+			continue
+		}
+		summary := selectSummary(row)
+		if summary.Fraction == nil {
+			continue
+		}
+		durations = append(durations, summary.DurationMS)
+		if summary.Count > 0 || summary.DurationMS > 0 {
+			result.Rooms++
+		}
+	}
+	result.Measured = len(durations)
+	if result.Measured > 0 {
+		slices.Sort(durations)
+		result.Fraction = new(float64(result.Rooms) / float64(result.Measured))
+		const middleValues = 2
+		median := (float64(durations[(result.Measured-1)/middleValues]) + float64(durations[result.Measured/middleValues])) / middleValues
+		result.MedianDurationMS = &median
+	}
+	return result
 }
 
 func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *GroupReviewOverview, length time.Duration) error {
@@ -205,9 +271,12 @@ func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *Gro
 func initializeReviewRow(row *GroupReviewRow, joined, deadline, end, closed, begin *timestampValue, now time.Time, length time.Duration) {
 	row.ContextQuality = "disabled"
 	if row.contextEnabled {
-		row.ContextQuality = "complete"
+		row.ContextQuality = "unavailable"
+		if joined != nil {
+			row.ContextQuality = groupReviewContextComplete
+		}
 	}
-	row.Edits = []analytics.EditBucket{}
+	row.Edits = []GroupReviewEditBucket{}
 	row.FactsEventSeq, row.FactsReviewSeq = row.EventSeq, row.ReviewSeq
 	row.end = now
 	if closed != nil && closed.Before(row.end) {
@@ -243,7 +312,10 @@ func initializeReviewRow(row *GroupReviewRow, joined, deadline, end, closed, beg
 				step = max(step, (row.end.Sub(row.start)+groupReviewMaxBuckets-1)/groupReviewMaxBuckets)
 			}
 			for at := row.start; at.Before(row.end); at = at.Add(step) {
-				row.Edits = append(row.Edits, analytics.EditBucket{StartedAt: at, EndedAt: minTime(at.Add(step), row.end)})
+				var bucket GroupReviewEditBucket
+				bucket.StartedAt = at
+				bucket.EndedAt = minTime(at.Add(step), row.end)
+				row.Edits = append(row.Edits, bucket)
 			}
 		}
 	}
@@ -359,13 +431,9 @@ func (s *Rooms) readGroupEdits(ctx context.Context, tx *sql.Tx, groupID string, 
 			continue
 		}
 		r.Revisions += count
-		for i := range r.Edits {
-			b := &r.Edits[i]
-			if !at.Before(b.StartedAt) && at.Before(b.EndedAt) {
-				b.Added += added
-				b.Deleted += deleted
-				break
-			}
+		if b := reviewBucketAt(r.Edits, at.Time); b != nil {
+			b.Added += added
+			b.Deleted += deleted
 		}
 	}
 	if err := edits.Err(); err != nil {
@@ -396,6 +464,9 @@ func (s *Rooms) readGroupRuns(ctx context.Context, tx *sql.Tx, groupID string, e
 		r := byID[id]
 		if r != nil && !r.start.IsZero() && !at.Before(r.start) && at.Before(r.end) {
 			r.RunCount++
+			if b := reviewBucketAt(r.Edits, at.Time); b != nil {
+				b.Runs++
+			}
 		}
 	}
 	if err := runs.Err(); err != nil {
@@ -442,17 +513,58 @@ func (s *Rooms) readGroupIntervals(ctx context.Context, tx *sql.Tx, groupID stri
 	if err := intervals.Err(); err != nil {
 		return fmt.Errorf("iterate group context: %w", err)
 	}
-	for id, f := range facts {
-		r := byID[id]
+	for id, r := range byID {
+		if !r.contextEnabled || r.start.IsZero() {
+			continue
+		}
+		f := facts[id]
 		r.Hidden = summarizeIntervals(f["page_hidden"], r.start, r.end)
 		r.Unfocused = summarizeIntervals(f["window_unfocused"], r.start, r.end)
 		r.Disconnected = summarizeIntervals(f["room_connection_lost"], r.start, r.end)
 		r.OutsideFocus = summarizeIntervals(append(f["page_hidden"], f["window_unfocused"]...), r.start, r.end)
+		markReviewContext(r.Edits, f["page_hidden"], func(bucket *GroupReviewEditBucket) { bucket.Hidden = true })
+		markReviewContext(r.Edits, f["window_unfocused"], func(bucket *GroupReviewEditBucket) { bucket.Unfocused = true })
+		markReviewContext(r.Edits, f["room_connection_lost"], func(bucket *GroupReviewEditBucket) { bucket.Disconnected = true })
 		if r.Hidden.Incomplete || r.Unfocused.Incomplete || r.Disconnected.Incomplete {
 			r.ContextQuality = "incomplete"
 		}
 	}
 	return nil
+}
+
+func reviewBucketAt(buckets []GroupReviewEditBucket, at time.Time) *GroupReviewEditBucket {
+	index := sort.Search(len(buckets), func(i int) bool { return buckets[i].EndedAt.After(at) })
+	if index == len(buckets) || at.Before(buckets[index].StartedAt) {
+		return nil
+	}
+	return &buckets[index]
+}
+
+// Mark occupied buckets without expanding each interval over every bucket.
+// Occupancy is deliberately separate from exact interval duration summaries.
+func markReviewContext(buckets []GroupReviewEditBucket, intervals []reviewInterval, mark func(*GroupReviewEditBucket)) {
+	if len(buckets) == 0 || len(intervals) == 0 {
+		return
+	}
+	delta := make([]int, len(buckets)+1)
+	for _, interval := range intervals {
+		if interval.unknown || !interval.end.After(interval.start) {
+			continue
+		}
+		first := sort.Search(len(buckets), func(i int) bool { return buckets[i].EndedAt.After(interval.start) })
+		last := sort.Search(len(buckets), func(i int) bool { return !buckets[i].StartedAt.Before(interval.end) })
+		if first < last {
+			delta[first]++
+			delta[last]--
+		}
+	}
+	active := 0
+	for i := range buckets {
+		active += delta[i]
+		if active > 0 {
+			mark(&buckets[i])
+		}
+	}
 }
 
 func normalizeGroupInterval(r *GroupReviewRow, kind string, observed timestampValue, start, end *timestampValue, finished bool) (reviewInterval, bool) {
@@ -475,55 +587,104 @@ func normalizeGroupInterval(r *GroupReviewRow, kind string, observed timestampVa
 	return i, true
 }
 
-// Only numeric facts are retained. The membership key is rebuilt from the fresh
-// authorized snapshot on every call, along with current metadata and timers.
+// Only numeric facts are retained. The stable group/window key allows cold
+// followers to wait after authorization, before reading all room metadata.
+// A fresh membership fingerprint still gates use of the cached facts.
 type cachedGroupReview struct {
-	AsOf  time.Time
-	Facts map[string]GroupReviewFacts
+	AsOf       time.Time
+	Membership [sha256.Size]byte
+	Facts      map[string]GroupReviewFacts
 }
 
-func (s *Rooms) cachedGroupReviewFacts(ctx context.Context, tx *sql.Tx, result *GroupReviewOverview, window string) error {
+type groupReviewCacheLookup struct {
+	cache   *analyticsCache
+	key     string
+	value   *cachedGroupReview
+	release func()
+}
+
+func (s *Rooms) startGroupReviewCache(groupID, window string, now time.Time) (groupReviewCacheLookup, error) {
 	cache := s.analyticsCache
 	if cache == nil || !cache.stats.Config.Enabled || cache.stats.Config.OverviewTTL == 0 {
-		return s.readGroupReviewFacts(ctx, tx, result)
+		return groupReviewCacheLookup{}, nil
 	}
+	if window == "" {
+		window = groupReviewDefaultWindow
+	}
+	key := "group:" + groupID + ":" + window
+	lookup := groupReviewCacheLookup{cache: cache, key: key}
+	var value cachedGroupReview
+	if cache.get(key, now, &value) {
+		lookup.value = &value
+		return lookup, nil
+	}
+	var err error
+	lookup.release, err = cache.claim(key)
+	return lookup, err
+}
+
+func (l *groupReviewCacheLookup) close() {
+	if l.release != nil {
+		l.release()
+	}
+}
+
+func groupReviewMembership(rows []GroupReviewRow) [sha256.Size]byte {
 	var key strings.Builder
-	key.WriteString("group:" + result.Group.ID + ":" + window)
-	for _, row := range result.Rows {
+	for _, row := range rows {
 		key.WriteString(":" + row.ID)
 		if row.FirstJoinAt != nil {
-			key.WriteString(row.FirstJoinAt.Format(time.RFC3339Nano))
+			key.WriteString("+joined:" + row.FirstJoinAt.Format(time.RFC3339Nano))
 		}
 		if row.ClosedAt != nil {
-			key.WriteString(row.ClosedAt.Format(time.RFC3339Nano))
+			key.WriteString("+closed:" + row.ClosedAt.Format(time.RFC3339Nano))
 		}
 		if row.contextEnabled {
 			key.WriteString("+context")
 		}
 	}
-	digest := sha256.Sum256([]byte(key.String()))
-	cacheKey := "group:" + hex.EncodeToString(digest[:])
-	var cached cachedGroupReview
-	if cache.get(cacheKey, result.AsOf, &cached) {
-		result.AsOf = cached.AsOf
-		for i := range result.Rows {
-			row := &result.Rows[i]
-			row.GroupReviewFacts = cached.Facts[row.ID]
+	return sha256.Sum256([]byte(key.String()))
+}
+
+func (s *Rooms) cachedGroupReviewFacts(ctx context.Context, tx *sql.Tx, result *GroupReviewOverview, lookup *groupReviewCacheLookup) error {
+	if lookup.cache == nil {
+		return s.readGroupReviewFacts(ctx, tx, result)
+	}
+	membership := groupReviewMembership(result.Rows)
+	if cached := lookup.value; cached != nil {
+		if cached.Membership == membership {
+			if cached.AsOf.After(result.AsOf) || slices.ContainsFunc(result.Rows, func(row GroupReviewRow) bool {
+				facts := cached.Facts[row.ID]
+				return facts.FactsEventSeq > row.EventSeq || facts.FactsReviewSeq > row.ReviewSeq
+			}) {
+				// A later snapshot may have finished first. Use this transaction's
+				// own facts without replacing the newer cached entry.
+				return s.readGroupReviewFacts(ctx, tx, result)
+			}
+			result.AsOf = cached.AsOf
+			for i := range result.Rows {
+				row := &result.Rows[i]
+				row.GroupReviewFacts = cached.Facts[row.ID]
+			}
+			return nil
 		}
-		return nil
+		// Membership, first admission, closure or recording policy changed.
+		// Remove only the candidate read by this request, and let followers
+		// reauthorize from a new transaction if another builder won the race.
+		lookup.cache.discard(lookup.key, cached.AsOf)
+		var err error
+		lookup.release, err = lookup.cache.claim(lookup.key)
+		if err != nil {
+			return err
+		}
 	}
-	finish, err := cache.claim(cacheKey)
-	if err != nil {
-		return err
-	}
-	defer finish()
 	if err := s.readGroupReviewFacts(ctx, tx, result); err != nil {
 		return err
 	}
-	cached = cachedGroupReview{AsOf: result.AsOf, Facts: make(map[string]GroupReviewFacts, len(result.Rows))}
+	cached := cachedGroupReview{AsOf: result.AsOf, Membership: membership, Facts: make(map[string]GroupReviewFacts, len(result.Rows))}
 	for _, row := range result.Rows {
 		cached.Facts[row.ID] = row.GroupReviewFacts
 	}
-	cache.put(cacheKey, result.AsOf, cache.stats.Config.OverviewTTL, cached)
+	lookup.cache.put(lookup.key, result.AsOf, lookup.cache.stats.Config.OverviewTTL, cached)
 	return nil
 }

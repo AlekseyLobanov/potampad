@@ -48,6 +48,9 @@ func TestGroupReviewHTTP(t *testing.T) {
 		t.Fatalf("invalid cookie attributes")
 	}
 	call("GET", path+"/overview", "", "", cookie, true, 200)
+	call("GET", path+"/overview?sort=title&limit=1&search=nonexistent", "", "", cookie, true, 200)
+	call("GET", path+"/overview?limit=1&cursor=invalid", "", "", cookie, true, 400)
+	call("GET", path+"/overview?limit=-1", "", "", cookie, true, 400)
 	call("GET", base+"/overview", "", "", cookie, true, 401)
 	calls := path + "/rooms/" + room.ID
 	call("GET", calls, "", "", cookie, true, 200)
@@ -56,6 +59,7 @@ func TestGroupReviewHTTP(t *testing.T) {
 	call("GET", calls+"/admissions", "", "", cookie, true, 200)
 	call("PATCH", calls+"/metadata", `{"title":"invalid"}`, "", cookie, true, 400)
 	call("PATCH", calls+"/limits", `{"expected_version":1,"role":"reviewer"}`, "", cookie, true, 400)
+	call("PATCH", calls+"/metadata", `{"expected_version":1,"group_id":"foreign"}`, "", cookie, true, 400)
 	call("POST", calls+"/close", `{}`, "", cookie, true, 403)
 	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Updated"}`, "", cookie, true, 200)
 	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Stale"}`, "", cookie, true, 409)
