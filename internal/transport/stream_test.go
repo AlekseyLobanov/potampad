@@ -27,12 +27,8 @@ func TestStreamParity(t *testing.T) {
 	svc := collaboration.NewService(storage.NewRooms("sqlite", zap.NewNop(), db))
 	actor := collaboration.Actor{Alias: "updates-demo", Token: access.Hash(owner.Value)}
 
-	t.Run("notification loss and applied cursor", func(t *testing.T) {
-		stream := openEventStream(t, server.URL, editor, "1", "99", owner)
-		defer func() { _ = stream.Body.Close() }()
-		if stream.StatusCode != http.StatusOK || stream.Header.Get("Content-Type") != "text/event-stream" {
-			t.Fatalf("stream refused: %v", stream.Status)
-		}
+	push := func(t *testing.T) {
+		t.Helper()
 		receipt, err := svc.PushBatch(t.Context(), actor, collaboration.BatchRequest{
 			ProtocolVersion: 1, ClientID: editor, BatchID: retryBatchID,
 			Updates: []collaboration.Edit{{Changes: json.RawMessage(`[[0,"first"]]`)}},
@@ -40,14 +36,29 @@ func TestStreamParity(t *testing.T) {
 		if err != nil || receipt.EventSeq != 2 {
 			t.Fatalf("direct commit: %+v %v", receipt, err)
 		}
-		readEventID(t, stream, "2")
+	}
+
+	t.Run("notification loss and applied cursor", func(t *testing.T) {
+		stream := openEventStream(t, server.URL, editor, "1", "99", owner)
+		defer func() { _ = stream.Body.Close() }()
+		if stream.StatusCode != http.StatusOK || stream.Header.Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("stream refused: %v", stream.Status)
+		}
+		push(t)
+		if text := readFallbackEdit(t, bufio.NewScanner(stream.Body), 2, ""); text != "first" {
+			t.Fatal("wrong replay text", text)
+		}
 	})
 	t.Run("reconnect replays unapplied event", func(t *testing.T) {
+		push(t)
 		stream := openEventStream(t, server.URL, editor, "1", "2", owner)
 		defer func() { _ = stream.Body.Close() }()
-		readEventID(t, stream, "2")
+		if text := readFallbackEdit(t, bufio.NewScanner(stream.Body), 2, ""); text != "first" {
+			t.Fatal("wrong replay text", text)
+		}
 	})
 	t.Run("close terminates guest stream", func(t *testing.T) {
+		push(t)
 		guest := responseCookie(t, browserCall(router, http.MethodPost, editRoom+"/join", `{"display_name":"Sam"}`, nil))
 		client := editorClient(t, router, guest)
 		stream := openEventStream(t, server.URL, client, "2", "", guest)

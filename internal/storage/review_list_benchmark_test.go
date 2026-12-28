@@ -12,9 +12,18 @@ import (
 )
 
 func BenchmarkReviewListVersion(b *testing.B) {
+	benchmarkReviewListVersion(b, "sqlite")
+}
+
+func BenchmarkReviewListVersionPostgres(b *testing.B) {
+	benchmarkReviewListVersion(b, "postgres")
+}
+
+func benchmarkReviewListVersion(b *testing.B, driver string) {
+	b.Helper()
 	for _, revisions := range []int{50, 1000, 8000} {
 		b.Run(fmt.Sprintf("rows=%d", revisions), func(b *testing.B) {
-			store, actor := seedReviewListBenchmark(b, revisions)
+			store, actor := seedReviewListBenchmarkDriver(b, driver, revisions)
 			first := history.Query{View: history.ReviewListView, Detail: "revisions", Limit: 50, CompactRuns: true}
 			benchmarkReviewListRequest(b, "head", store, actor, first)
 			if revisions != 8000 {
@@ -41,6 +50,14 @@ func benchmarkReviewListRequest(b *testing.B, name string, store *Rooms, actor c
 		b.Run(fmt.Sprintf("%s/version=%t", name, version), func(b *testing.B) {
 			query := q
 			query.ListVersion = version
+			raw, err := store.ReviewHistory(b.Context(), actor, query)
+			if err != nil {
+				b.Fatal(err)
+			}
+			page := raw.(ReviewPage)
+			if len(page.Items) == 0 || (page.ListVersion != "") != version || (page.HasMore && page.Next == 0) {
+				b.Fatal("invalid review page")
+			}
 			b.ReportAllocs()
 			for b.Loop() {
 				if _, err := store.ReviewHistory(b.Context(), actor, query); err != nil {
@@ -53,8 +70,14 @@ func benchmarkReviewListRequest(b *testing.B, name string, store *Rooms, actor c
 
 func seedReviewListBenchmark(b *testing.B, revisions int) (*Rooms, collaboration.Actor) {
 	b.Helper()
+	return seedReviewListBenchmarkDriver(b, "sqlite", revisions)
+}
+
+func seedReviewListBenchmarkDriver(b *testing.B, driver string, revisions int) (*Rooms, collaboration.Actor) {
+	b.Helper()
 	ctx := b.Context()
-	store := NewRooms("sqlite", zap.NewNop(), openRoomContractDB(b, "sqlite"))
+	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(b, driver))
+	verifyBenchmarkDriver(b, store)
 	input := roomInput("history-list-benchmark")
 	if _, err := store.Create(ctx, input); err != nil {
 		b.Fatal(err)

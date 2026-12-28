@@ -27,18 +27,19 @@ func BenchmarkAnalytics(b *testing.B) {
 			policy := settings.DefaultPolicy().Analytics.WithTimelineDefaults()
 			methods := []struct {
 				name string
+				want int
 				run  func() int
 			}{
-				{"EditSeries", func() int { return len(EditSeries(facts, start, end, start, end, time.Minute, 500)) }},
-				{"SizeSeries", func() int { return len(SizeSeries(facts, start, end, SizePoint{CharCount: 240 * 1024}, 500)) }},
-				{"Buckets", func() int { return len(Buckets(facts, 500)) }},
-				{"Markers", func() int { return len(Markers(facts, policy)) }},
+				{"EditSeries", int(end.Sub(start)/time.Minute) + 1, func() int { return len(EditSeries(facts, start, end, start, end, time.Minute, 500)) }},
+				{"SizeSeries", 2, func() int { return len(SizeSeries(facts, start, end, SizePoint{CharCount: 240 * 1024}, 500)) }},
+				{"Buckets", 500, func() int { return len(Buckets(facts, 500)) }},
+				{"Markers", 0, func() int { return len(Markers(facts, policy)) }},
 			}
 			for _, method := range methods {
 				b.Run(method.name, func(b *testing.B) {
 					b.ReportAllocs()
 					for b.Loop() {
-						if method.run() < 0 {
+						if method.run() != method.want {
 							b.Fatal("invalid result length")
 						}
 					}

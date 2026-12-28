@@ -15,10 +15,19 @@ import (
 // BenchmarkHistoryAnalytics measures one complete storage request, including
 // authorization and SQL reads, but excluding fixture creation and HTTP/JSON.
 func BenchmarkHistoryAnalytics(b *testing.B) {
+	benchmarkHistoryAnalytics(b, "sqlite")
+}
+
+func BenchmarkHistoryAnalyticsPostgres(b *testing.B) {
+	benchmarkHistoryAnalytics(b, "postgres")
+}
+
+func benchmarkHistoryAnalytics(b *testing.B, driver string) {
+	b.Helper()
 	for _, size := range []int{4 * 1024, 240 * 1024} {
 		for _, revisions := range []int{1000, 20000} {
 			b.Run(fmt.Sprintf("bytes=%d/revisions=%d", size, revisions), func(b *testing.B) {
-				store, actor := seedAnalyticsBenchmark(b, size, revisions)
+				store, actor := seedAnalyticsBenchmarkDriver(b, driver, size, revisions)
 				query := history.Query{View: history.AnalyticsView, MaxPoints: 500}
 				b.ReportAllocs()
 				for b.Loop() {
@@ -50,8 +59,14 @@ func BenchmarkHistoryAnalytics(b *testing.B) {
 // Batches contain 40 revisions and have deterministic timestamps one second apart.
 func seedAnalyticsBenchmark(tb testing.TB, size, revisions int) (*Rooms, collaboration.Actor) {
 	tb.Helper()
+	return seedAnalyticsBenchmarkDriver(tb, "sqlite", size, revisions)
+}
+
+func seedAnalyticsBenchmarkDriver(tb testing.TB, driver string, size, revisions int) (*Rooms, collaboration.Actor) {
+	tb.Helper()
 	ctx := tb.Context()
-	store := NewRooms("sqlite", zap.NewNop(), openRoomContractDB(tb, "sqlite"))
+	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(tb, driver))
+	verifyBenchmarkDriver(tb, store)
 	input := roomInput("analytics-benchmark")
 	if _, err := store.Create(ctx, input); err != nil {
 		tb.Fatal(err)
@@ -77,7 +92,7 @@ func seedAnalyticsBenchmark(tb testing.TB, size, revisions int) (*Rooms, collabo
 	}
 	var receipt collaboration.Receipt
 	for base := 0; base < revisions; base += 40 {
-		id := fmt.Sprintf("analytics-batch-%d", base)
+		id := fmt.Sprintf("00000000-0000-7000-8000-%012x", base)
 		receipt = collaboration.Receipt{
 			BatchID: id, ClientID: client, OriginalBaseRevision: int64(base), BaseRevision: int64(base),
 			LastRevision: int64(min(base+40, revisions)), EventSeq: int64(base/40 + 2),

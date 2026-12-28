@@ -16,27 +16,31 @@ import (
 func TestEditContract(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
-			store := NewRooms(driver, zap.NewNop(), db)
-			svc := collaboration.NewService(store)
-			in := roomInput("edits-" + newUUID(time.Now()))
-			if _, err := store.Create(t.Context(), in); err != nil {
-				t.Fatal(err)
+			for _, scenario := range []string{"canonical retry and stale base", "metadata and revision floors", "rollback after an intermediate snapshot"} {
+				t.Run(scenario, func(t *testing.T) {
+					db := openRoomContractDB(t, driver)
+					store := NewRooms(driver, zap.NewNop(), db)
+					svc := collaboration.NewService(store)
+					in := roomInput("edits-" + newUUID(time.Now()))
+					if _, err := store.Create(t.Context(), in); err != nil {
+						t.Fatal(err)
+					}
+					owner := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
+					guest := collaboration.Actor{Alias: in.Alias, Token: access.Hash("guest-edit-" + in.Alias)}
+					if _, err := store.Join(t.Context(), JoinInput{Alias: in.Alias, DisplayName: "Guest", Token: guest.Token}); err != nil {
+						t.Fatal(err)
+					}
+					switch scenario {
+					case "canonical retry and stale base":
+						checkEdits(t, store, svc, owner, guest)
+					case "metadata and revision floors":
+						checkEdits(t, store, svc, owner, guest)
+						checkEditMetadata(t, store, svc, owner, guest)
+					case "rollback after an intermediate snapshot":
+						checkEditRollback(t, store, svc, db)
+					}
+				})
 			}
-			owner := collaboration.Actor{Alias: in.Alias, Token: in.SessionDigest}
-			guest := collaboration.Actor{Alias: in.Alias, Token: access.Hash("guest-edit-" + in.Alias)}
-			if _, err := store.Join(t.Context(), JoinInput{Alias: in.Alias, DisplayName: "Guest", Token: guest.Token}); err != nil {
-				t.Fatal(err)
-			}
-			t.Run("canonical retry and stale base", func(t *testing.T) {
-				checkEdits(t, store, svc, owner, guest)
-			})
-			t.Run("metadata and revision floors", func(t *testing.T) {
-				checkEditMetadata(t, store, svc, owner, guest)
-			})
-			t.Run("rollback after an intermediate snapshot", func(t *testing.T) {
-				checkEditRollback(t, store, svc, db)
-			})
 		})
 	}
 }

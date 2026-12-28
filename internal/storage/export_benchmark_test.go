@@ -14,10 +14,19 @@ import (
 // inserts the document; later revisions replace its last ASCII character.
 // Each operation excludes fixture creation, HTTP and network transfer.
 func BenchmarkHistoryExport(b *testing.B) {
+	benchmarkHistoryExport(b, "sqlite")
+}
+
+func BenchmarkHistoryExportPostgres(b *testing.B) {
+	benchmarkHistoryExport(b, "postgres")
+}
+
+func benchmarkHistoryExport(b *testing.B, driver string) {
+	b.Helper()
 	for _, size := range []int{4 * 1024, 240 * 1024} {
 		for _, revisions := range []int{1000, 20000} {
 			b.Run(fmt.Sprintf("bytes=%d/revisions=%d", size, revisions), func(b *testing.B) {
-				store, actor := seedAnalyticsBenchmark(b, size, revisions)
+				store, actor := seedAnalyticsBenchmarkDriver(b, driver, size, revisions)
 				want := strings.Repeat("a", size-1) + "b"
 				for _, mode := range []string{"read", "json", "full"} {
 					b.Run(mode, func(b *testing.B) {
@@ -32,13 +41,16 @@ func BenchmarkHistoryExport(b *testing.B) {
 func benchmarkExportMode(b *testing.B, store *Rooms, actor collaboration.Actor, want string, revisions int, mode string) {
 	b.Helper()
 	var prepared export.Cut
-	if mode == "json" {
+	{
 		var err error
 		prepared, err = store.ReadExport(b.Context(), actor)
 		if err != nil {
 			b.Fatal(err)
 		}
 		verifyExportBenchmark(b, prepared, want, revisions)
+	}
+	if mode != "json" {
+		prepared = export.Cut{}
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -49,7 +61,6 @@ func benchmarkExportMode(b *testing.B, store *Rooms, actor collaboration.Actor, 
 			if err != nil {
 				b.Fatal(err)
 			}
-			verifyExportBenchmark(b, cut, want, revisions)
 		}
 		if mode != "read" {
 			var out exportByteCounter
@@ -73,6 +84,23 @@ func verifyExportBenchmark(tb testing.TB, cut export.Cut, want string, revisions
 	for _, event := range cut.Events {
 		for _, update := range event.Updates {
 			count++
+			if len(update.Changes) != 1 {
+				tb.Fatal("incorrect portable edit count")
+			}
+			op := update.Changes[0]
+			if count == 1 {
+				if op.From != 0 || op.To != 0 || op.Insert != strings.Repeat("a", len(want)) {
+					tb.Fatal("incorrect initial paste")
+				}
+			} else {
+				expected := "a"
+				if count%2 == 0 {
+					expected = "b"
+				}
+				if op.From != len(want)-1 || op.To != len(want) || op.Insert != expected {
+					tb.Fatal("incorrect replay replacement")
+				}
+			}
 			if update.Revision != count {
 				tb.Fatal("incorrect exported revision sequence")
 			}

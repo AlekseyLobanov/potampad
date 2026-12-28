@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +28,8 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/webui"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/zap"
 )
 
@@ -98,6 +99,30 @@ func (r packGateRows) Next(dest []driver.Value) error {
 	return nil
 }
 
+// Keep parser diagnostics free of connection credentials.
+func packPostgresConfig(dsn string) (*pgx.ConnConfig, error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, errors.New("invalid PostgreSQL export test configuration")
+	}
+	return cfg, nil
+}
+
+func TestPackPostgresConfig(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://user:synthetic-marker@localhost/db?application_name=pack&sslmode=disable",
+		"host=localhost dbname=db user=user password='synthetic-marker with spaces' application_name=pack sslmode=disable",
+	} {
+		cfg, err := packPostgresConfig(dsn)
+		if err != nil || cfg.Database != "db" || cfg.RuntimeParams["application_name"] != "pack" {
+			t.Fatal("connection parameters lost", err)
+		}
+	}
+	if _, err := packPostgresConfig("password='synthetic-marker"); err == nil || strings.Contains(err.Error(), "synthetic-marker") {
+		t.Fatal("unsafe invalid configuration diagnostic")
+	}
+}
+
 func gatedPackStore(t *testing.T, store *Rooms) (*Rooms, *packRowGate) {
 	t.Helper()
 	var dsn string
@@ -113,7 +138,7 @@ func gatedPackStore(t *testing.T, store *Rooms) (*Rooms, *packRowGate) {
 			t.Fatal(err)
 		}
 	} else {
-		parsed, err := url.Parse(os.Getenv("POTAMPAD_TEST_POSTGRES_DSN"))
+		cfg, err := packPostgresConfig(os.Getenv("POTAMPAD_TEST_POSTGRES_DSN"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,10 +146,9 @@ func gatedPackStore(t *testing.T, store *Rooms) (*Rooms, *packRowGate) {
 		if err = store.db.QueryRowContext(t.Context(), "SHOW search_path").Scan(&schema); err != nil {
 			t.Fatal(err)
 		}
-		query := parsed.Query()
-		query.Set("search_path", schema)
-		parsed.RawQuery = query.Encode()
-		dsn = parsed.String()
+		cfg.RuntimeParams["search_path"] = schema
+		dsn = stdlib.RegisterConnConfig(cfg)
+		t.Cleanup(func() { stdlib.UnregisterConnConfig(dsn) })
 	}
 	gate := &packRowGate{entered: make(chan struct{}), release: make(chan struct{})}
 	if store.driver != "sqlite" {
@@ -141,6 +165,15 @@ func gatedPackStore(t *testing.T, store *Rooms) (*Rooms, *packRowGate) {
 			t.Error(err)
 		}
 	})
+	if store.driver != sqliteDriver {
+		var original, actual string
+		if err := store.db.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&original); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&actual); err != nil || actual != original || actual == "public" {
+			t.Fatal("gated connection selected wrong schema", err)
+		}
+	}
 	copyStore := *store
 	copyStore.db = db
 	return &copyStore, gate
@@ -261,7 +294,10 @@ func checkGroupedPackLiveAndClosed(t *testing.T, driver string) {
 		err      error
 	}
 	ready := make(chan prepared, 1)
+	done := make(chan struct{})
+	defer func() { release(); <-done }()
 	go func() {
+		defer close(done)
 		artifact, err := fixture.service.PrepareGroupPack(t.Context(), Principal{Kind: PrincipalAdmin}, fixture.group.ID)
 		ready <- prepared{artifact, err}
 	}()

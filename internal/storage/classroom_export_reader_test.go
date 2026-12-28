@@ -337,6 +337,14 @@ func checkClassroomSQLCancellation(t *testing.T, driver string) {
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := store.db.PingContext(ctx); err != nil {
+		t.Fatal("pool unavailable after cancellation", err)
+	}
+	if store.db.Stats().InUse != 0 {
+		t.Fatal("canceled export retained a connection")
+	}
 }
 
 func runClassroomCancellationQuery(ctx context.Context, tx *sql.Tx, query string, entered chan<- struct{}) error {
