@@ -89,6 +89,10 @@ func (h *roomHTTP) writeAdmissions(ctx context.Context, c *gin.Context, actor st
 		onError(c, err)
 		return
 	}
+	writeRoomJSON(c, http.StatusOK, admissionPagePayload(items, page))
+}
+
+func admissionPagePayload(items []storage.Admission, page storage.ClassroomPage) gin.H {
 	var next *string
 	if len(items) == page.Limit {
 		last := items[len(items)-2]
@@ -96,7 +100,7 @@ func (h *roomHTTP) writeAdmissions(ctx context.Context, c *gin.Context, actor st
 		next = &cursor
 		items = items[:len(items)-1]
 	}
-	writeRoomJSON(c, http.StatusOK, gin.H{classroomItems: items, classroomNextCursor: next})
+	return gin.H{classroomItems: items, classroomNextCursor: next}
 }
 
 func (h *managementHTTP) listAdmissions(c *gin.Context) {

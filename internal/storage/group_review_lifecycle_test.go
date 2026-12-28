@@ -108,7 +108,8 @@ func checkGroupReviewConcurrentCommands(t *testing.T, driver string) {
 	s.now = func() time.Time { return now }
 	first := reviewTestScope(t, s, group.ID, GroupReviewLinkInput{Label: "first"})
 	second := reviewTestScope(t, s, group.ID, GroupReviewLinkInput{Label: "second", CanClose: true})
-	if _, err := s.Join(ctx, seatJoin(room, "student")); err != nil {
+	joined, err := s.Join(ctx, seatJoin(room, "student"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
@@ -155,6 +156,9 @@ func checkGroupReviewConcurrentCommands(t *testing.T, driver string) {
 	}
 	if _, err := s.CloseGroupReviewRoom(ctx, second, room.ID); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.RevokeGroupReviewAdmission(ctx, first, room.ID, joined.Session.ParticipantID); !errors.Is(err, access.ErrRoomClosed) {
+		t.Fatalf("closed room admission mutation: %v", err)
 	}
 }
 

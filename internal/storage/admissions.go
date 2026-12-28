@@ -164,16 +164,15 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 	if err := s.admissionActor(ctx, tx, actor, roomID, true, now); err != nil {
 		return err
 	}
-	if actor.Kind == principalGroupReview {
+	groupReview := actor.Kind == principalGroupReview
+	var reviewSession GroupReviewSession
+	if groupReview {
 		scope, _ := ctx.Value(groupReviewScopeKey{}).(GroupReviewScope)
-		session, err := s.authorizeGroupReviewRoom(ctx, tx, scope, roomID, now, true)
+		reviewSession, err = s.authorizeGroupReviewRoom(ctx, tx, scope, roomID, now, true)
 		if err != nil {
 			return err
 		}
-		actor = groupReviewActor(session)
-		if err := s.managementAudit(ctx, tx, actor, "room.group_review_admission", roomID, session.LinkID, now); err != nil {
-			return err
-		}
+		actor = groupReviewActor(reviewSession)
 	}
 	if !validID(participantID) {
 		return ErrAdmissionNotFound
@@ -192,6 +191,14 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 	if revoked != nil {
 		return s.reconciledError(tx, alias, changed, nil)
 	}
+	if groupReview {
+		if err := checkGroupReviewAdmissionOpen(ctx, tx, roomID); err != nil {
+			return s.reconciledError(tx, alias, changed, err)
+		}
+		if err := s.managementAudit(ctx, tx, actor, "room.group_review_admission", roomID, reviewSession.LinkID, now); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE room_admissions SET revoked_at=$3 WHERE room_id=$1 AND participant_id=$2", roomID, participantID, s.timestamp(now)); err != nil {
 		return fmt.Errorf("revoke admission: %w", err)
 	}
@@ -205,6 +212,17 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 		return fmt.Errorf("commit admission reset: %w", err)
 	}
 	s.notifyIf(alias, changed)
+	return nil
+}
+
+func checkGroupReviewAdmissionOpen(ctx context.Context, tx *sql.Tx, roomID string) error {
+	var status string
+	if err := tx.QueryRowContext(ctx, "SELECT status FROM rooms WHERE id=$1", roomID).Scan(&status); err != nil {
+		return fmt.Errorf("read group review admission room: %w", err)
+	}
+	if status == access.ClosedStatus {
+		return access.ErrRoomClosed
+	}
 	return nil
 }
 

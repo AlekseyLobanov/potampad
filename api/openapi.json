@@ -9963,10 +9963,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Admission"
-                  }
+                  "$ref": "#/components/schemas/AdmissionPage"
                 }
               }
             }
@@ -11129,10 +11126,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Admission"
-                  }
+                  "$ref": "#/components/schemas/AdmissionPage"
                 }
               }
             }

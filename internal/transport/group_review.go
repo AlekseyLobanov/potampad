@@ -196,7 +196,7 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 		if !ok {
 			return
 		}
-		value, err = repo.GroupReviewAdmissions(ctx, scope, c.Param("room_id"), page)
+		value, err = groupReviewAdmissionPage(c, repo, scope, page)
 	default:
 		value, err = repo.GetGroupReviewRoom(ctx, scope, c.Param("room_id"))
 	}
@@ -234,4 +234,12 @@ func pageGroupReview(c *gin.Context, result *storage.GroupReviewOverview) error 
 		return fmt.Errorf("page group review: %w", err)
 	}
 	return nil
+}
+
+func groupReviewAdmissionPage(c *gin.Context, repo *storage.Rooms, scope storage.GroupReviewScope, page storage.ClassroomPage) (gin.H, error) {
+	items, err := repo.GroupReviewAdmissions(c.Request.Context(), scope, c.Param("room_id"), page)
+	if err != nil {
+		return nil, fmt.Errorf("list group review admissions: %w", err)
+	}
+	return admissionPagePayload(items, page), nil
 }
