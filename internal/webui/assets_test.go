@@ -19,6 +19,8 @@ func TestSPARoutes(t *testing.T) {
 		{http.MethodGet, "/admin", http.StatusOK},
 		{http.MethodGet, "/room/demo", http.StatusOK},
 		{http.MethodGet, "/r/demo", http.StatusOK},
+		{http.MethodGet, "/group-review/demo", http.StatusOK},
+		{http.MethodGet, "/admin/groups/demo/review", http.StatusOK},
 		{http.MethodHead, "/admin", http.StatusOK},
 		{http.MethodPost, "/admin", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/assets/missing.js", http.StatusNotFound},

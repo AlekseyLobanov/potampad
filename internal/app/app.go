@@ -55,7 +55,9 @@ func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB, hub *realti
 			MinBytes: cfg.Archive.SnapshotMinBytes, MinSavingsPercent: cfg.Archive.MinSavingsPercent,
 		}
 	}
-	return storage.NewRoomsWithSnapshotCompression(cfg.Database.Driver, logger, db, compression, hub.Notify)
+	store := storage.NewRoomsWithSnapshotCompression(cfg.Database.Driver, logger, db, compression, hub.Notify)
+	store.ConfigureAnalyticsCache(cfg.AnalyticsCache)
+	return store
 }
 
 func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB) *storage.Readiness {
@@ -254,6 +256,7 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 				logger.Warn("confirm room disconnections", zap.Error(err))
 			}
 		case now := <-ticker.C:
+			store.ExpireAnalyticsCache(now)
 			sweepGroupRetention(ctx, store, hub, logger)
 			run, cancel := context.WithTimeout(ctx, retentionTimeout)
 			count, err := store.PurgeExpired(run, now, func(alias string) bool {

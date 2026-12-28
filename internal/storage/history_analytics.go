@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -34,6 +35,38 @@ type timelineRange struct {
 }
 
 func (s *Rooms) reviewAnalytics(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (analyticsResponse, error) {
+	if s.analyticsCache == nil || !s.analyticsCache.stats.Config.Enabled {
+		return s.calculateReviewAnalytics(ctx, tx, cut, q)
+	}
+	keyData, err := json.Marshal(struct {
+		Room       string
+		Cut        int64
+		Start, End *time.Time
+		Max        int
+		Policy     settings.Analytics
+	}{cut.state.Room.ID, cut.event, q.Start, q.End, q.MaxPoints, cut.state.Policy.Analytics.WithTimelineDefaults()})
+	if err != nil {
+		return analyticsResponse{}, fmt.Errorf("encode analytics cache key: %w", err)
+	}
+	key := "history:" + string(keyData)
+	var cached analyticsResponse
+	now := time.Now()
+	if s.analyticsCache.get(key, now, &cached) {
+		return cached, nil
+	}
+	finish, err := s.analyticsCache.claim(key)
+	if err != nil {
+		return analyticsResponse{}, err
+	}
+	defer finish()
+	view, err := s.calculateReviewAnalytics(ctx, tx, cut, q)
+	if err == nil {
+		s.analyticsCache.putVersion(key, cut.state.Room.ID, cut.event, now, 0, view)
+	}
+	return view, err
+}
+
+func (s *Rooms) calculateReviewAnalytics(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (analyticsResponse, error) {
 	policy := cut.state.Policy.Analytics.WithTimelineDefaults()
 	view := newAnalyticsResponse(cut.event, policy)
 	bounds, err := readTimelineRange(ctx, tx, cut, q)

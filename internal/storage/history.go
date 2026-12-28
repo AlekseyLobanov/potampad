@@ -26,15 +26,31 @@ func (s *Rooms) ReviewHistory(ctx context.Context, actor collaboration.Actor, q 
 	if s.metricsObserver != nil {
 		defer s.observeStorage("history", time.Now(), &metricsErr)
 	}
-	tx, err := s.beginRead(ctx)
-	if err != nil {
-		return nil, err
+	return s.readHistoryWithCut(ctx, q, func(tx *sql.Tx) (historyCut, error) { return s.reviewCut(ctx, tx, actor, q.Through) })
+}
+
+func (s *Rooms) readHistoryWithCut(ctx context.Context, q history.Query, read func(*sql.Tx) (historyCut, error)) (any, error) {
+	for {
+		value, err := func() (any, error) {
+			tx, err := s.beginRead(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			cut, err := read(tx)
+			if err != nil {
+				return nil, err
+			}
+			return s.readHistoryView(ctx, tx, cut, q)
+		}()
+		retry, err := waitAnalytics(ctx, err)
+		if !retry {
+			return value, err
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
-	cut, err := s.reviewCut(ctx, tx, actor, q.Through)
-	if err != nil {
-		return nil, err
-	}
+}
+
+func (s *Rooms) readHistoryView(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (any, error) {
 	switch q.View {
 	case history.EventsView:
 		return reviewEvents(ctx, tx, cut, q)
@@ -84,6 +100,10 @@ func (s *Rooms) reviewCut(ctx context.Context, tx *sql.Tx, actor collaboration.A
 	if !state.Session.Rights.CanReview {
 		return historyCut{}, access.ErrReviewerRequired
 	}
+	return resolveHistoryCut(ctx, tx, state, through)
+}
+
+func resolveHistoryCut(ctx context.Context, tx *sql.Tx, state RoomAccess, through *int64) (historyCut, error) {
 	cut := historyCut{event: state.Document.EventSeq, revision: state.Document.Revision, review: collaboration.MaxSequence, state: state}
 	if through == nil || *through == cut.event {
 		return cut, nil
@@ -92,7 +112,8 @@ func (s *Rooms) reviewCut(ctx context.Context, tx *sql.Tx, actor collaboration.A
 		return historyCut{}, collaboration.ErrInvalidCursor
 	}
 	cut.event = *through
-	cut.revision, err = revisionAt(ctx, tx, state.Room.ID, cut.event)
+	revision, err := revisionAt(ctx, tx, state.Room.ID, cut.event)
+	cut.revision = revision
 	if err != nil {
 		return historyCut{}, err
 	}

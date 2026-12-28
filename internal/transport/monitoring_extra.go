@@ -135,6 +135,7 @@ type databaseMeasurements struct {
 }
 
 type monitoringMetrics struct {
+	store     *storage.Rooms
 	cfg       config.Database
 	endpoint  string
 	ready     func(context.Context) error
@@ -159,6 +160,7 @@ func newMonitoringMetrics(cfg config.Config, ready func(context.Context) error, 
 
 func (m *monitoringMetrics) bindStore(store *storage.Rooms) {
 	if m != nil && store != nil {
+		m.store = store
 		store.SetMetricsObserver(m.observeStorage)
 	}
 }
@@ -293,6 +295,22 @@ func (m *monitoringMetrics) write(out *strings.Builder) {
 	m.writeHTTP(out)
 	m.writeTraffic(out)
 	m.writeStorage(out)
+	if m.store != nil {
+		stats := m.store.AnalyticsCacheStats()
+		metricScalar(out, "potampad_analytics_cache_bytes", "gauge", "Accounted analytics cache memory.", "", stats.Bytes)
+		metricScalar(out, "potampad_analytics_cache_max_bytes", "gauge", "Configured analytics cache memory limit.", "", stats.Config.MaxMemoryBytes)
+		metricScalar(out, "potampad_analytics_cache_enabled", "gauge", "Whether analytics caching is enabled.", "", boolGauge(stats.Config.Enabled))
+		metricScalar(out, "potampad_analytics_cache_hits_total", metricCounter, "Analytics cache hits.", "", stats.Hits)
+		metricScalar(out, "potampad_analytics_cache_misses_total", metricCounter, "Analytics cache misses.", "", stats.Misses)
+		metricScalar(out, "potampad_analytics_cache_evictions_total", metricCounter, "Analytics cache evictions.", "", stats.Evictions)
+		metricScalar(out, "potampad_analytics_cache_rejected_total", metricCounter, "Analytics cache rejected entries.", "", stats.Rejected)
+		metricScalar(out, "potampad_analytics_cache_builds_total", metricCounter, "Analytics cache computations.", "", stats.Builds)
+		metricScalar(out, "potampad_analytics_cache_build_seconds_total", metricCounter, "Analytics cache computation time.", "", float64(stats.BuildNS)/float64(time.Second))
+		metricScalar(out, "potampad_group_review_requests_total", metricCounter, "Group overview requests.", "", stats.OverviewRequests)
+		metricScalar(out, "potampad_group_review_queries_total", metricCounter, "Group overview SQL statements.", "", stats.OverviewQueries)
+		metricScalar(out, "potampad_group_review_rows_read_total", metricCounter, "Group overview SQL rows scanned.", "", stats.OverviewRows)
+		metricScalar(out, "potampad_group_review_sql_seconds_total", metricCounter, "Group overview query time including row iteration.", "", float64(stats.OverviewSQLNS)/float64(time.Second))
+	}
 }
 
 func metricHeader(out *strings.Builder, name, kind, description string) {
@@ -355,4 +373,11 @@ func (m *monitoringMetrics) writeStorage(out *strings.Builder) {
 	for i, name := range storageNames() {
 		m.storage[i].latency.write(out, "potampad_storage_operation_duration_seconds", fmt.Sprintf("operation=%q", name))
 	}
+}
+
+func boolGauge(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }

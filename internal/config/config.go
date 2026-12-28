@@ -24,6 +24,7 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
+	AnalyticsCache         AnalyticsCache           `mapstructure:"analytics_cache"`
 	Protection             Protection               `mapstructure:"protection"`
 	RuntimeConfig          RuntimeConfig            `mapstructure:"runtime_config"`
 	ContextTrackingEnabled bool                     `mapstructure:"context_tracking_enabled" json:"-"`
@@ -210,6 +211,9 @@ func Load(path string) (Config, error) {
 	cfg.Database.DSN = dsn
 	cfg.Admin.Token = adminToken
 	cfg.Protection.PoW.Secret = powSecret
+	if err := cfg.AnalyticsCache.validate(); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Metrics.History.validate(); err != nil {
 		return Config{}, err
 	}
@@ -494,6 +498,10 @@ func defaults() map[string]any {
 	values["alias.max_length"] = defaultAliasMaxLength
 	values["alias.generation_attempts"] = defaultAliasGenerationAttempts
 	values[reviewerLengthKey] = access.MinReviewerLength
+	values["analytics_cache.enabled"] = true
+	values["analytics_cache.max_memory"] = "10Mb"
+	values["analytics_cache.idle_ttl"] = defaultAnalyticsIdleTTL
+	values["analytics_cache.overview_ttl"] = defaultAnalyticsOverviewTTL
 	values["metrics.enabled"] = true
 	values["metrics.path"] = DefaultMetricsPath
 	values["metrics.history.enabled"] = true

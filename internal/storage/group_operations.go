@@ -14,11 +14,13 @@ import (
 )
 
 const (
-	operationExtend    = "extend"
-	operationWriteLock = " FOR UPDATE"
-	operationSkipped   = "skipped"
-	operationConflict  = "conflict"
-	operationSucceeded = "succeeded"
+	operationExtend      = "extend"
+	operationExtendBoth  = "extend_both"
+	invalidOperationTime = "invalid_time"
+	operationWriteLock   = " FOR UPDATE"
+	operationSkipped     = "skipped"
+	operationConflict    = "conflict"
+	operationSucceeded   = "succeeded"
 )
 
 var ErrOperationNotFound = errors.New("operation not found")
@@ -92,7 +94,7 @@ func validGroupAction(a GroupAction) bool {
 	switch a.Action {
 	case "close":
 		return a.DeltaMS == nil && !a.BeginAt.Set && !a.EndAt.Set
-	case operationExtend:
+	case operationExtend, operationExtendBoth:
 		return a.DeltaMS != nil && *a.DeltaMS > 0 && *a.DeltaMS <= maxTimeLimitMS && !a.BeginAt.Set && !a.EndAt.Set
 	case "window":
 		return a.DeltaMS == nil && a.BeginAt.Set && a.EndAt.Set && (a.BeginAt.Value == nil) == (a.EndAt.Value == nil) && (a.BeginAt.Value == nil || a.BeginAt.Value.Before(*a.EndAt.Value))
@@ -320,23 +322,13 @@ func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, 
 		}
 		return operationSucceeded, "applied", true, nil
 	}
-	patch := ManagedRoomPatch{}
-	if a.Action == operationExtend {
-		if e.limit == nil {
-			return operationSkipped, "no_time_limit", false, nil
-		}
-		if *a.DeltaMS > maxTimeLimitMS-*e.limit {
-			return operationConflict, "invalid_time", false, nil
-		}
-		next := *e.limit + *a.DeltaMS
-		patch.TimeLimitMS = OptionalInt64{&next, true}
-	} else {
-		patch.BeginAt = a.BeginAt
-		patch.EndAt = a.EndAt
+	patch, status, code := groupTemporalPatch(e, a)
+	if status != "" {
+		return status, code, false, nil
 	}
 	before := *e
 	if err := mergeTemporal(e, patch, now); err != nil {
-		code := "invalid_time"
+		code := invalidOperationTime
 		if errors.Is(err, ErrBeginLocked) {
 			code = "begin_locked"
 		}
@@ -349,11 +341,38 @@ func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, 
 	if err := s.auditTemporal(ctx, tx, p, room.ID, before, *e, now); err != nil {
 		return "", "", false, fmt.Errorf("apply temporal action: %w", err)
 	}
-	code := "applied"
+	code = "applied"
 	if a.Action == operationExtend && e.end != nil && e.start != nil && !e.start.Add(time.Duration(*e.limit)*time.Millisecond).Before(e.end.Time) {
 		code = "capped_by_window"
 	}
 	return operationSucceeded, code, true, nil
+}
+
+func groupTemporalPatch(e *examConfig, a GroupAction) (ManagedRoomPatch, string, string) {
+	patch := ManagedRoomPatch{}
+	if a.Action == operationExtend || a.Action == operationExtendBoth {
+		if e.limit == nil && (a.Action == operationExtend || e.end == nil) {
+			return patch, operationSkipped, "no_time_limit"
+		}
+		if e.limit != nil {
+			if *a.DeltaMS > maxTimeLimitMS-*e.limit {
+				return patch, operationConflict, invalidOperationTime
+			}
+			next := *e.limit + *a.DeltaMS
+			patch.TimeLimitMS = OptionalInt64{&next, true}
+		}
+		if a.Action == operationExtendBoth && e.end != nil {
+			next := e.end.Add(time.Duration(*a.DeltaMS) * time.Millisecond)
+			if next.Year() > maxTimestampYear {
+				return patch, operationConflict, invalidOperationTime
+			}
+			patch.EndAt = OptionalTime{&next, true}
+		}
+	} else {
+		patch.BeginAt = a.BeginAt
+		patch.EndAt = a.EndAt
+	}
+	return patch, "", ""
 }
 
 func (s *Rooms) advanceOperation(ctx context.Context, tx *sql.Tx, id string, now time.Time) error {

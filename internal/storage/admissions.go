@@ -109,6 +109,14 @@ func (s *Rooms) finishExamJoin(ctx context.Context, tx *sql.Tx, room Room, sessi
 }
 
 func (s *Rooms) admissionActor(ctx context.Context, tx *sql.Tx, actor Principal, roomID string, write bool, now time.Time) error {
+	if actor.Kind == principalGroupReview {
+		scope, ok := ctx.Value(groupReviewScopeKey{}).(GroupReviewScope)
+		if !ok {
+			return access.ErrSessionRequired
+		}
+		_, err := s.authorizeGroupReviewRoom(ctx, tx, scope, roomID, now, write)
+		return err
+	}
 	if actor.Kind != PrincipalReviewer {
 		return s.authorizeManagementMode(ctx, tx, actor, now, write)
 	}
@@ -155,6 +163,17 @@ func (s *Rooms) RevokeAdmission(ctx context.Context, actor Principal, roomID, pa
 	now := s.now().UTC().Truncate(time.Microsecond)
 	if err := s.admissionActor(ctx, tx, actor, roomID, true, now); err != nil {
 		return err
+	}
+	if actor.Kind == principalGroupReview {
+		scope, _ := ctx.Value(groupReviewScopeKey{}).(GroupReviewScope)
+		session, err := s.authorizeGroupReviewRoom(ctx, tx, scope, roomID, now, true)
+		if err != nil {
+			return err
+		}
+		actor = groupReviewActor(session)
+		if err := s.managementAudit(ctx, tx, actor, "room.group_review_admission", roomID, session.LinkID, now); err != nil {
+			return err
+		}
 	}
 	if !validID(participantID) {
 		return ErrAdmissionNotFound

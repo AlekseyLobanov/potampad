@@ -41,9 +41,13 @@ func serveAssets(dist fs.FS) http.Handler {
 			}
 		}
 
+		groupReview := strings.HasPrefix(r.URL.Path, "/group-review/") || strings.HasPrefix(r.URL.Path, "/admin/groups/")
 		if r.URL.Path == "/" || r.URL.Path == "/admin" ||
-			strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/room/") {
+			strings.HasPrefix(r.URL.Path, "/r/") || strings.HasPrefix(r.URL.Path, "/room/") || groupReview {
 			w.Header().Set("Cache-Control", "no-store")
+			if groupReview {
+				w.Header().Set("Referrer-Policy", "no-referrer")
+			}
 			http.ServeFileFS(w, r, dist, "index.html")
 			return
 		}

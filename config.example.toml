@@ -180,3 +180,9 @@ burst = 120
 [protection.limits.verify]
 per_minute = 120.0
 burst = 120
+
+[analytics_cache]
+enabled = true
+max_memory = "10Mb"
+idle_ttl = "10m"
+overview_ttl = "5s"

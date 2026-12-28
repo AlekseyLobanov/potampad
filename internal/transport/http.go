@@ -113,6 +113,7 @@ func buildRouter(cfg config.Config, ready func(context.Context) error, stats fun
 			roomHandlers.administrator = administrator
 			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator, metricsConfig: cfg.Metrics}
 			maps.Copy(handlers, adminHandlers.handlers())
+			maps.Copy(handlers, adminHandlers.groupReviewHandlers())
 			management := &managementHTTP{adminHTTP: &adminHandlers, adminEnabled: func() bool { return strings.TrimSpace(cfg.Admin.Token) != "" }}
 			maps.Copy(handlers, management.handlers())
 			maps.Copy(handlers, management.classroomHandlers())
@@ -239,7 +240,7 @@ func writeAPIErrorDetails(c *gin.Context, status int, code, message string, deta
 type route struct{ method, path string }
 
 func plannedRoutes() []route {
-	return []route{
+	return append(groupReviewRoutes(), []route{
 		{http.MethodPost, taskPreviewPath},
 		{http.MethodPost, taskPreviewPath + "/files/:filename"},
 		{http.MethodGet, taskBlocksPath},
@@ -341,5 +342,5 @@ func plannedRoutes() []route {
 		{http.MethodPost, "/api/v1/admin/rooms"},
 		{http.MethodPost, "/api/v1/admin/rooms/:id/review"},
 		{http.MethodDelete, "/api/v1/admin/rooms/:id"},
-	}
+	}...)
 }

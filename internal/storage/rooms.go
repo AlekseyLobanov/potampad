@@ -28,6 +28,8 @@ var (
 )
 
 type Rooms struct {
+	overviewMetrics     *groupOverviewMetrics
+	analyticsCache      *analyticsCache
 	runtimes            *webui.RuntimeRegistry
 	notify              func(string)
 	now                 func() time.Time
@@ -48,7 +50,7 @@ func NewRooms(driver string, logger *zap.Logger, db *sql.DB, registries ...*webu
 
 // NewRoomsWithSnapshotCompression selects encoding for snapshots written with edits.
 func NewRoomsWithSnapshotCompression(driver string, logger *zap.Logger, db *sql.DB, compression SnapshotCompression, notify ...func(string)) *Rooms {
-	store := &Rooms{runtimes: webui.DefaultRuntimeRegistry(), now: time.Now, driver: driver, logger: logger.Named("rooms"), db: db, snapshotCompression: compression}
+	store := &Rooms{overviewMetrics: &groupOverviewMetrics{}, runtimes: webui.DefaultRuntimeRegistry(), now: time.Now, driver: driver, logger: logger.Named("rooms"), db: db, snapshotCompression: compression}
 	if len(notify) > 0 {
 		store.notify = notify[0]
 	}

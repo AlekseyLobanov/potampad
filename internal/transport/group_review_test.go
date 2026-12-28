@@ -1,0 +1,66 @@
+package transport
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"go.uber.org/zap"
+)
+
+func TestGroupReviewHTTP(t *testing.T) {
+	cfg, db := managementDatabase(t, "sqlite")
+	repo := storage.NewRooms("sqlite", zap.NewNop(), db)
+	principal := storage.Principal{Kind: storage.PrincipalAdmin}
+	group, err := repo.CreateRoomGroup(t.Context(), principal, "019b3f00-0000-7000-8000-000000000011", storage.GroupInput{Title: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := repo.CreateManagedRoom(t.Context(), principal, "019b3f00-0000-7000-8000-000000000012", storage.ManagedRoomInput{GroupID: &group.ID, Policy: settings.DefaultPolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := roomRouterForDatabase(t, cfg, db, true)
+	call := managementCallerFor(t, router)
+	admin := responseCookie(t, call("POST", adminSessionPath, `{"token":"`+cfg.Admin.Token+`"}`, "", nil, true, 200))
+	base := "/api/v1/admin/groups/" + group.ID
+	grant := call("POST", base+"/review-links", `{"label":"test"}`, "", admin, true, 201)
+	var link struct{ ID, URL string }
+	if err := json.Unmarshal(grant.Body.Bytes(), &link); err != nil {
+		t.Fatal(err)
+	}
+	_, key, ok := strings.Cut(link.URL, "#key=")
+	if !ok {
+		t.Fatal("missing fragment")
+	}
+	listed := call("GET", base+"/review-links", "", "", admin, true, 200)
+	if strings.Contains(listed.Body.String(), key) {
+		t.Fatal("link credential leaked")
+	}
+	path := "/api/v1/group-review/" + link.ID
+	call("POST", path+"/session", `{"key":"`+key+`"}`, "", nil, false, 403)
+	issued := call("POST", path+"/session", `{"key":"`+key+`"}`, "", nil, true, 200)
+	cookie := responseCookie(t, issued)
+	if cookie.Path != path || !cookie.HttpOnly || cookie.Expires.Before(time.Now()) {
+		t.Fatalf("invalid cookie attributes")
+	}
+	call("GET", path+"/overview", "", "", cookie, true, 200)
+	call("GET", base+"/overview", "", "", cookie, true, 401)
+	calls := path + "/rooms/" + room.ID
+	call("GET", calls, "", "", cookie, true, 200)
+	call("GET", calls+"/history/analytics?max_points=80", "", "", cookie, true, 200)
+	call("GET", calls+"/history/at-time?at=2026-01-01T00:00:00Z", "", "", cookie, true, 200)
+	call("GET", calls+"/admissions", "", "", cookie, true, 200)
+	call("PATCH", calls+"/metadata", `{"title":"invalid"}`, "", cookie, true, 400)
+	call("PATCH", calls+"/limits", `{"expected_version":1,"role":"reviewer"}`, "", cookie, true, 400)
+	call("POST", calls+"/close", `{}`, "", cookie, true, 403)
+	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Updated"}`, "", cookie, true, 200)
+	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Stale"}`, "", cookie, true, 409)
+	call("GET", base+"/analytics-cache", "", "", admin, true, 200)
+	call("DELETE", base+"/review-links/"+link.ID, "", "", admin, true, 200)
+	call("GET", path+"/overview", "", "", cookie, true, 401)
+	call("DELETE", path+"/session", "", "", cookie, true, 200)
+}
