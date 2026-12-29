@@ -63,6 +63,7 @@ func assertReviewToggleRows(t *testing.T, store *Rooms, scope GroupReviewScope, 
 	if err != nil || len(got.Rows) != 3 {
 		t.Fatalf("overview: %+v %v", got, err)
 	}
+	assertReviewActionSummary(t, store, got, locked, enabled)
 	for _, row := range got.Rows {
 		switch row.ID {
 		case roomID:
@@ -80,5 +81,30 @@ func assertReviewToggleRows(t *testing.T, store *Rooms, scope GroupReviewScope, 
 		default:
 			t.Fatalf("unknown room: %s", row.ID)
 		}
+	}
+}
+
+func assertReviewActionSummary(t *testing.T, store *Rooms, got GroupReviewOverview, locked, enabled bool) {
+	t.Helper()
+	wantExecution, wantAdmission := "on", "on"
+	if !enabled {
+		wantExecution = "off"
+	}
+	if locked {
+		wantAdmission = "mixed"
+	}
+	if got.Actions != (GroupReviewActionSummary{OpenRooms: 3, ExecutionEligible: 1, Execution: wantExecution, Admission: wantAdmission}) {
+		t.Fatalf("reviewer action summary: %+v", got.Actions)
+	}
+	admin, err := store.ReviewGroupPage(t.Context(), GroupReviewScope{GroupID: got.Group.ID}, GroupReviewPage{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAdminExecution := "on"
+	if !enabled {
+		wantAdminExecution = "mixed"
+	}
+	if admin.Actions != (GroupReviewActionSummary{OpenRooms: 3, ExecutionEligible: 2, Execution: wantAdminExecution, Admission: wantAdmission}) {
+		t.Fatalf("admin action summary: %+v", admin.Actions)
 	}
 }

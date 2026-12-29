@@ -27,8 +27,8 @@ const (
 // GroupReviewPage applies presentation options to the authorized compact group
 // snapshot. Totals always describe the entire group, independent of filters.
 type GroupReviewPage struct {
-	Sort, Direction, Search, Filter, Cursor, Window string
-	Limit                                           int
+	Sort, Direction, Search, Filter, Cursor, Window, Order string
+	Limit                                                  int
 }
 
 func (p *GroupReviewPage) normalize() error {
@@ -154,7 +154,7 @@ func reviewSortNumber(r GroupReviewRow, sort string) *int64 {
 	case reviewSortRuns:
 		return new(int64(r.RunCount))
 	case reviewHidden, reviewDisconnected, reviewUnfocused:
-		if r.ContextQuality == "disabled" || r.ContextQuality == "unavailable" {
+		if r.ContextQuality == "disabled" || r.ContextQuality == reviewContextUnavailable {
 			return nil
 		}
 		switch sort {

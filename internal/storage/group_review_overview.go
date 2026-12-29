@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/analytics"
-	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 )
 
@@ -23,6 +22,9 @@ const (
 	groupReviewRefresh         = 5 * time.Second
 	groupReviewMaxBuckets      = 120
 	groupReviewRateWindow      = 10 * time.Minute
+	reviewContextUnavailable   = "unavailable"
+	reviewScopeRoomSQL         = " AND e.room_id=$3"
+	reviewFactRoomJoinSQL      = " JOIN rooms r ON r.id=e.room_id"
 )
 
 type ReviewIntervalSummary struct {
@@ -105,7 +107,13 @@ type GroupReviewTotals struct {
 }
 
 type GroupReviewOverview struct {
-	AsOf       time.Time          `json:"as_of"`
+	AsOf       time.Time                `json:"as_of"`
+	ServerNow  time.Time                `json:"server_now"`
+	Actions    GroupReviewActionSummary `json:"actions"`
+	Order      *string                  `json:"order"`
+	NewMatches int                      `json:"new_matches"`
+	PageStart  int                      `json:"page_start"`
+	roomID     string
 	Group      RoomGroup          `json:"group"`
 	Rights     GroupReviewSession `json:"rights"`
 	Rows       []GroupReviewRow   `json:"rows"`
@@ -121,21 +129,16 @@ func (s *Rooms) ReviewGroupOverview(ctx context.Context, scope GroupReviewScope,
 		result, err := s.reviewGroupOverview(ctx, scope, window)
 		retry, err := waitAnalytics(ctx, err)
 		if !retry {
+			result.ServerNow = s.now().UTC()
 			return result, err
 		}
 	}
 }
 
 func (s *Rooms) reviewGroupOverview(ctx context.Context, scope GroupReviewScope, window string) (GroupReviewOverview, error) {
-	var length time.Duration
-	switch window {
-	case "", groupReviewDefaultWindow:
-		length = groupReviewShortWindow
-	case "60m":
-		length = time.Hour
-	case reviewAll:
-	default:
-		return GroupReviewOverview{}, collaboration.ErrInvalidRequest
+	length, err := reviewWindowLength(window)
+	if err != nil {
+		return GroupReviewOverview{}, err
 	}
 	tx, err := s.beginRead(ctx)
 	if err != nil {
@@ -169,6 +172,7 @@ func (s *Rooms) reviewGroupOverview(ctx context.Context, scope GroupReviewScope,
 		return GroupReviewOverview{}, err
 	}
 	updateGroupReviewTotals(&result, now)
+	result.Actions = summarizeGroupReviewActions(result.Rows, rights.LinkID == "")
 	result.Matched = len(result.Rows)
 	return result, nil
 }
@@ -243,8 +247,13 @@ func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *Gro
 	started := time.Now()
 	var countRows uint64
 	defer func() { s.observeOverviewSQL(started, countRows) }()
-	query := `SELECT r.id,e.title,e.notes,r.alias,r.status,r.interview_started_at,e.deadline_at,e.end_at,r.closed_at,e.begin_at,d.event_seq,r.review_seq,r.admission_locked,COALESCE(x.enabled,FALSE),p.policy_json,(SELECT v.recorded_at FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted' AND v.actor_role_at_event='participant' ORDER BY v.seq DESC LIMIT 1) FROM rooms r JOIN room_extensions e ON e.room_id=r.id JOIN document_heads d ON d.room_id=r.id JOIN room_settings p ON p.room_id=r.id LEFT JOIN room_execution x ON x.room_id=r.id WHERE e.group_id=$1 ORDER BY r.id`
-	rows, err := tx.QueryContext(ctx, query, result.Group.ID)
+	query := `SELECT r.id,e.title,e.notes,r.alias,r.status,r.interview_started_at,e.deadline_at,e.end_at,r.closed_at,e.begin_at,d.event_seq,r.review_seq,r.admission_locked,COALESCE(x.enabled,FALSE),p.policy_json,(SELECT v.recorded_at FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted' AND v.actor_role_at_event='participant' ORDER BY v.seq DESC LIMIT 1) FROM rooms r JOIN room_extensions e ON e.room_id=r.id JOIN document_heads d ON d.room_id=r.id JOIN room_settings p ON p.room_id=r.id LEFT JOIN room_execution x ON x.room_id=r.id WHERE e.group_id=$1`
+	args := []any{result.Group.ID}
+	if result.roomID != "" {
+		query += " AND r.id=$2"
+		args = append(args, result.roomID)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY r.id", args...)
 	if err != nil {
 		return fmt.Errorf("read group review rooms: %w", err)
 	}
@@ -278,7 +287,7 @@ func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *Gro
 func initializeReviewRow(row *GroupReviewRow, joined, deadline, end, closed, begin *timestampValue, now time.Time, length time.Duration) {
 	row.ContextQuality = "disabled"
 	if row.contextEnabled {
-		row.ContextQuality = "unavailable"
+		row.ContextQuality = reviewContextUnavailable
 		if joined != nil {
 			row.ContextQuality = groupReviewContextComplete
 		}
@@ -352,24 +361,16 @@ func summarizeIntervals(intervals []reviewInterval, start, end time.Time) Review
 			}
 			continue
 		}
-		if i.end.After(start) && i.start.Before(end) {
+		// A positive interval touching the left edge may connect to an
+		// episode within the window. Keep it until after the union.
+		if i.end.After(i.start) && !i.end.Before(start) && i.start.Before(end) {
 			valid = append(valid, i)
 		}
 	}
-	slices.SortFunc(valid, func(a, b reviewInterval) int { return a.start.Compare(b.start) })
-	merged := make([]reviewInterval, 0, len(valid))
-	for _, i := range valid {
-		if len(merged) > 0 && !i.start.After(merged[len(merged)-1].end) {
-			last := &merged[len(merged)-1]
-			if i.end.After(last.end) {
-				last.end = i.end
-			}
-			last.open = last.open || i.open
+	for _, i := range mergeReviewIntervals(valid) {
+		if !i.end.After(start) {
 			continue
 		}
-		merged = append(merged, i)
-	}
-	for _, i := range merged {
 		if !i.start.Before(start) {
 			result.Count++
 		}
@@ -395,31 +396,67 @@ func summarizeIntervals(intervals []reviewInterval, start, end time.Time) Review
 	return result
 }
 
+func mergeReviewIntervals(valid []reviewInterval) []reviewInterval {
+	slices.SortFunc(valid, func(a, b reviewInterval) int { return a.start.Compare(b.start) })
+	merged := make([]reviewInterval, 0, len(valid))
+	for _, i := range valid {
+		if len(merged) > 0 && !i.start.After(merged[len(merged)-1].end) {
+			last := &merged[len(merged)-1]
+			if i.end.After(last.end) {
+				last.end = i.end
+			}
+			last.open = last.open || i.open
+			continue
+		}
+		merged = append(merged, i)
+	}
+	return merged
+}
+
 func (s *Rooms) readGroupReviewFacts(ctx context.Context, tx *sql.Tx, result *GroupReviewOverview) error {
 	byID := make(map[string]*GroupReviewRow, len(result.Rows))
 	earliest := result.AsOf
+	var activeEarliest time.Time
 	for i := range result.Rows {
 		r := &result.Rows[i]
 		byID[r.ID] = r
-		if !r.start.IsZero() && r.start.Before(earliest) {
-			earliest = r.start
+		if r.start.IsZero() {
+			continue
+		}
+		earliest = minTime(earliest, r.start)
+		if r.ClosedAt == nil && (activeEarliest.IsZero() || r.start.Before(activeEarliest)) {
+			activeEarliest = r.start
 		}
 	}
-	if err := s.readGroupEdits(ctx, tx, result.Group.ID, earliest, byID); err != nil {
+	if err := s.readGroupEdits(ctx, tx, result.Group.ID, result.roomID, earliest, activeEarliest, byID); err != nil {
 		return err
 	}
-	if err := s.readGroupRuns(ctx, tx, result.Group.ID, earliest, byID); err != nil {
+	if err := s.readGroupRuns(ctx, tx, result.Group.ID, result.roomID, earliest, activeEarliest, byID); err != nil {
 		return err
 	}
-	return s.readGroupIntervals(ctx, tx, result.Group.ID, earliest, byID)
+	return s.readGroupIntervals(ctx, tx, result.Group.ID, result.roomID, earliest, activeEarliest, byID)
 }
 
-func (s *Rooms) readGroupEdits(ctx context.Context, tx *sql.Tx, groupID string, earliest time.Time, byID map[string]*GroupReviewRow) error {
+func (s *Rooms) readGroupEdits(ctx context.Context, tx *sql.Tx, groupID, roomID string, earliest, activeEarliest time.Time, byID map[string]*GroupReviewRow) error {
 	started := time.Now()
 	var countRows uint64
 	defer func() { s.observeOverviewSQL(started, countRows) }()
 	// Batches retain exact code-point additions/removals and author role at acceptance.
-	edits, err := tx.QueryContext(ctx, `SELECT b.room_id,v.recorded_at,b.last_revision-b.base_revision,b.added_chars,b.deleted_chars FROM edit_batches b JOIN room_events v ON v.room_id=b.room_id AND v.seq=b.event_seq JOIN room_extensions e ON e.room_id=b.room_id WHERE e.group_id=$1 AND v.recorded_at>=$2 AND v.actor_role_at_event='participant'`, groupID, s.timestamp(earliest))
+	query := `SELECT b.room_id,v.recorded_at,b.last_revision-b.base_revision,b.added_chars,b.deleted_chars FROM edit_batches b JOIN room_events v ON v.room_id=b.room_id AND v.seq=b.event_seq JOIN room_extensions e ON e.room_id=b.room_id`
+	boundActive := roomID == "" && activeEarliest.After(earliest)
+	if boundActive {
+		query += reviewFactRoomJoinSQL
+	}
+	query += ` WHERE e.group_id=$1 AND v.recorded_at>=$2 AND v.actor_role_at_event='participant'`
+	args := []any{groupID, s.timestamp(earliest)}
+	if roomID != "" {
+		query += reviewScopeRoomSQL
+		args = append(args, roomID)
+	} else if boundActive {
+		query += " AND (r.closed_at IS NOT NULL OR v.recorded_at>=$3)"
+		args = append(args, s.timestamp(activeEarliest))
+	}
+	edits, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("read group edit facts: %w", err)
 	}
@@ -452,11 +489,25 @@ func (s *Rooms) readGroupEdits(ctx context.Context, tx *sql.Tx, groupID string, 
 	return nil
 }
 
-func (s *Rooms) readGroupRuns(ctx context.Context, tx *sql.Tx, groupID string, earliest time.Time, byID map[string]*GroupReviewRow) error {
+func (s *Rooms) readGroupRuns(ctx context.Context, tx *sql.Tx, groupID, roomID string, earliest, activeEarliest time.Time, byID map[string]*GroupReviewRow) error {
 	started := time.Now()
 	var countRows uint64
 	defer func() { s.observeOverviewSQL(started, countRows) }()
-	runs, err := tx.QueryContext(ctx, `SELECT x.room_id,x.started_at FROM execution_runs x JOIN room_extensions e ON e.room_id=x.room_id JOIN room_events v ON v.room_id=x.room_id AND v.seq=x.start_seq WHERE e.group_id=$1 AND x.started_at>=$2 AND v.actor_role_at_event='participant'`, groupID, s.timestamp(earliest))
+	query := `SELECT x.room_id,x.started_at FROM execution_runs x JOIN room_extensions e ON e.room_id=x.room_id JOIN room_events v ON v.room_id=x.room_id AND v.seq=x.start_seq`
+	boundActive := roomID == "" && activeEarliest.After(earliest)
+	if boundActive {
+		query += reviewFactRoomJoinSQL
+	}
+	query += ` WHERE e.group_id=$1 AND x.started_at>=$2 AND v.actor_role_at_event='participant'`
+	args := []any{groupID, s.timestamp(earliest)}
+	if roomID != "" {
+		query += reviewScopeRoomSQL
+		args = append(args, roomID)
+	} else if boundActive {
+		query += " AND (r.closed_at IS NOT NULL OR x.started_at>=$3)"
+		args = append(args, s.timestamp(activeEarliest))
+	}
+	runs, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("read group run facts: %w", err)
 	}
@@ -485,11 +536,22 @@ func (s *Rooms) readGroupRuns(ctx context.Context, tx *sql.Tx, groupID string, e
 	return nil
 }
 
-func (s *Rooms) readGroupIntervals(ctx context.Context, tx *sql.Tx, groupID string, earliest time.Time, byID map[string]*GroupReviewRow) error {
+func (s *Rooms) readGroupIntervals(ctx context.Context, tx *sql.Tx, groupID, roomID string, earliest, activeEarliest time.Time, byID map[string]*GroupReviewRow) error {
 	started := time.Now()
 	var countRows uint64
 	defer func() { s.observeOverviewSQL(started, countRows) }()
-	intervals, err := tx.QueryContext(ctx, `SELECT i.room_id,i.kind,i.observed_at,i.started_at,i.ended_at,i.end_seq IS NOT NULL FROM review_intervals i JOIN room_extensions e ON e.room_id=i.room_id WHERE e.group_id=$1 AND (i.ended_at IS NULL OR i.ended_at>=$2)`, groupID, s.timestamp(earliest))
+	query := `SELECT i.room_id,i.kind,i.observed_at,i.started_at,` + contextIntervalEndCurrentSQL + `,i.end_seq IS NOT NULL FROM review_intervals i JOIN room_extensions e ON e.room_id=i.room_id JOIN rooms r ON r.id=i.room_id WHERE e.group_id=$1 AND (i.ended_at IS NULL OR i.ended_at>=$2)`
+	args := []any{groupID, s.timestamp(earliest)}
+	if roomID != "" {
+		query += reviewScopeRoomSQL
+		args = append(args, roomID)
+	} else if activeEarliest.After(earliest) {
+		// Keep unknown starts and legacy/open ends, and keep intervals
+		// touching the left edge so unions preserve their onset.
+		query += " AND (r.closed_at IS NOT NULL OR i.started_at IS NULL OR i.ended_at IS NULL OR i.ended_at>=$3)"
+		args = append(args, s.timestamp(activeEarliest))
+	}
+	intervals, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("read group context: %w", err)
 	}

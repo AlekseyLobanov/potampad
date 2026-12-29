@@ -70,13 +70,24 @@ func (s *Rooms) GroupReviewHistory(ctx context.Context, scope GroupReviewScope, 
 }
 
 type GroupReviewRoomDetail struct {
-	Room      ManagedRoom `json:"room"`
-	Document  Document    `json:"document"`
-	ReviewSeq int64       `json:"through_review_seq"`
-	CanClose  bool        `json:"can_close"`
+	Room      ManagedRoom     `json:"room"`
+	Document  Document        `json:"document"`
+	ReviewSeq int64           `json:"through_review_seq"`
+	CanClose  bool            `json:"can_close"`
+	Metrics   *GroupReviewRow `json:"metrics,omitempty"`
+	AsOf      time.Time       `json:"as_of"`
+	ServerNow time.Time       `json:"server_now"`
 }
 
 func (s *Rooms) GetGroupReviewRoom(ctx context.Context, scope GroupReviewScope, roomID string) (GroupReviewRoomDetail, error) {
+	return s.GetGroupReviewRoomWindow(ctx, scope, roomID, "")
+}
+
+func (s *Rooms) GetGroupReviewRoomWindow(ctx context.Context, scope GroupReviewScope, roomID, window string) (GroupReviewRoomDetail, error) {
+	length, err := reviewWindowLength(window)
+	if err != nil {
+		return GroupReviewRoomDetail{}, err
+	}
 	tx, err := s.beginRead(ctx)
 	if err != nil {
 		return GroupReviewRoomDetail{}, err
@@ -91,7 +102,24 @@ func (s *Rooms) GetGroupReviewRoom(ctx context.Context, scope GroupReviewScope, 
 	if err != nil {
 		return GroupReviewRoomDetail{}, err
 	}
-	return GroupReviewRoomDetail{Room: room, Document: state.Document, ReviewSeq: state.ReviewSeq, CanClose: state.Session.Rights.CanClose}, nil
+	detail := GroupReviewRoomDetail{Room: room, Document: state.Document, ReviewSeq: state.ReviewSeq, CanClose: state.Session.Rights.CanClose, AsOf: now, ServerNow: s.now().UTC()}
+	if window == "" {
+		return detail, nil
+	}
+	overview := GroupReviewOverview{AsOf: now, Group: RoomGroup{ID: *room.GroupID}, roomID: roomID}
+	if err := s.readGroupReviewRows(ctx, tx, &overview, length); err != nil {
+		return GroupReviewRoomDetail{}, err
+	}
+	if len(overview.Rows) != 1 {
+		return GroupReviewRoomDetail{}, ErrRoomNotFound
+	}
+	if err := s.readGroupReviewFacts(ctx, tx, &overview); err != nil {
+		return GroupReviewRoomDetail{}, err
+	}
+	updateGroupReviewTotals(&overview, now)
+	detail.Metrics = &overview.Rows[0]
+	detail.ServerNow = s.now().UTC()
+	return detail, nil
 }
 
 // GroupReviewRevisionAtTime resolves the last accepted revision at a context

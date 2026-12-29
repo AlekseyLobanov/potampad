@@ -29,7 +29,7 @@ func (s *Rooms) ReadOperation(ctx context.Context, id string, limit int, cursor 
 		return Operation{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return readOperation(ctx, tx, id, after, limit)
+	return readOperation(ctx, tx, id, after, limit, "")
 }
 
 // ReadGroupReviewOperation checks access and operation ownership in the same cut.
@@ -67,10 +67,10 @@ func (s *Rooms) ReadGroupReviewOperation(ctx context.Context, scope GroupReviewS
 		}
 		return Operation{}, fmt.Errorf("read group review operation: %w", err)
 	}
-	return readOperation(ctx, tx, id, after, limit)
+	return readOperation(ctx, tx, id, after, limit, session.GroupID)
 }
 
-func readOperation(ctx context.Context, tx *sql.Tx, id, after string, limit int) (Operation, error) {
+func readOperation(ctx context.Context, tx *sql.Tx, id, after string, limit int, groupID string) (Operation, error) {
 	var err error
 	var op Operation
 	var created timestampValue
@@ -87,7 +87,7 @@ func readOperation(ctx context.Context, tx *sql.Tx, id, after string, limit int)
 	if err != nil {
 		return Operation{}, err
 	}
-	op.Items, err = readOperationItems(ctx, tx, id, after, limit)
+	op.Items, err = readOperationItems(ctx, tx, id, after, limit, groupID)
 	if err != nil {
 		return Operation{}, err
 	}
@@ -147,15 +147,21 @@ func (c *OperationCounters) add(status string, count int64) {
 	}
 }
 
-func readOperationItems(ctx context.Context, tx *sql.Tx, id, after string, limit int) ([]OperationItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT room_id,status,code,version FROM operation_items WHERE operation_id=$1 AND room_id>$2 ORDER BY room_id LIMIT $3`, id, after, limit+1)
+func readOperationItems(ctx context.Context, tx *sql.Tx, id, after string, limit int, groupID string) ([]OperationItem, error) {
+	query := `SELECT i.room_id,i.status,i.code,i.version,NULL,NULL FROM operation_items i WHERE i.operation_id=$1 AND i.room_id>$2 ORDER BY i.room_id LIMIT $3`
+	args := []any{id, after, limit + 1}
+	if groupID != "" {
+		query = `SELECT i.room_id,i.status,i.code,i.version,e.title,r.alias FROM operation_items i LEFT JOIN room_extensions e ON e.room_id=i.room_id AND e.group_id=$4 LEFT JOIN rooms r ON r.id=e.room_id WHERE i.operation_id=$1 AND i.room_id>$2 ORDER BY i.room_id LIMIT $3`
+		args = append(args, groupID)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read operation items: %w", err)
 	}
 	items := make([]OperationItem, 0, limit)
 	for rows.Next() {
 		var item OperationItem
-		if err := rows.Scan(&item.RoomID, &item.Status, &item.Code, &item.Version); err != nil {
+		if err := rows.Scan(&item.RoomID, &item.Status, &item.Code, &item.Version, &item.Title, &item.Alias); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("read operation item: %w", err)
 		}

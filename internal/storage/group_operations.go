@@ -93,6 +93,8 @@ func (a *GroupAction) UnmarshalJSON(raw []byte) error {
 
 type OperationItem struct {
 	RoomID  string  `json:"room_id"`
+	Title   *string `json:"title,omitempty"`
+	Alias   *string `json:"alias,omitempty"`
 	Status  string  `json:"status"`
 	Code    *string `json:"code"`
 	Version *int64  `json:"version"`

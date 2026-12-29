@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +49,8 @@ func TestGroupReviewHTTP(t *testing.T) {
 		t.Fatalf("invalid cookie attributes")
 	}
 	call("GET", path+"/overview", "", "", cookie, true, 200)
-	call("GET", path+"/overview?sort=title&limit=1&search=nonexistent", "", "", cookie, true, 200)
-	call("GET", path+"/overview?limit=1&cursor=invalid", "", "", cookie, true, 400)
-	call("GET", path+"/overview?limit=-1", "", "", cookie, true, 400)
-	call("GET", base+"/overview", "", "", cookie, true, 401)
+	assertPagedReviewHTTP(t, call, base, path, room.ID, admin, cookie)
 	calls := path + "/rooms/" + room.ID
-	call("GET", calls, "", "", cookie, true, 200)
 	call("GET", calls+"/history/analytics?max_points=80", "", "", cookie, true, 200)
 	call("GET", calls+"/history/at-time?at=2026-01-01T00:00:00Z", "", "", cookie, true, 200)
 	call("GET", calls+"/admissions", "", "", cookie, true, 200)
@@ -72,4 +69,30 @@ func TestGroupReviewHTTP(t *testing.T) {
 	call("DELETE", base+"/review-links/"+link.ID, "", "", admin, true, 200)
 	call("GET", path+"/overview", "", "", cookie, true, 401)
 	call("DELETE", path+"/session", "", "", cookie, true, 200)
+}
+
+func assertPagedReviewHTTP(t *testing.T, call managementCaller, base, path, roomID string, admin, cookie *http.Cookie) {
+	t.Helper()
+	paged := call("GET", path+"/overview?sort=title&limit=1&search=nonexistent", "", "", cookie, true, 200)
+	var overview storage.GroupReviewOverview
+	if err := json.Unmarshal(paged.Body.Bytes(), &overview); err != nil || overview.Order == nil || overview.Matched != 0 || overview.Actions.OpenRooms != 1 || overview.ServerNow.Before(overview.AsOf) {
+		t.Fatalf("page metadata: %+v %v", overview, err)
+	}
+	call("GET", path+"/overview?sort=title&limit=1&search=nonexistent&order="+*overview.Order, "", "", cookie, true, 200)
+	call("GET", path+"/overview?sort=title&limit=1&order="+*overview.Order, "", "", cookie, true, 400)
+	links := call("GET", base+"/room-links", "", "", admin, true, 200)
+	var exported storage.GroupReviewRoomLinks
+	if err := json.Unmarshal(links.Body.Bytes(), &exported); err != nil || len(exported.Rooms) != 1 || exported.Rooms[0].RoomID != roomID {
+		t.Fatalf("room links: %+v %v", exported, err)
+	}
+	call("GET", base+"/room-links", "", "", cookie, true, 401)
+	call("GET", path+"/overview?limit=1&cursor=invalid", "", "", cookie, true, 400)
+	call("GET", path+"/overview?limit=-1", "", "", cookie, true, 400)
+	call("GET", base+"/overview", "", "", cookie, true, 401)
+	calls := path + "/rooms/" + roomID
+	roomResponse := call("GET", calls+"?window=60m", "", "", cookie, true, 200)
+	var detail storage.GroupReviewRoomDetail
+	if err := json.Unmarshal(roomResponse.Body.Bytes(), &detail); err != nil || detail.Metrics == nil || detail.Metrics.ID != roomID || detail.ServerNow.Before(detail.AsOf) {
+		t.Fatalf("room metrics: %+v %v", detail, err)
+	}
 }

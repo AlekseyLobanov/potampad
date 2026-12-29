@@ -263,7 +263,7 @@ func sweepRetention(ctx context.Context, store *storage.Rooms, live *presence.Se
 				return live.Snapshot(alias, time.Now()).ParticipantCount > 0
 			})
 			_, pruneErr := store.PruneTerminalOperations(run, now)
-			err = errors.Join(err, pruneErr)
+			err = errors.Join(err, pruneErr, store.PruneGroupReviewOrders(run, now))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("room retention sweep failed", logging.FailureFields(err)...)

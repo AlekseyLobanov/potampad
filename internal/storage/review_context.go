@@ -221,18 +221,25 @@ AND (context_connection_at IS NULL OR context_connection_at<$1)`, s.timestamp(no
 	return nil
 }
 
+// The same interval end expression is shared by the exact historical cut and the current
+// overview. Old End Room writes omitted ended_at; a finished server disconnect
+// with no end identifies that closure group by its end_seq. Earlier unknown
+// browser endings are not extended to closure. The final event must be visible.
+const (
+	contextIntervalEndPrefix = `COALESCE(i.ended_at, CASE WHEN `
+	contextIntervalEndSuffix = ` AND EXISTS (
+		SELECT 1 FROM review_intervals witness WHERE witness.room_id=i.room_id
+		AND witness.end_seq=i.end_seq AND witness.kind='room_connection_lost'
+		AND witness.source='server' AND witness.ended_at IS NULL
+	) THEN r.closed_at END)`
+	contextIntervalEndCurrentSQL = contextIntervalEndPrefix + "r.final_event_seq IS NOT NULL" + contextIntervalEndSuffix
+	contextIntervalEndHistorySQL = contextIntervalEndPrefix + "r.final_event_seq<=$3" + contextIntervalEndSuffix
+)
+
 func readReviewIntervals(ctx context.Context, tx *sql.Tx, cut historyCut) ([]history.ContextInterval, error) {
-	// Old End Room writes omitted ended_at. A finished server disconnect with
-	// no end can only come from that path: server recoveries always record it.
-	// Its end_seq identifies the whole closure group without reviving earlier
-	// browser intervals whose unknown end came from missed or initial signals.
 	rows, err := tx.QueryContext(ctx, `
 SELECT i.id,i.client_id,i.participant_id,i.display_name,i.kind,i.source,i.observed_at,i.started_at,
-       CASE WHEN i.end_seq<=$2 THEN COALESCE(i.ended_at,
-           CASE WHEN r.final_event_seq<=$3 AND i.end_seq IN (
-               SELECT end_seq FROM review_intervals WHERE room_id=$1
-               AND kind='room_connection_lost' AND source='server' AND ended_at IS NULL
-           ) THEN r.closed_at END) END,
+       CASE WHEN i.end_seq<=$2 THEN `+contextIntervalEndHistorySQL+` END,
        i.end_seq IS NOT NULL AND i.end_seq<=$2,i.start_seq
 FROM review_intervals i JOIN rooms r ON r.id=i.room_id
 WHERE i.room_id=$1 AND i.start_seq<=$2 ORDER BY i.start_seq,i.id`, cut.state.Room.ID, cut.review, cut.event)

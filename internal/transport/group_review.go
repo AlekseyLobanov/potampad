@@ -27,11 +27,11 @@ func groupReviewHistoryViews() map[string]history.View {
 }
 
 func groupReviewRoutes() []route {
-	const linkRoutes = 10
+	const linkRoutes = 11
 	const roomRoutes = 8
 	result := make([]route, 0, linkRoutes+(roomRoutes+len(groupReviewHistoryViews()))*2)
 	result = append(result, []route{{http.MethodPost, adminGroupReviewPath + "/review-links"}, {http.MethodGet, adminGroupReviewPath + "/review-links"}, {http.MethodDelete, adminGroupReviewPath + "/review-links/:link_id"}, {http.MethodPost, groupReviewPath + "/session"}, {http.MethodDelete, groupReviewPath + "/session"}, {http.MethodGet, adminGroupReviewPath + "/analytics-cache"}}...)
-	result = append(result, route{http.MethodPost, adminGroupReviewPath + "/review-actions"}, route{http.MethodGet, adminGroupReviewPath + "/review-actions/:operation_id"}, route{http.MethodPost, groupReviewPath + "/actions"}, route{http.MethodGet, groupReviewPath + "/actions/:operation_id"})
+	result = append(result, route{http.MethodPost, adminGroupReviewPath + "/review-actions"}, route{http.MethodGet, adminGroupReviewPath + "/review-actions/:operation_id"}, route{http.MethodGet, adminGroupReviewPath + "/room-links"}, route{http.MethodPost, groupReviewPath + "/actions"}, route{http.MethodGet, groupReviewPath + "/actions/:operation_id"})
 	for _, base := range []string{groupReviewPath, adminGroupReviewPath} {
 		room := base + "/rooms/:room_id"
 		result = append(result, route{http.MethodGet, base + "/overview"}, route{http.MethodGet, room}, route{http.MethodPatch, room + "/metadata"}, route{http.MethodPatch, room + "/limits"}, route{http.MethodPost, room + "/close"}, route{http.MethodGet, room + "/admissions"}, route{http.MethodGet, room + "/history/at-time"}, route{http.MethodDelete, room + "/admissions/:participant_id"})
@@ -109,6 +109,8 @@ func (h *adminHTTP) dispatchGroupReview(c *gin.Context, scope storage.GroupRevie
 	case path == adminGroupReviewPath+"/review-links/:link_id":
 		err = repo.RevokeGroupReviewLink(ctx, scope.GroupID, linkID)
 		value = gin.H{"revoked": true}
+	case path == adminGroupReviewPath+"/room-links":
+		value, err = repo.GetGroupReviewRoomLinks(ctx, scope.GroupID)
 	case path == adminGroupReviewPath+"/analytics-cache":
 		value = repo.AnalyticsCacheStats()
 	case path == groupReviewPath+"/session" && c.Request.Method == http.MethodPost:
@@ -157,10 +159,7 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 	switch {
 	case strings.HasSuffix(path, "/overview"):
 		var result storage.GroupReviewOverview
-		result, err = repo.ReviewGroupOverview(ctx, scope, c.Query("window"))
-		if err == nil {
-			err = pageGroupReview(c, &result)
-		}
+		result, err = reviewOverviewPage(c, repo, scope)
 		value = result
 	case strings.HasSuffix(path, "/history/at-time"):
 		at, parseErr := time.Parse(time.RFC3339Nano, c.Query("at"))
@@ -204,7 +203,7 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 		}
 		value, err = groupReviewAdmissionPage(c, repo, scope, page)
 	default:
-		value, err = repo.GetGroupReviewRoom(ctx, scope, c.Param("room_id"))
+		value, err = repo.GetGroupReviewRoomWindow(ctx, scope, c.Param("room_id"), c.Query("window"))
 	}
 	if err != nil {
 		if !classroomError(c, err) {
@@ -215,22 +214,36 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 	writeRoomJSON(c, http.StatusOK, value)
 }
 
-func pageGroupReview(c *gin.Context, result *storage.GroupReviewOverview) error {
-	p := storage.GroupReviewPage{Window: c.Query("window"), Sort: c.Query("sort"), Direction: c.Query("direction"), Search: c.Query("search"), Filter: c.Query("filter"), Cursor: c.Query("cursor")}
+func reviewOverviewPage(c *gin.Context, repo *storage.Rooms, scope storage.GroupReviewScope) (storage.GroupReviewOverview, error) {
+	p := storage.GroupReviewPage{Window: c.Query("window"), Sort: c.Query("sort"), Direction: c.Query("direction"), Search: c.Query("search"), Filter: c.Query("filter"), Cursor: c.Query("cursor"), Order: c.Query("order")}
 	if raw, ok := c.GetQuery("limit"); ok {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 {
-			return collaboration.ErrInvalidRequest
+			return storage.GroupReviewOverview{}, collaboration.ErrInvalidRequest
 		}
 		p.Limit = limit
 	}
-	if p.Sort == "" && p.Direction == "" && p.Search == "" && p.Filter == "" && p.Cursor == "" && p.Limit == 0 {
-		return nil // One compact snapshot for the MVP's stable client-side order.
+	if p.Limit > 0 {
+		result, err := repo.ReviewGroupPage(c.Request.Context(), scope, p)
+		if err != nil {
+			return result, fmt.Errorf("read group review page: %w", err)
+		}
+		return result, nil
+	}
+	if p.Order != "" {
+		return storage.GroupReviewOverview{}, collaboration.ErrInvalidRequest
+	}
+	result, err := repo.ReviewGroupOverview(c.Request.Context(), scope, p.Window)
+	if err != nil {
+		return result, fmt.Errorf("read group review overview: %w", err)
+	}
+	if p.Sort == "" && p.Direction == "" && p.Search == "" && p.Filter == "" && p.Cursor == "" {
+		return result, nil
 	}
 	if err := result.Page(p); err != nil {
-		return fmt.Errorf("page group review: %w", err)
+		return result, fmt.Errorf("page group review: %w", err)
 	}
-	return nil
+	return result, nil
 }
 
 func groupReviewAdmissionPage(c *gin.Context, repo *storage.Rooms, scope storage.GroupReviewScope, page storage.ClassroomPage) (gin.H, error) {

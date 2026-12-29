@@ -9575,7 +9575,8 @@
             "name": "cursor",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Opaque continuation cursor from the same authorized order. Omit for the first page."
           },
           {
             "in": "query",
@@ -9584,6 +9585,14 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "description": "Opaque order returned by an earlier page. Omit order and cursor to refresh order. An order requires a limit.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -9649,6 +9658,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "15m",
+                "60m",
+                "all"
+              ],
+              "default": "15m"
             }
           }
         ],
@@ -10738,7 +10760,8 @@
             "name": "cursor",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Opaque continuation cursor from the same authorized order. Omit for the first page."
           },
           {
             "in": "query",
@@ -10747,6 +10770,14 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "description": "Opaque order returned by an earlier page. Omit order and cursor to refresh order. An order requires a limit.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -10812,6 +10843,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "15m",
+                "60m",
+                "all"
+              ],
+              "default": "15m"
             }
           }
         ],
@@ -12431,6 +12475,63 @@
             "schema": {
               "type": "string"
             }
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/groups/{group_id}/room-links": {
+      "get": {
+        "operationId": "groupReviewRoomLinks",
+        "summary": "Group review: export all current room links (admin only)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupReviewRoomLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "adminCookie": []
           }
         ]
       }
@@ -18588,6 +18689,12 @@
             "type": "integer",
             "minimum": 0,
             "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
           }
         }
       },
@@ -19187,6 +19294,25 @@
           "next_cursor": {
             "type": "string",
             "nullable": true
+          },
+          "server_now": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "order": {
+            "type": "string",
+            "nullable": true
+          },
+          "new_matches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page_start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "actions": {
+            "$ref": "#/components/schemas/GroupReviewActionSummary"
           }
         },
         "required": [
@@ -19197,7 +19323,12 @@
           "totals",
           "refresh_ms",
           "matched",
-          "next_cursor"
+          "next_cursor",
+          "server_now",
+          "order",
+          "new_matches",
+          "page_start",
+          "actions"
         ],
         "additionalProperties": false
       },
@@ -19217,13 +19348,26 @@
           },
           "can_close": {
             "type": "boolean"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/GroupReviewRow"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "server_now": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
           "room",
           "document",
           "through_review_seq",
-          "can_close"
+          "can_close",
+          "as_of",
+          "server_now"
         ],
         "additionalProperties": false
       },
@@ -19539,6 +19683,77 @@
           "measured",
           "fraction",
           "median_duration_ms"
+        ],
+        "additionalProperties": false
+      },
+      "GroupReviewActionSummary": {
+        "type": "object",
+        "properties": {
+          "open_rooms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "execution_eligible": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "mixed",
+              "unavailable"
+            ]
+          },
+          "admission": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "mixed",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "open_rooms",
+          "execution_eligible",
+          "execution",
+          "admission"
+        ],
+        "additionalProperties": false
+      },
+      "GroupReviewRoomLinks": {
+        "type": "object",
+        "properties": {
+          "rooms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "room_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "alias": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "room_id",
+                "title",
+                "alias"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "rooms"
         ],
         "additionalProperties": false
       }

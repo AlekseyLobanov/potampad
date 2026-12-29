@@ -64,7 +64,7 @@ func TestMigrationCommands(t *testing.T) {
 	}{
 		{[]string{"up", "00002"}, []string{"current version: 00002", "status: pending", "00002 applied 00002_rooms.sql", "00003 pending 00003_history_deadlines.sql"}},
 		{[]string{"down"}, []string{"current version: 00001", "00002 pending 00002_rooms.sql"}},
-		{[]string{"up"}, []string{"current version: 00020", "status: up-to-date", "00017 applied 00017_group_operations.sql", "00018 applied 00018_group_alias_prefix.sql", "00019 applied 00019_group_review.sql", "00020 applied 00020_flexible_time_window.sql"}},
+		{[]string{"up"}, []string{"current version: 00021", "status: up-to-date", "00017 applied 00017_group_operations.sql", "00018 applied 00018_group_alias_prefix.sql", "00019 applied 00019_group_review.sql", "00020 applied 00020_flexible_time_window.sql", "00021 applied 00021_group_review_order.sql"}},
 		{[]string{"down", "2"}, []string{"current version: 00002", "status: pending", "00003 pending 00003_history_deadlines.sql"}},
 		{[]string{"down", "0"}, []string{"current version: 00000", "status: uninitialized"}},
 	} {
