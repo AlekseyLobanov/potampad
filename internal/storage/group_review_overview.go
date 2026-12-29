@@ -350,11 +350,20 @@ type reviewInterval struct {
 	unknown    bool
 }
 
+// A known bound can exclude the episode even when its other bound is missing.
+func (i reviewInterval) couldOverlap(start, end time.Time) bool {
+	return (i.end.IsZero() || i.end.After(start)) && (i.start.IsZero() || i.start.Before(end))
+}
+
 func summarizeIntervals(intervals []reviewInterval, start, end time.Time) ReviewIntervalSummary {
 	result := ReviewIntervalSummary{}
 	valid := make([]reviewInterval, 0, len(intervals))
 	for _, i := range intervals {
 		if i.unknown {
+			// Only potential overlap makes this window incomplete.
+			if !i.couldOverlap(start, end) {
+				continue
+			}
 			result.Incomplete = true
 			if !i.start.IsZero() && !i.start.Before(start) && i.start.Before(end) {
 				result.Count++
@@ -546,9 +555,10 @@ func (s *Rooms) readGroupIntervals(ctx context.Context, tx *sql.Tx, groupID, roo
 		query += reviewScopeRoomSQL
 		args = append(args, roomID)
 	} else if activeEarliest.After(earliest) {
-		// Keep unknown starts and legacy/open ends, and keep intervals
-		// touching the left edge so unions preserve their onset.
-		query += " AND (r.closed_at IS NOT NULL OR i.started_at IS NULL OR i.ended_at IS NULL OR i.ended_at>=$3)"
+		// Keep unknown legacy/open ends and intervals touching the left edge
+		// so unions preserve their onset. A known past end excludes even
+		// an episode with unknown start.
+		query += " AND (r.closed_at IS NOT NULL OR i.ended_at IS NULL OR i.ended_at>=$3)"
 		args = append(args, s.timestamp(activeEarliest))
 	}
 	intervals, err := tx.QueryContext(ctx, query, args...)

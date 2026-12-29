@@ -236,3 +236,30 @@ func checkReviewLegacyWitnessHistory(t *testing.T, s *Rooms, scope GroupReviewSc
 		}
 	}
 }
+
+func TestReviewBoundaryUnknownBounds(t *testing.T) {
+	start := time.Unix(1000, 0)
+	end := start.Add(10 * time.Minute)
+	for _, tc := range []struct {
+		name       string
+		interval   reviewInterval
+		incomplete bool
+		count      int
+	}{
+		{"unknown start, known past end", reviewInterval{end: start.Add(-time.Second), unknown: true}, false, 0},
+		{"unknown start, known end at S", reviewInterval{end: start, unknown: true}, false, 0},
+		{"unknown start, known end within window", reviewInterval{end: start.Add(time.Second), unknown: true}, true, 0},
+		{"unknown end, known past start", reviewInterval{start: start.Add(-time.Second), unknown: true}, true, 0},
+		{"unknown end, known start at S", reviewInterval{start: start, unknown: true}, true, 1},
+		{"unknown end, known start at E", reviewInterval{start: end, unknown: true}, false, 0},
+		{"unknown end, known future start", reviewInterval{start: end.Add(time.Second), unknown: true}, false, 0},
+		{"both bounds unknown", reviewInterval{unknown: true}, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summarizeIntervals([]reviewInterval{tc.interval}, start, end)
+			if got.Incomplete != tc.incomplete || got.Count != tc.count || got.DurationMS != 0 || (got.Fraction == nil) != tc.incomplete || (got.RatePerTenMinutes == nil) != tc.incomplete {
+				t.Fatalf("window summary: %+v", got)
+			}
+		})
+	}
+}
