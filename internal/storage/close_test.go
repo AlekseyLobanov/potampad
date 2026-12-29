@@ -48,6 +48,7 @@ func checkCloseRace(t *testing.T, store *Rooms, edits *collaboration.Service, ac
 	var calls sync.WaitGroup
 	results := make(chan CloseResult, 2)
 	errs := make(chan error, 5)
+	editAccepted := make(chan bool, 1)
 	for range 2 {
 		calls.Go(func() {
 			result, _, err := store.CloseRoom(ctx, actor)
@@ -57,7 +58,11 @@ func checkCloseRace(t *testing.T, store *Rooms, edits *collaboration.Service, ac
 			errs <- err
 		})
 	}
-	calls.Go(func() { _, err := edits.PushBatch(ctx, actor, editRequest(client, `[[0,"draft"]]`)); errs <- err })
+	calls.Go(func() {
+		_, err := edits.PushBatch(ctx, actor, editRequest(client, `[[0,"draft"]]`))
+		editAccepted <- err == nil
+		errs <- err
+	})
 	calls.Go(func() { _, err := edits.Rename(ctx, actor, "Taylor"); errs <- err })
 	calls.Go(func() { _, err := edits.SetLanguage(ctx, actor, "go", 1); errs <- err })
 	calls.Wait()
@@ -74,10 +79,19 @@ func checkCloseRace(t *testing.T, store *Rooms, edits *collaboration.Service, ac
 	if first != second {
 		t.Fatalf("duplicate close changed result: %+v %+v", first, second)
 	}
+	want := ""
+	if <-editAccepted {
+		want = "draft"
+	}
 	head, err := edits.Document(ctx, actor)
-	if err != nil || head.Revision != first.FinalRevision || head.EventSeq != first.FinalEventSeq {
+	if err != nil || head.Revision != first.FinalRevision || head.EventSeq != first.FinalEventSeq || head.Text != want {
 		t.Fatalf("head outside final cut: %+v %v", head, err)
 	}
+	cut, err := store.ReadExport(ctx, actor)
+	if err != nil || cut.Final.Text != want || cut.Final.Revision != first.FinalRevision {
+		t.Fatal("closed export lost accepted edit", err)
+	}
+	checkPortableExport(t, cut)
 }
 
 func TestPersistedHistoryBoundaries(t *testing.T) {

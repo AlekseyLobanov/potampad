@@ -11972,6 +11972,468 @@
           }
         }
       }
+    },
+    "/api/v1/admin/groups/{group_id}/review-actions": {
+      "post": {
+        "description": "Snapshot member IDs and versions for the group or one room. Group-review links must authorize the action; close requires can_close. Deadline replaces the personal limit. Worker rechecks group and link lifetime before each item.",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted; matching retries return the same operation ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedOperation"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "startAdminGroupReviewAction",
+        "summary": "Start scoped group review action",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupReviewAction"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/groups/{group_id}/review-actions/{operation_id}": {
+      "get": {
+        "description": "Read the authorized group operation and its stable snapshot page. Reviewers can read operations accepted by the same link only.",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "readAdminGroupReviewAction",
+        "summary": "Read scoped group review operation",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/group-review/{link_id}/actions": {
+      "post": {
+        "description": "Snapshot member IDs and versions for the group or one room. Group-review links must authorize the action; close requires can_close. Deadline replaces the personal limit. Worker rechecks group and link lifetime before each item.",
+        "security": [
+          {
+            "groupReviewCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted; matching retries return the same operation ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedOperation"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "startReviewerGroupReviewAction",
+        "summary": "Start scoped group review action",
+        "parameters": [
+          {
+            "name": "link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupReviewAction"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/group-review/{link_id}/actions/{operation_id}": {
+      "get": {
+        "description": "Read the authorized group operation and its stable snapshot page. Reviewers can read operations accepted by the same link only.",
+        "security": [
+          {
+            "groupReviewCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Authentication failure limit reached",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict, version_conflict, or runtime_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "readReviewerGroupReviewAction",
+        "summary": "Read scoped group review operation",
+        "parameters": [
+          {
+            "name": "link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -18104,6 +18566,10 @@
               "invalid_time",
               "authorization_revoked",
               "group_unavailable",
+              "out_of_scope",
+              "unchanged",
+              "invalid_action",
+              "execution_unavailable",
               null
             ],
             "nullable": true
@@ -18437,11 +18903,26 @@
           "title": {
             "type": "string"
           },
+          "notes": {
+            "type": "string"
+          },
           "alias": {
             "type": "string"
           },
           "status": {
             "type": "string"
+          },
+          "admission_locked": {
+            "type": "boolean"
+          },
+          "execution_enabled": {
+            "type": "boolean"
+          },
+          "execution_available": {
+            "type": "boolean"
+          },
+          "reviewer_can_toggle_execution": {
+            "type": "boolean"
           },
           "first_join_at": {
             "type": "string",
@@ -18568,8 +19049,13 @@
         "required": [
           "room_id",
           "title",
+          "notes",
           "alias",
           "status",
+          "admission_locked",
+          "execution_enabled",
+          "execution_available",
+          "reviewer_can_toggle_execution",
           "first_join_at",
           "deadline_at",
           "closed_at",
@@ -18884,6 +19370,129 @@
           "overview_sql_ns"
         ],
         "additionalProperties": false
+      },
+      "GroupReviewAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "close"
+                ]
+              },
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "delta_ms"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "extend",
+                  "extend_both"
+                ]
+              },
+              "delta_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31536000000
+              },
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "begin_at",
+              "end_at"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "window"
+                ]
+              },
+              "begin_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "end_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "deadline_at"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "deadline"
+                ]
+              },
+              "deadline_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "enabled"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "execution",
+                  "admission"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ]
       },
       "GroupReviewContextAggregate": {
         "type": "object",

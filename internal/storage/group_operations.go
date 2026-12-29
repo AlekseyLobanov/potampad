@@ -14,6 +14,10 @@ import (
 )
 
 const (
+	operationClose       = "close"
+	operationAdmission   = "admission"
+	operationApplied     = "applied"
+	deadlineName         = "deadline"
 	operationExtend      = "extend"
 	operationExtendBoth  = "extend_both"
 	invalidOperationTime = "invalid_time"
@@ -26,24 +30,34 @@ const (
 var ErrOperationNotFound = errors.New("operation not found")
 
 type GroupAction struct {
-	Action  string       `json:"action"`
-	DeltaMS *int64       `json:"delta_ms,omitempty"`
-	BeginAt OptionalTime `json:"-"`
-	EndAt   OptionalTime `json:"-"`
+	Action          string       `json:"action"`
+	DeltaMS         *int64       `json:"delta_ms,omitempty"`
+	BeginAt         OptionalTime `json:"-"`
+	EndAt           OptionalTime `json:"-"`
+	RoomID          string       `json:"room_id,omitempty"`
+	DeadlineAt      *time.Time   `json:"deadline_at,omitempty"`
+	Enabled         *bool        `json:"enabled,omitempty"`
+	ReviewSessionID string       `json:"-"`
 }
 
 // Action serialization must preserve explicit null window boundaries in receipts.
 func (a GroupAction) MarshalJSON() ([]byte, error) {
 	var value any = struct {
-		Action  string `json:"action"`
-		DeltaMS *int64 `json:"delta_ms,omitempty"`
-	}{a.Action, a.DeltaMS}
+		Action          string     `json:"action"`
+		DeltaMS         *int64     `json:"delta_ms,omitempty"`
+		RoomID          string     `json:"room_id,omitempty"`
+		DeadlineAt      *time.Time `json:"deadline_at,omitempty"`
+		Enabled         *bool      `json:"enabled,omitempty"`
+		ReviewSessionID string     `json:"review_session_id,omitempty"`
+	}{a.Action, a.DeltaMS, a.RoomID, a.DeadlineAt, a.Enabled, a.ReviewSessionID}
 	if a.Action == "window" {
 		value = struct {
-			Action  string     `json:"action"`
-			BeginAt *time.Time `json:"begin_at"`
-			EndAt   *time.Time `json:"end_at"`
-		}{a.Action, a.BeginAt.Value, a.EndAt.Value}
+			Action          string     `json:"action"`
+			BeginAt         *time.Time `json:"begin_at"`
+			EndAt           *time.Time `json:"end_at"`
+			RoomID          string     `json:"room_id,omitempty"`
+			ReviewSessionID string     `json:"review_session_id,omitempty"`
+		}{a.Action, a.BeginAt.Value, a.EndAt.Value, a.RoomID, a.ReviewSessionID}
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -54,15 +68,19 @@ func (a GroupAction) MarshalJSON() ([]byte, error) {
 
 func (a *GroupAction) UnmarshalJSON(raw []byte) error {
 	var in struct {
-		Action  string       `json:"action"`
-		DeltaMS *int64       `json:"delta_ms"`
-		BeginAt OptionalTime `json:"begin_at"`
-		EndAt   OptionalTime `json:"end_at"`
+		Action          string       `json:"action"`
+		DeltaMS         *int64       `json:"delta_ms"`
+		BeginAt         OptionalTime `json:"begin_at"`
+		EndAt           OptionalTime `json:"end_at"`
+		RoomID          string       `json:"room_id"`
+		DeadlineAt      *time.Time   `json:"deadline_at"`
+		Enabled         *bool        `json:"enabled"`
+		ReviewSessionID string       `json:"review_session_id"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("decode group action: %w", err)
 	}
-	*a = GroupAction{in.Action, in.DeltaMS, in.BeginAt, in.EndAt}
+	*a = GroupAction{Action: in.Action, DeltaMS: in.DeltaMS, BeginAt: in.BeginAt, EndAt: in.EndAt, RoomID: in.RoomID, DeadlineAt: in.DeadlineAt, Enabled: in.Enabled, ReviewSessionID: in.ReviewSessionID}
 	return nil
 }
 
@@ -91,8 +109,11 @@ type Operation struct {
 }
 
 func validGroupAction(a GroupAction) bool {
+	if a.RoomID != "" || a.DeadlineAt != nil || a.Enabled != nil || a.ReviewSessionID != "" {
+		return false
+	}
 	switch a.Action {
-	case "close":
+	case operationClose:
 		return a.DeltaMS == nil && !a.BeginAt.Set && !a.EndAt.Set
 	case operationExtend, operationExtendBoth:
 		return a.DeltaMS != nil && *a.DeltaMS > 0 && *a.DeltaMS <= maxTimeLimitMS && !a.BeginAt.Set && !a.EndAt.Set
@@ -143,21 +164,8 @@ func (s *Rooms) StartGroupAction(ctx context.Context, p Principal, groupID, key 
 	if _, err := s.readRoomGroup(ctx, tx, groupID, now); err != nil {
 		return Operation{}, fmt.Errorf("start group action: %w", err)
 	}
-	action, err := json.Marshal(in)
-	if err != nil {
-		return Operation{}, fmt.Errorf("start group action: %w", err)
-	}
-	response, _ := json.Marshal(struct {
-		ID string `json:"operation_id"`
-	}{id})
-	if _, err := tx.ExecContext(ctx, `UPDATE operations SET kind='group_action',actor_kind=$2,actor_id=$3,action_json=$4,result=$5,group_id=$6 WHERE id=$1`, id, p.Kind, p.ID, string(action), string(response), groupID); err != nil {
-		return Operation{}, fmt.Errorf("persist group action: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO operation_items(operation_id,room_id,status,snapshot_version) SELECT $1,room_id,'pending',version FROM room_extensions WHERE group_id=$2 ORDER BY room_id`, id, groupID); err != nil {
-		return Operation{}, fmt.Errorf("snapshot group action: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE operations SET state='completed',finished_at=$2 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM operation_items WHERE operation_id=$1)`, id, s.timestamp(now)); err != nil {
-		return Operation{}, fmt.Errorf("start group action: %w", err)
+	if err := s.persistGroupAction(ctx, tx, id, p, groupID, in, now); err != nil {
+		return Operation{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Operation{}, fmt.Errorf("accept group action: %w", err)
@@ -246,11 +254,14 @@ func (w *Operations) ApplyNext(ctx context.Context, id string) (bool, error) {
 	alias := room.Alias
 
 	now := s.now().UTC().Truncate(time.Microsecond)
-	if err := w.authorize(ctx, tx, actor, now); err != nil {
+	if err := w.authorizeGroupAction(ctx, tx, actor, groupID, raw, now); err != nil {
 		if errors.Is(err, access.ErrAPIRequired) {
 			return w.stop(ctx, tx, id, "authorization_revoked", now)
 		}
 		return false, fmt.Errorf("apply operation item: %w", err)
+	}
+	if actor.Kind == principalGroupReview {
+		now = s.now().UTC().Truncate(time.Microsecond)
 	}
 	if _, err := s.readRoomGroup(ctx, tx, groupID, now); err != nil {
 		if errors.Is(err, ErrGroupNotFound) {
@@ -261,23 +272,30 @@ func (w *Operations) ApplyNext(ctx context.Context, id string) (bool, error) {
 	item := OperationItem{RoomID: itemID, Status: operationSkipped, Code: new("deleted")}
 	changed := false
 	if !deleted {
-		item, changed, err = s.decideOperationRoom(ctx, tx, actor, room, expected, raw, now)
+		item, changed, err = s.decideOperationRoom(ctx, tx, actor, room, groupID, id, expected, raw, now)
 		if err != nil {
 			return false, err
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE operation_items SET status=$3,code=$4,version=$5 WHERE operation_id=$1 AND room_id=$2`, id, itemID, item.Status, item.Code, item.Version); err != nil {
-		return false, fmt.Errorf("apply operation item: %w", err)
-	}
-	if err := s.advanceOperation(ctx, tx, id, now); err != nil {
+	if err := s.commitOperationOutcome(ctx, tx, id, item, now); err != nil {
 		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit operation outcome: %w", err)
 	}
 	s.notifyIf(alias, changed)
 	return true, nil
+}
+
+func (s *Rooms) commitOperationOutcome(ctx context.Context, tx *sql.Tx, id string, item OperationItem, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE operation_items SET status=$3,code=$4,version=$5 WHERE operation_id=$1 AND room_id=$2`, id, item.RoomID, item.Status, item.Code, item.Version); err != nil {
+		return fmt.Errorf("apply operation item: %w", err)
+	}
+	if err := s.advanceOperation(ctx, tx, id, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit operation outcome: %w", err)
+	}
+	return nil
 }
 
 func (w *Operations) stop(ctx context.Context, tx *sql.Tx, id, code string, now time.Time) (bool, error) {
@@ -304,7 +322,10 @@ func (w *Operations) finish(ctx context.Context, tx *sql.Tx, id string, now time
 }
 
 func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, room Room, e *examConfig, a GroupAction, now time.Time) (string, string, bool, error) {
-	if a.Action == "close" {
+	if a.Action == "execution" || a.Action == operationAdmission {
+		return s.applyReviewToggle(ctx, tx, p, room, e, a, now)
+	}
+	if a.Action == operationClose {
 		state, err := s.closureState(ctx, tx, room)
 		if err != nil {
 			return "", "", false, err
@@ -320,14 +341,14 @@ func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, 
 		if err := s.auditClosure(ctx, tx, p, result, now); err != nil {
 			return "", "", false, err
 		}
-		return operationSucceeded, "applied", true, nil
+		return operationSucceeded, operationApplied, true, nil
 	}
 	patch, status, code := groupTemporalPatch(e, a)
 	if status != "" {
 		return status, code, false, nil
 	}
 	before := *e
-	if err := mergeTemporal(e, patch, now); err != nil {
+	if err := mergeGroupActionTemporal(e, patch, a, now); err != nil {
 		code := invalidOperationTime
 		if errors.Is(err, ErrBeginLocked) {
 			code = "begin_locked"
@@ -341,7 +362,7 @@ func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, 
 	if err := s.auditTemporal(ctx, tx, p, room.ID, before, *e, now); err != nil {
 		return "", "", false, fmt.Errorf("apply temporal action: %w", err)
 	}
-	code = "applied"
+	code = operationApplied
 	if a.Action == operationExtend && e.end != nil && e.start != nil && !e.start.Add(time.Duration(*e.limit)*time.Millisecond).Before(e.end.Time) {
 		code = "capped_by_window"
 	}
@@ -392,7 +413,14 @@ func (s *Rooms) advanceOperation(ctx context.Context, tx *sql.Tx, id string, now
 	return nil
 }
 
-func (s *Rooms) decideOperationRoom(ctx context.Context, tx *sql.Tx, actor Principal, room Room, expected int64, raw string, now time.Time) (OperationItem, bool, error) {
+func (s *Rooms) decideOperationRoom(ctx context.Context, tx *sql.Tx, actor Principal, room Room, groupID, operationID string, expected int64, raw string, now time.Time) (OperationItem, bool, error) {
+	var currentGroup string
+	if err := tx.QueryRowContext(ctx, `SELECT group_id FROM room_extensions WHERE room_id=$1 AND group_id=$2`, room.ID, groupID).Scan(&currentGroup); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return OperationItem{RoomID: room.ID, Status: operationSkipped, Code: new("out_of_scope")}, false, nil
+		}
+		return OperationItem{}, false, fmt.Errorf("recheck operation room membership: %w", err)
+	}
 	e, err := readExam(ctx, tx, room.ID)
 	if err != nil {
 		return OperationItem{}, false, err
@@ -429,6 +457,11 @@ func (s *Rooms) decideOperationRoom(ctx context.Context, tx *sql.Tx, actor Princ
 		e, err = readExam(ctx, tx, room.ID)
 		if err != nil {
 			return OperationItem{}, false, err
+		}
+		if actor.Kind == principalGroupReview && status == operationSucceeded {
+			if err := s.auditGroupReviewOperation(ctx, tx, actor, groupID, room.ID, operationID, action, "room.group_review_operation_applied", now); err != nil {
+				return OperationItem{}, false, err
+			}
 		}
 	}
 	item.Status = status

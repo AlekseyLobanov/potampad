@@ -26,17 +26,25 @@ func TestNotificationsCoalesce(t *testing.T) {
 		t.Fatal("notification leaked between rooms")
 	default:
 	}
-	for range noticeCapacity + 1 {
-		hub.Publish("room", presence.Notice{Type: "presence.updated"})
+	for i := range noticeCapacity + 1 {
+		hub.Publish("room", presence.Notice{Type: "presence.updated", Payload: i})
 	}
 	if len(first.Notices) != noticeCapacity {
 		t.Fatalf("ephemeral queue exceeded its bound: %d", len(first.Notices))
+	}
+	for i := 1; i <= noticeCapacity; i++ {
+		if notice := <-first.Notices; notice.Payload != i {
+			t.Fatalf("queued notice %v, want %d", notice.Payload, i)
+		}
+	}
+	if len(second.Notices) != 0 {
+		t.Fatal("notice leaked to another room")
 	}
 	first.Close()
 	first.Close()
 	hub.Notify("room")
 	hub.Publish("room", presence.Notice{})
-	if len(first.Wake) != 0 {
+	if len(first.Wake) != 0 || len(first.Notices) != 0 {
 		t.Fatal("unsubscribed client received notification")
 	}
 }

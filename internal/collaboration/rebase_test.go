@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/AlekseyLobanov/potampad/internal/changeset"
 )
 
 func update(clientID, raw string) Update {
@@ -154,7 +156,9 @@ func TestCodeMirrorRebase(t *testing.T) {
 		}
 	}()
 	lines := bufio.NewScanner(data)
+	count := 0
 	for lines.Scan() {
+		count++
 		var fixture struct {
 			Name, Head, Text          string
 			Sequential                bool
@@ -177,6 +181,9 @@ func TestCodeMirrorRebase(t *testing.T) {
 				t.Fatalf("got %+v, want text %q, want operations %+v", got, fixture.Text, fixture.Canonical)
 			}
 		})
+	}
+	if count == 0 {
+		t.Fatal("empty rebase corpus")
 	}
 	if err := lines.Err(); err != nil {
 		t.Fatal(err)
@@ -219,8 +226,14 @@ func FuzzAccept(f *testing.F) {
 		}
 		req := Push{Updates: []Update{update("a", string(local))}, Mode: mode}
 		result, err := Accept(Head{Text: head, Revision: 1}, req, []Update{update("b", string(remote))})
-		if err == nil && (result.LastRevision != 2 || len(result.Updates) != 1) {
-			t.Fatalf("accepted request lost a revision: %+v", result)
+		if err == nil {
+			if result.LastRevision != 2 || len(result.Updates) != 1 {
+				t.Fatalf("accepted request lost a revision: %+v", result)
+			}
+			replay, replayErr := changeset.Apply(head, result.Updates[0].Changes)
+			if replayErr != nil || replay.Text != result.Text {
+				t.Fatalf("canonical replay diverged: %v", replayErr)
+			}
 		}
 	})
 }

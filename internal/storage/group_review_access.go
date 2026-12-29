@@ -65,12 +65,19 @@ func (s *Rooms) CreateGroupReviewLink(ctx context.Context, groupID string, input
 	if err := s.lockManagedGroup(ctx, tx, groupID, now); err != nil {
 		return GroupReviewLink{}, "", err
 	}
-	var groupExpiry *timestampValue
-	if err := tx.QueryRowContext(ctx, "SELECT expires_at FROM room_groups WHERE id=$1", groupID).Scan(&groupExpiry); err != nil {
-		return GroupReviewLink{}, "", fmt.Errorf("read group review expiry: %w", err)
+	now = s.now().UTC().Truncate(time.Microsecond)
+	group, err := s.readRoomGroup(ctx, tx, strings.ToLower(groupID), now)
+	if err != nil {
+		return GroupReviewLink{}, "", err
 	}
-	if groupExpiry != nil && groupExpiry.Before(expiry) {
-		expiry = groupExpiry.Time
+	if input.ExpiresAt == nil {
+		expiry = now.Add(defaultGroupReviewTTL)
+	}
+	if group.ExpiresAt != nil && group.ExpiresAt.Before(expiry) {
+		expiry = *group.ExpiresAt
+	}
+	if !expiry.After(now) {
+		return GroupReviewLink{}, "", collaboration.ErrInvalidRequest
 	}
 	raw := access.SessionToken()
 	digest := access.Hash(raw)
@@ -169,6 +176,10 @@ func (s *Rooms) ExchangeGroupReviewLink(ctx context.Context, linkID, secret stri
 	}
 	if err != nil {
 		return GroupReviewSession{}, "", fmt.Errorf("exchange group review link: %w", err)
+	}
+	now = s.now().UTC().Truncate(time.Microsecond)
+	if !expiry.After(now) || (groupExpiry != nil && !groupExpiry.After(now)) {
+		return GroupReviewSession{}, "", access.ErrSessionRequired
 	}
 	session.ID, session.LinkID, session.ExpiresAt = newUUID(now), linkID, expiry.Time
 	if groupExpiry != nil && groupExpiry.Before(session.ExpiresAt) {

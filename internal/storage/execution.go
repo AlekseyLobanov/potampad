@@ -214,6 +214,10 @@ func (s *Rooms) setExecution(ctx context.Context, tx *sql.Tx, state RoomAccess, 
 		len(state.Policy.CodeExecution.AllowedLanguages) == 0:
 		return SetExecutionReply{}, ErrExecutionForbidden
 	}
+	return s.changeExecutionEnabled(ctx, tx, state, enabled, time.Now().UTC().Truncate(time.Microsecond))
+}
+
+func (s *Rooms) changeExecutionEnabled(ctx context.Context, tx *sql.Tx, state RoomAccess, enabled bool, now time.Time) (SetExecutionReply, error) {
 	current, err := executionEnabled(ctx, tx, state.Room.ID)
 	if err != nil {
 		return SetExecutionReply{}, err
@@ -222,7 +226,6 @@ func (s *Rooms) setExecution(ctx context.Context, tx *sql.Tx, state RoomAccess, 
 	if current == enabled {
 		return reply, nil
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
 	if !enabled {
 		if err := s.interruptRun(ctx, tx, &state, now); err != nil {
 			return SetExecutionReply{}, err

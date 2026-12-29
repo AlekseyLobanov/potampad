@@ -27,10 +27,11 @@ func groupReviewHistoryViews() map[string]history.View {
 }
 
 func groupReviewRoutes() []route {
-	const linkRoutes = 6
+	const linkRoutes = 10
 	const roomRoutes = 8
 	result := make([]route, 0, linkRoutes+(roomRoutes+len(groupReviewHistoryViews()))*2)
 	result = append(result, []route{{http.MethodPost, adminGroupReviewPath + "/review-links"}, {http.MethodGet, adminGroupReviewPath + "/review-links"}, {http.MethodDelete, adminGroupReviewPath + "/review-links/:link_id"}, {http.MethodPost, groupReviewPath + "/session"}, {http.MethodDelete, groupReviewPath + "/session"}, {http.MethodGet, adminGroupReviewPath + "/analytics-cache"}}...)
+	result = append(result, route{http.MethodPost, adminGroupReviewPath + "/review-actions"}, route{http.MethodGet, adminGroupReviewPath + "/review-actions/:operation_id"}, route{http.MethodPost, groupReviewPath + "/actions"}, route{http.MethodGet, groupReviewPath + "/actions/:operation_id"})
 	for _, base := range []string{groupReviewPath, adminGroupReviewPath} {
 		room := base + "/rooms/:room_id"
 		result = append(result, route{http.MethodGet, base + "/overview"}, route{http.MethodGet, room}, route{http.MethodPatch, room + "/metadata"}, route{http.MethodPatch, room + "/limits"}, route{http.MethodPost, room + "/close"}, route{http.MethodGet, room + "/admissions"}, route{http.MethodGet, room + "/history/at-time"}, route{http.MethodDelete, room + "/admissions/:participant_id"})
@@ -74,7 +75,12 @@ func (h *adminHTTP) groupReviewHandler(c *gin.Context) {
 		raw, _ := c.Cookie(groupReviewCookie)
 		scope.Credential = &storage.GroupReviewCredential{LinkID: linkID, Token: access.Hash(raw)}
 	}
-	h.dispatchGroupReview(c, scope, repo)
+	switch path {
+	case adminGroupReviewPath + "/review-actions", groupReviewPath + "/actions", adminGroupReviewPath + "/review-actions/:operation_id", groupReviewPath + "/actions/:operation_id":
+		h.dispatchGroupReviewAction(c, scope, repo)
+	default:
+		h.dispatchGroupReview(c, scope, repo)
+	}
 }
 
 func (h *adminHTTP) dispatchGroupReview(c *gin.Context, scope storage.GroupReviewScope, repo *storage.Rooms) {
@@ -207,15 +213,6 @@ func (h *adminHTTP) dispatchGroupReviewRoom(c *gin.Context, scope storage.GroupR
 		return
 	}
 	writeRoomJSON(c, http.StatusOK, value)
-}
-
-type groupReviewPatchRequest struct {
-	managedTemporalRequest
-	MaxUsers storage.OptionalInt64 `json:"max_users"`
-}
-
-func (r groupReviewPatchRequest) groupPatch() storage.GroupReviewPatch {
-	return storage.GroupReviewPatch{ExpectedVersion: *r.ExpectedVersion, Title: r.Title, Notes: r.Notes, BeginAt: r.BeginAt, EndAt: r.EndAt, TimeLimitMS: r.TimeLimitMS, MaxUsers: r.MaxUsers}
 }
 
 func pageGroupReview(c *gin.Context, result *storage.GroupReviewOverview) error {

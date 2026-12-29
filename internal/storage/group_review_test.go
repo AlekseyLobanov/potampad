@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
+	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
@@ -267,5 +268,32 @@ func checkGroupReviewCoalescing(t *testing.T, driver string) {
 	const maxQueries = 6 + (readers-1)*4
 	if stats.Builds != 1 || stats.Hits != readers-1 || stats.OverviewQueries > maxQueries {
 		t.Fatalf("coalescing: %+v", stats)
+	}
+}
+
+func TestGroupReviewAtTimeLanguage(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			store, room, group := seatRoom(t, driver, func(in *ManagedRoomInput) { in.Language = "python" })
+			ctx := t.Context()
+			input := seatJoin(room, "student")
+			if _, err := store.Join(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			actor := collaboration.Actor{Alias: room.Alias, Token: input.Token}
+			before, err := store.ReadDocument(ctx, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := store.ChangeLanguage(ctx, actor, "go", before.EventSeq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope := GroupReviewScope{GroupID: group.ID}
+			current, err := store.GroupReviewRevisionAtTime(ctx, scope, room.ID, nil, time.Now().Add(time.Second))
+			if err != nil || current.Language != "go" || current.EventSeq != after.EventSeq || current.Revision != before.Revision {
+				t.Fatalf("historical language and event: %+v, %v", current, err)
+			}
+		})
 	}
 }

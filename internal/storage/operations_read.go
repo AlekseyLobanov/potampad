@@ -29,6 +29,49 @@ func (s *Rooms) ReadOperation(ctx context.Context, id string, limit int, cursor 
 		return Operation{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return readOperation(ctx, tx, id, after, limit)
+}
+
+// ReadGroupReviewOperation checks access and operation ownership in the same cut.
+func (s *Rooms) ReadGroupReviewOperation(ctx context.Context, scope GroupReviewScope, id string, limit int, cursor string) (Operation, error) {
+	id = strings.ToLower(id)
+	if !validID(id) {
+		return Operation{}, ErrOperationNotFound
+	}
+	if limit < 1 || limit > 100 {
+		return Operation{}, collaboration.ErrInvalidRequest
+	}
+	after, err := operationCursor(id, cursor)
+	if err != nil {
+		return Operation{}, err
+	}
+	tx, err := s.beginRead(ctx)
+	if err != nil {
+		return Operation{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	session, err := s.resolveGroupReview(ctx, tx, scope, s.now().UTC(), false)
+	if err != nil {
+		return Operation{}, err
+	}
+	query := `SELECT id FROM operations WHERE id=$1 AND kind='group_action' AND group_id=$2`
+	args := []any{id, session.GroupID}
+	if scope.Credential != nil {
+		query += ` AND actor_kind=$3 AND actor_id=$4`
+		args = append(args, principalGroupReview, session.LinkID)
+	}
+	var found string
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&found); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Operation{}, ErrOperationNotFound
+		}
+		return Operation{}, fmt.Errorf("read group review operation: %w", err)
+	}
+	return readOperation(ctx, tx, id, after, limit)
+}
+
+func readOperation(ctx context.Context, tx *sql.Tx, id, after string, limit int) (Operation, error) {
+	var err error
 	var op Operation
 	var created timestampValue
 	var finished *timestampValue

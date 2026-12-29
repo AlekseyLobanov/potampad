@@ -63,6 +63,11 @@ func TestGroupReviewHTTP(t *testing.T) {
 	call("POST", calls+"/close", `{}`, "", cookie, true, 403)
 	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Updated"}`, "", cookie, true, 200)
 	call("PATCH", calls+"/metadata", `{"expected_version":1,"title":"Stale"}`, "", cookie, true, 409)
+	call("PATCH", calls+"/limits", `{"expected_version":2,"max_users":12}`, "", cookie, true, 200)
+	call("PATCH", calls+"/limits", `{"expected_version":3,"time_limit_ms":600000}`, "", cookie, true, 200)
+	call("PATCH", calls+"/limits", `{"expected_version":4,"max_users":null,"time_limit_ms":null}`, "", cookie, true, 200)
+	call("PATCH", calls+"/limits", `{"expected_version":5,"max_users":0}`, "", cookie, true, 400)
+
 	call("GET", base+"/analytics-cache", "", "", admin, true, 200)
 	call("DELETE", base+"/review-links/"+link.ID, "", "", admin, true, 200)
 	call("GET", path+"/overview", "", "", cookie, true, 401)

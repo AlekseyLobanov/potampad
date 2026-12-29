@@ -243,7 +243,7 @@ func (p *exportProgress) exportMetadata(kind string, source map[string]json.RawM
 	case executionChanged:
 		projected["enabled"] = source["enabled"]
 	case executionStarted:
-		for _, key := range []string{"run_id", "participant_id", "client_id", "revision", "language", "deadline"} {
+		for _, key := range []string{"run_id", "participant_id", "client_id", "revision", "language", deadlineName} {
 			projected[key] = source[key]
 		}
 	case executionFinished:

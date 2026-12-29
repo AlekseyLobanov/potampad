@@ -110,9 +110,13 @@ func (s *Rooms) GroupReviewRevisionAtTime(ctx context.Context, scope GroupReview
 	if err != nil {
 		return Document{}, err
 	}
-	var revision int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.last_revision),0) FROM edit_batches b JOIN room_events v ON v.room_id=b.room_id AND v.seq=b.event_seq WHERE b.room_id=$1 AND b.event_seq<=$2 AND v.recorded_at<=$3`, roomID, cut.event, s.timestamp(at.UTC())).Scan(&revision); err != nil {
+	var event int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),1) FROM room_events WHERE room_id=$1 AND seq<=$2 AND recorded_at<=$3`, roomID, cut.event, s.timestamp(at.UTC())).Scan(&event); err != nil {
 		return Document{}, fmt.Errorf("resolve group review event time: %w", err)
 	}
-	return reviewRevision(ctx, tx, cut, revision, nil)
+	revision, err := revisionAt(ctx, tx, roomID, event)
+	if err != nil {
+		return Document{}, err
+	}
+	return reviewRevision(ctx, tx, cut, revision, &event)
 }

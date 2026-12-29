@@ -36,18 +36,23 @@ type ReviewIntervalSummary struct {
 }
 
 type GroupReviewRow struct {
-	ID                string     `json:"room_id"`
-	Title             string     `json:"title"`
-	Alias             string     `json:"alias"`
-	Status            string     `json:"status"`
-	FirstJoinAt       *time.Time `json:"first_join_at"`
-	DeadlineAt        *time.Time `json:"deadline_at"`
-	ClosedAt          *time.Time `json:"closed_at"`
-	LastStudentEditAt *time.Time `json:"last_student_edit_at"`
-	ElapsedMS         *int64     `json:"elapsed_ms"`
-	RemainingMS       *int64     `json:"remaining_ms"`
-	EventSeq          int64      `json:"through_event_seq"`
-	ReviewSeq         int64      `json:"through_review_seq"`
+	ID                         string     `json:"room_id"`
+	Title                      string     `json:"title"`
+	Notes                      string     `json:"notes"`
+	Alias                      string     `json:"alias"`
+	Status                     string     `json:"status"`
+	AdmissionLocked            bool       `json:"admission_locked"`
+	ExecutionEnabled           bool       `json:"execution_enabled"`
+	ExecutionAvailable         bool       `json:"execution_available"`
+	ReviewerCanToggleExecution bool       `json:"reviewer_can_toggle_execution"`
+	FirstJoinAt                *time.Time `json:"first_join_at"`
+	DeadlineAt                 *time.Time `json:"deadline_at"`
+	ClosedAt                   *time.Time `json:"closed_at"`
+	LastStudentEditAt          *time.Time `json:"last_student_edit_at"`
+	ElapsedMS                  *int64     `json:"elapsed_ms"`
+	RemainingMS                *int64     `json:"remaining_ms"`
+	EventSeq                   int64      `json:"through_event_seq"`
+	ReviewSeq                  int64      `json:"through_review_seq"`
 	GroupReviewFacts
 	contextEnabled bool
 	inactivity     time.Duration
@@ -238,7 +243,7 @@ func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *Gro
 	started := time.Now()
 	var countRows uint64
 	defer func() { s.observeOverviewSQL(started, countRows) }()
-	query := `SELECT r.id,e.title,r.alias,r.status,r.interview_started_at,e.deadline_at,e.end_at,r.closed_at,e.begin_at,d.event_seq,r.review_seq,p.policy_json,(SELECT v.recorded_at FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted' AND v.actor_role_at_event='participant' ORDER BY v.seq DESC LIMIT 1) FROM rooms r JOIN room_extensions e ON e.room_id=r.id JOIN document_heads d ON d.room_id=r.id JOIN room_settings p ON p.room_id=r.id WHERE e.group_id=$1 ORDER BY r.id`
+	query := `SELECT r.id,e.title,e.notes,r.alias,r.status,r.interview_started_at,e.deadline_at,e.end_at,r.closed_at,e.begin_at,d.event_seq,r.review_seq,r.admission_locked,COALESCE(x.enabled,FALSE),p.policy_json,(SELECT v.recorded_at FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted' AND v.actor_role_at_event='participant' ORDER BY v.seq DESC LIMIT 1) FROM rooms r JOIN room_extensions e ON e.room_id=r.id JOIN document_heads d ON d.room_id=r.id JOIN room_settings p ON p.room_id=r.id LEFT JOIN room_execution x ON x.room_id=r.id WHERE e.group_id=$1 ORDER BY r.id`
 	rows, err := tx.QueryContext(ctx, query, result.Group.ID)
 	if err != nil {
 		return fmt.Errorf("read group review rooms: %w", err)
@@ -249,13 +254,15 @@ func (s *Rooms) readGroupReviewRows(ctx context.Context, tx *sql.Tx, result *Gro
 		var row GroupReviewRow
 		var joined, deadline, end, closed, begin, last *timestampValue
 		var policyJSON []byte
-		if err := rows.Scan(&row.ID, &row.Title, &row.Alias, &row.Status, &joined, &deadline, &end, &closed, &begin, &row.EventSeq, &row.ReviewSeq, &policyJSON, &last); err != nil {
+		if err := rows.Scan(&row.ID, &row.Title, &row.Notes, &row.Alias, &row.Status, &joined, &deadline, &end, &closed, &begin, &row.EventSeq, &row.ReviewSeq, &row.AdmissionLocked, &row.ExecutionEnabled, &policyJSON, &last); err != nil {
 			return fmt.Errorf("scan group review room: %w", err)
 		}
 		var policy settings.Policy
 		if err := json.Unmarshal(policyJSON, &policy); err != nil {
 			return fmt.Errorf("decode group review policy: %w", err)
 		}
+		row.ExecutionAvailable = policy.CodeExecution != nil && len(policy.CodeExecution.AllowedLanguages) > 0
+		row.ReviewerCanToggleExecution = row.ExecutionAvailable && policy.CodeExecution.ReviewerCanToggle
 		row.contextEnabled = policy.ContextTrackingEnabled
 		row.inactivity = policy.Analytics.WithTimelineDefaults().Inactivity
 		row.FirstJoinAt, row.DeadlineAt, row.ClosedAt, row.LastStudentEditAt = classroomTime(joined), classroomTime(deadline), classroomTime(closed), classroomTime(last)

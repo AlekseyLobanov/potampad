@@ -50,6 +50,10 @@ func (h *managementHTTP) readOperation(c *gin.Context) {
 
 func (r *managedTemporalRequest) UnmarshalJSON(raw []byte) error {
 	type request managedTemporalRequest
+	return decodeTemporalPatch(raw, (*request)(r))
+}
+
+func decodeTemporalPatch(raw []byte, target any) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return fmt.Errorf("decode managed temporal patch: %w", err)
@@ -61,7 +65,7 @@ func (r *managedTemporalRequest) UnmarshalJSON(raw []byte) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode((*request)(r)); err != nil {
+	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("decode managed temporal patch: %w", err)
 	}
 	return nil
