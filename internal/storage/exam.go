@@ -216,6 +216,9 @@ func (s *Rooms) projectExamState(ctx context.Context, db queryer, state RoomAcce
 }
 
 // lockExamGroup precedes every room write lock. Group membership is immutable.
+// Independent rooms may share the PostgreSQL group lock; whole-group changes
+// take FOR UPDATE explicitly and cannot pass this fence. Freezing group files
+// updates a non-key column and remains compatible with KEY SHARE.
 func (s *Rooms) lockExamGroup(ctx context.Context, tx *sql.Tx, id string) error {
 	var groupID *string
 	err := tx.QueryRowContext(ctx, "SELECT group_id FROM room_extensions WHERE room_id=$1", id).Scan(&groupID)
@@ -227,7 +230,7 @@ func (s *Rooms) lockExamGroup(ctx context.Context, tx *sql.Tx, id string) error 
 	}
 	query := "SELECT id FROM room_groups WHERE id=$1"
 	if s.driver != sqliteDriver {
-		query = "SELECT id FROM room_groups WHERE id=$1 FOR UPDATE"
+		query = "SELECT id FROM room_groups WHERE id=$1 FOR KEY SHARE"
 	}
 	var found string
 	if err := tx.QueryRowContext(ctx, query, *groupID).Scan(&found); err != nil {
