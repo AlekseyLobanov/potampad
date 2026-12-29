@@ -42,8 +42,10 @@ func (s *Rooms) joinExam(ctx context.Context, tx *sql.Tx, room Room, in JoinInpu
 		return nil
 	}
 	if in.Previous != nil {
-		previous, err := s.accountAt(ctx, tx, room.Alias, *in.Previous, now)
-		if err == nil && previous.Session.Role != access.Participant {
+		// A currently admitted session can resume even if new admissions have
+		// been rescheduled. Expired or revoked sessions still need fresh entry.
+		_, err := s.accountAt(ctx, tx, room.Alias, *in.Previous, now)
+		if err == nil {
 			return nil
 		}
 		if err != nil && !errors.Is(err, access.ErrSessionRequired) {

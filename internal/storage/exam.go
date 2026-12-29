@@ -81,10 +81,10 @@ func (e examConfig) state(now time.Time) string {
 	switch {
 	case e.status == access.ClosedStatus || (e.deadline != nil && !now.Before(e.deadline.Time)):
 		return ManagedClosed
-	case e.begin != nil && now.Before(e.begin.Time):
-		return "scheduled"
 	case e.start != nil:
 		return "running"
+	case e.begin != nil && now.Before(e.begin.Time):
+		return "scheduled"
 	default:
 		return "waiting"
 	}
@@ -124,7 +124,13 @@ func (s *Rooms) Availability(ctx context.Context, alias string) (Availability, e
 			version = collaboration.ExecutionProtocol
 		}
 	}
-	result := Availability{ProtocolVersion: version, State: e.state(now), ServerNow: now, OpensAt: examTime(e.begin)}
+	// Public availability describes whether a new admission can enter. The
+	// actual exam state remains running for already admitted participants.
+	state := e.state(now)
+	if state != ManagedClosed && e.begin != nil && now.Before(e.begin.Time) {
+		state = ManagedScheduled
+	}
+	result := Availability{ProtocolVersion: version, State: state, ServerNow: now, OpensAt: examTime(e.begin)}
 	if result.State != ManagedClosed {
 		result.Runtime, err = s.publicPreload(ctx, tx, id)
 		if err != nil {
@@ -170,7 +176,10 @@ func (s *Rooms) checkExamAccess(ctx context.Context, db queryer, state RoomAcces
 	if err != nil {
 		return fmt.Errorf("check current admission: %w", err)
 	}
-	return e.participantWindow(now)
+	if e.state(now) == ManagedClosed {
+		return access.ErrRoomClosed
+	}
+	return nil
 }
 
 func (e examConfig) participantWindow(now time.Time) error {

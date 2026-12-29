@@ -106,7 +106,7 @@ func validateManaged(in ManagedRoomInput, policy settings.Policy) error {
 	if !validMetadata(in.Title, in.Notes) || (in.GroupID != nil && !validID(*in.GroupID)) || !utf8.ValidString(in.Content) || strings.ContainsAny(in.Content, "\x00\r") || len(in.Content) > policy.MaxDocumentBytes {
 		return collaboration.ErrInvalidRequest
 	}
-	if (in.BeginAt == nil) != (in.EndAt == nil) || (in.BeginAt != nil && !in.BeginAt.Before(*in.EndAt)) {
+	if !validWindowBounds(in.BeginAt, in.EndAt) {
 		return collaboration.ErrInvalidRequest
 	}
 	if in.TimeLimitMS != nil && (*in.TimeLimitMS <= 0 || *in.TimeLimitMS > maxTimeLimitMS) {

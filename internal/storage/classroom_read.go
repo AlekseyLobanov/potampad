@@ -111,10 +111,10 @@ func scanManagedRoom(row classroomScanner, now time.Time) (ManagedRoom, error) {
 	room.Summary.DeadlineAt, room.Summary.ClosedAt = classroomTime(deadline), classroomTime(closed)
 	if room.Status != ManagedClosed {
 		switch {
-		case begin != nil && now.Before(begin.Time):
-			room.Status = ManagedScheduled
 		case start != nil:
 			room.Status = ManagedRunning
+		case begin != nil && now.Before(begin.Time):
+			room.Status = ManagedScheduled
 		default:
 			room.Status = ManagedWaiting
 		}
@@ -160,7 +160,7 @@ func (s *Rooms) ListManagedRooms(ctx context.Context, page ClassroomPage) ([]Man
 		}
 	}
 	const base = managedRoomColumns + ` WHERE ` + managedRoomVisible + ` AND ($2='' OR CAST(e.group_id AS TEXT)=$2) AND ($3='' OR r.alias=$3)
-AND ($4='' OR (CASE WHEN r.status='closed' THEN 'closed' WHEN e.begin_at>$1 THEN 'scheduled' WHEN r.interview_started_at IS NOT NULL THEN 'running' ELSE 'waiting' END)=$4)`
+AND ($4='' OR (CASE WHEN r.status='closed' THEN 'closed' WHEN r.interview_started_at IS NOT NULL THEN 'running' WHEN e.begin_at>$1 THEN 'scheduled' ELSE 'waiting' END)=$4)`
 	suffix, args, err := s.managedSortQuery(page)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (s *Rooms) RoomGroupSummary(ctx context.Context, id string) (GroupSummary, 
 	if _, err := s.GetRoomGroup(ctx, id); err != nil {
 		return GroupSummary{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN r.status='closed' THEN 'closed' WHEN e.begin_at>$2 THEN 'scheduled' WHEN r.interview_started_at IS NOT NULL THEN 'running' ELSE 'waiting' END,CASE WHEN r.status='closed' THEN COALESCE(e.close_reason,CASE WHEN r.closed_by IS NOT NULL THEN 'reviewer_closed' ELSE '' END) ELSE '' END,COUNT(*) FROM rooms r JOIN room_extensions e ON e.room_id=r.id WHERE e.group_id=$1 GROUP BY 1,2`, id, s.timestamp(time.Now()))
+	rows, err := s.db.QueryContext(ctx, `SELECT CASE WHEN r.status='closed' THEN 'closed' WHEN r.interview_started_at IS NOT NULL THEN 'running' WHEN e.begin_at>$2 THEN 'scheduled' ELSE 'waiting' END,CASE WHEN r.status='closed' THEN COALESCE(e.close_reason,CASE WHEN r.closed_by IS NOT NULL THEN 'reviewer_closed' ELSE '' END) ELSE '' END,COUNT(*) FROM rooms r JOIN room_extensions e ON e.room_id=r.id WHERE e.group_id=$1 GROUP BY 1,2`, id, s.timestamp(time.Now()))
 	if err != nil {
 		return GroupSummary{}, fmt.Errorf("read group summary: %w", err)
 	}
@@ -232,7 +232,7 @@ const (
 
 const (
 	lastEditSort = "(SELECT MAX(recorded_at) FROM room_events v WHERE v.room_id=r.id AND v.event_type='edit.accepted')"
-	statusSort   = "(CASE WHEN r.status='closed' THEN 3 WHEN e.begin_at>$1 THEN 0 WHEN r.interview_started_at IS NOT NULL THEN 2 ELSE 1 END)"
+	statusSort   = "(CASE WHEN r.status='closed' THEN 3 WHEN r.interview_started_at IS NOT NULL THEN 2 WHEN e.begin_at>$1 THEN 0 ELSE 1 END)"
 	titleSort    = "COALESCE(NULLIF(e.title,''),r.alias)"
 )
 

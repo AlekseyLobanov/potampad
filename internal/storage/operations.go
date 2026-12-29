@@ -15,10 +15,7 @@ import (
 
 const maxTimestampYear = 9999
 
-var (
-	ErrDeadlineInPast = errors.New("deadline in past")
-	ErrBeginLocked    = errors.New("room begin is locked")
-)
+var ErrDeadlineInPast = errors.New("deadline in past")
 
 // OptionalInt64 distinguishes an omitted limit from an explicit null.
 type OptionalInt64 struct {
@@ -225,11 +222,7 @@ func (s *Rooms) auditTemporal(ctx context.Context, tx *sql.Tx, actor Principal, 
 
 func mergeTemporal(e *examConfig, p ManagedRoomPatch, now time.Time) error {
 	if p.BeginAt.Set {
-		next := canonicalClassroomTime(p.BeginAt.Value)
-		if e.start != nil && !equalExamTime(e.begin, next) {
-			return ErrBeginLocked
-		}
-		e.begin = examTimestamp(next)
+		e.begin = examTimestamp(canonicalClassroomTime(p.BeginAt.Value))
 	}
 	if p.EndAt.Set {
 		e.end = examTimestamp(canonicalClassroomTime(p.EndAt.Value))
@@ -259,11 +252,12 @@ func mergeTemporal(e *examConfig, p ManagedRoomPatch, now time.Time) error {
 	return nil
 }
 
+func validWindowBounds(begin, end *time.Time) bool {
+	return begin == nil || end == nil || begin.Before(*end)
+}
+
 func validTemporal(e examConfig) bool {
-	if (e.begin == nil) != (e.end == nil) {
-		return false
-	}
-	if e.begin != nil && !e.begin.Before(e.end.Time) {
+	if !validWindowBounds(examTime(e.begin), examTime(e.end)) {
 		return false
 	}
 	return e.limit == nil || (*e.limit > 0 && *e.limit <= maxTimeLimitMS)
@@ -274,11 +268,4 @@ func examTimestamp(value *time.Time) *timestampValue {
 		return nil
 	}
 	return &timestampValue{*value}
-}
-
-func equalExamTime(old *timestampValue, next *time.Time) bool {
-	if old == nil || next == nil {
-		return old == nil && next == nil
-	}
-	return old.Equal(*next)
 }

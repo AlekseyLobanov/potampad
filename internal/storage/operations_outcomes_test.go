@@ -221,7 +221,7 @@ func checkOperationWindow(t *testing.T, driver string) {
 	moved := begin.Add(time.Minute)
 	newEnd := end.Add(time.Minute)
 	got = f.drain(t, f.start(t, GroupAction{Action: "window", BeginAt: OptionalTime{Set: true, Value: &moved}, EndAt: OptionalTime{Set: true, Value: &newEnd}}).ID)
-	if got.Items[0].Code == nil || *got.Items[0].Code != "begin_locked" {
+	if got.Counters.Succeeded != 1 {
 		t.Fatalf("begin %+v", got)
 	}
 	got = f.drain(t, f.start(t, GroupAction{Action: "window", BeginAt: OptionalTime{Set: true, Value: &begin}, EndAt: OptionalTime{Set: true, Value: &newEnd}}).ID)

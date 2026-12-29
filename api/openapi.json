@@ -17759,7 +17759,7 @@
             "description": "Private execution block, valid UTF-8 without NUL, at most64KiB UTF-8 bytes. Nonempty fixes Python and implies python-base when runtime omitted. Available only through authorized execution preparation; never bootstrap/public events."
           }
         },
-        "description": "Create one room. Window edges must both be null/omitted or begin_at < end_at. max_users cannot exceed effective max_participants. Nonempty runtime/prelude/postlude currently return 409 runtime_unavailable until runtime assignment support is enabled. Content is stored at revision 0 without attributing an insertion."
+        "description": "Create one room. Window edges are optional independently; when both are set, begin_at must precede end_at. max_users cannot exceed effective max_participants. Nonempty runtime/prelude/postlude currently return 409 runtime_unavailable until runtime assignment support is enabled. Content is stored at revision 0 without attributing an insertion."
       },
       "ManagedRoomSummary": {
         "type": "object",
@@ -18449,7 +18449,7 @@
         "required": [
           "expected_version"
         ],
-        "description": "A nonempty metadata or temporal patch is required. Omitted fields preserve their values; null clears optional begin_at, end_at or time_limit_ms, subject to paired-window validation and immutable begin after first join. Title and notes cannot be null. Metadata-only changes remain available after closure; any temporal field on a closed or expired room returns410. A temporal-only patch is supported. All successful patches retain the ClassroomMetadata200 response."
+        "description": "A nonempty metadata or temporal patch is required. Omitted fields preserve their values; null clears optional begin_at, end_at or time_limit_ms independently. When both window edges are set, begin_at must precede end_at. Actual first join remains unchanged. A future begin_at gates new admissions only; admitted sessions continue. Title and notes cannot be null. Metadata-only changes remain available after closure; any temporal field on a closed or expired room returns410. A temporal-only patch is supported. All successful patches retain the ClassroomMetadata200 response."
       },
       "GroupAction": {
         "oneOf": [
@@ -18492,9 +18492,19 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "action",
-              "begin_at",
-              "end_at"
+              "action"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "begin_at"
+                ]
+              },
+              {
+                "required": [
+                  "end_at"
+                ]
+              }
             ],
             "properties": {
               "action": {
@@ -19260,7 +19270,7 @@
         "required": [
           "expected_version"
         ],
-        "description": "A nonempty metadata or temporal patch is required. Omitted fields preserve their values; null clears optional begin_at, end_at or time_limit_ms, subject to paired-window validation and immutable begin after first join. Title and notes cannot be null. Metadata-only changes remain available after closure; any temporal field on a closed or expired room returns410. A temporal-only patch is supported. All successful patches retain the ClassroomMetadata200 response."
+        "description": "A nonempty metadata or temporal patch is required. Omitted fields preserve their values; null clears optional begin_at, end_at or time_limit_ms independently. When both window edges are set, begin_at must precede end_at. Actual first join remains unchanged. A future begin_at gates new admissions only; admitted sessions continue. Title and notes cannot be null. Metadata-only changes remain available after closure; any temporal field on a closed or expired room returns410. A temporal-only patch is supported. All successful patches retain the ClassroomMetadata200 response."
       },
       "AnalyticsCacheStats": {
         "type": "object",
@@ -19420,9 +19430,19 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "action",
-              "begin_at",
-              "end_at"
+              "action"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "begin_at"
+                ]
+              },
+              {
+                "required": [
+                  "end_at"
+                ]
+              }
             ],
             "properties": {
               "action": {

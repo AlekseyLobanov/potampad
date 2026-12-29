@@ -15,6 +15,14 @@
     "language": "python",
     "content": "print('😀')\n"
   },
+  "room_create_end_only": {
+    "title": "Deadline only",
+    "end_at": "2027-01-15T08:00:00Z"
+  },
+  "window_update": {
+    "action": "window",
+    "begin_at": null
+  },
   "metadata": {
     "title": "Variant 😀",
     "notes": "Private reviewer notes",

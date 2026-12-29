@@ -34,17 +34,17 @@ func checkTemporalOperations(t *testing.T, driver string) {
 	if _, err := db.ExecContext(t.Context(), "UPDATE rooms SET interview_started_at=$2 WHERE id=$1", room.ID, store.timestamp(start)); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("started-begin-conflict", func(t *testing.T) {
+	t.Run("started-begin-change", func(t *testing.T) {
 		moved := begin.Add(time.Second)
-		_, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 1, BeginAt: OptionalTime{Set: true, Value: &moved}})
-		if err == nil || err.Error() != "room begin is locked" {
-			t.Fatalf("begin conflict: %v", err)
+		got, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 1, BeginAt: OptionalTime{Set: true, Value: &moved}})
+		if err != nil || got.Version != 2 {
+			t.Fatalf("begin change: %+v %v", got, err)
 		}
 	})
 	t.Run("audited-limit-and-version", func(t *testing.T) {
 		next := int64(180000)
-		got, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 1, TimeLimitMS: OptionalInt64{Set: true, Value: &next}})
-		if err != nil || got.Version != 2 {
+		got, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 2, TimeLimitMS: OptionalInt64{Set: true, Value: &next}})
+		if err != nil || got.Version != 3 {
 			t.Fatalf("patch %+v %v", got, err)
 		}
 		tx, err := store.beginRead(t.Context())
@@ -57,7 +57,7 @@ func checkTemporalOperations(t *testing.T, driver string) {
 			t.Fatalf("deadline %+v %v", e, err)
 		}
 		var audits int
-		if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM management_audit WHERE room_id=$1 AND action='room.time_changed' AND before_state IS NOT NULL AND after_state IS NOT NULL", room.ID).Scan(&audits); err != nil || audits != 1 {
+		if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM management_audit WHERE room_id=$1 AND action='room.time_changed' AND before_state IS NOT NULL AND after_state IS NOT NULL", room.ID).Scan(&audits); err != nil || audits != 2 {
 			t.Fatalf("audits %d %v", audits, err)
 		}
 		_, err = store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 1, TimeLimitMS: OptionalInt64{Set: true, Value: &next}})
@@ -68,7 +68,7 @@ func checkTemporalOperations(t *testing.T, driver string) {
 	t.Run("expiry-wins", func(t *testing.T) {
 		now = start.Add(3 * time.Minute)
 		next := int64(240000)
-		_, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 2, TimeLimitMS: OptionalInt64{Set: true, Value: &next}})
+		_, err := store.PatchManagedRoom(t.Context(), actor, room.ID, ManagedRoomPatch{ExpectedVersion: 3, TimeLimitMS: OptionalInt64{Set: true, Value: &next}})
 		if !errors.Is(err, access.ErrRoomClosed) {
 			t.Fatalf("expired %v", err)
 		}

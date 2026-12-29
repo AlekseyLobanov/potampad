@@ -199,14 +199,6 @@ func mergeGroupActionTemporal(e *examConfig, patch ManagedRoomPatch, a GroupActi
 	if a.DeadlineAt == nil || !a.DeadlineAt.After(now) || a.DeadlineAt.Year() > maxTimestampYear {
 		return collaboration.ErrInvalidRequest
 	}
-	// The schema requires paired window boundaries. Keep the existing begin;
-	// for a formerly unbounded room use its actual start or the current time.
-	if e.begin == nil || (e.start == nil && !e.begin.Before(*a.DeadlineAt)) {
-		e.begin = e.start
-		if e.begin == nil {
-			e.begin = &timestampValue{now}
-		}
-	}
 	e.end = examTimestamp(a.DeadlineAt)
 	e.deadline = e.end
 	e.limit = nil

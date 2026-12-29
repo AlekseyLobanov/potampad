@@ -203,6 +203,17 @@ func checkNestedOpenAPI30Schemas(t *testing.T, path string, schema map[string]an
 	}
 }
 
+func TestFlexibleTimeWindowExamples(t *testing.T) {
+	var examples struct {
+		Room   storage.ManagedRoomInput `json:"room_create_end_only"`
+		Action storage.GroupAction      `json:"window_update"`
+	}
+	loadJSON(t, "../../api/examples/classroom.json", &examples)
+	if examples.Room.BeginAt != nil || examples.Room.EndAt == nil || !examples.Action.BeginAt.Set || examples.Action.BeginAt.Value != nil || examples.Action.EndAt.Set {
+		t.Fatal("invalid flexible window examples")
+	}
+}
+
 func TestClassroomExamples(t *testing.T) {
 	var examples struct {
 		Group      storage.GroupInput       `json:"group_create"`

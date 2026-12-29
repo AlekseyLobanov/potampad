@@ -230,8 +230,6 @@ func classroomError(c *gin.Context, err error) bool {
 	case errors.Is(err, storage.ErrOperationNotFound):
 		code = "operation_not_found"
 		status = http.StatusNotFound
-	case errors.Is(err, storage.ErrBeginLocked):
-		code = "invalid_request"
 	case errors.Is(err, storage.ErrDeadlineInPast):
 		code = "deadline_in_past"
 	case errors.Is(err, storage.ErrClassroomVersion):

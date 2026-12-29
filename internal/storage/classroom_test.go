@@ -175,7 +175,6 @@ func checkClassroomValidationAndReceipts(t *testing.T, driver string) {
 	store := NewRooms(driver, zap.NewNop(), db)
 	actor := Principal{Kind: PrincipalAdmin}
 	now := time.Now().UTC()
-	later := now.Add(time.Hour)
 	invalidEnd := now.Add(-time.Hour)
 	tinyBegin := now.Truncate(time.Microsecond)
 	tinyEnd := tinyBegin.Add(time.Nanosecond)
@@ -185,8 +184,6 @@ func checkClassroomValidationAndReceipts(t *testing.T, driver string) {
 		{Title: "ok", Content: "\xff"},
 		{Title: "ok", Content: "a\r\nb"},
 		{Title: "ok", Content: "a\x00b"},
-		{Title: "ok", BeginAt: &now},
-		{Title: "ok", EndAt: &later},
 		{Title: "ok", BeginAt: &now, EndAt: &invalidEnd},
 		{BeginAt: &tinyBegin, EndAt: &tinyEnd},
 		{Title: "ok", TimeLimitMS: new(int64(0))},

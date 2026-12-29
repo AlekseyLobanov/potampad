@@ -51,13 +51,20 @@ func (a GroupAction) MarshalJSON() ([]byte, error) {
 		ReviewSessionID string     `json:"review_session_id,omitempty"`
 	}{a.Action, a.DeltaMS, a.RoomID, a.DeadlineAt, a.Enabled, a.ReviewSessionID}
 	if a.Action == "window" {
+		var begin, end any
+		if a.BeginAt.Set {
+			begin = a.BeginAt.Value
+		}
+		if a.EndAt.Set {
+			end = a.EndAt.Value
+		}
 		value = struct {
-			Action          string     `json:"action"`
-			BeginAt         *time.Time `json:"begin_at"`
-			EndAt           *time.Time `json:"end_at"`
-			RoomID          string     `json:"room_id,omitempty"`
-			ReviewSessionID string     `json:"review_session_id,omitempty"`
-		}{a.Action, a.BeginAt.Value, a.EndAt.Value, a.RoomID, a.ReviewSessionID}
+			Action          string `json:"action"`
+			BeginAt         any    `json:"begin_at,omitempty"`
+			EndAt           any    `json:"end_at,omitempty"`
+			RoomID          string `json:"room_id,omitempty"`
+			ReviewSessionID string `json:"review_session_id,omitempty"`
+		}{a.Action, begin, end, a.RoomID, a.ReviewSessionID}
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -118,7 +125,7 @@ func validGroupAction(a GroupAction) bool {
 	case operationExtend, operationExtendBoth:
 		return a.DeltaMS != nil && *a.DeltaMS > 0 && *a.DeltaMS <= maxTimeLimitMS && !a.BeginAt.Set && !a.EndAt.Set
 	case "window":
-		return a.DeltaMS == nil && a.BeginAt.Set && a.EndAt.Set && (a.BeginAt.Value == nil) == (a.EndAt.Value == nil) && (a.BeginAt.Value == nil || a.BeginAt.Value.Before(*a.EndAt.Value))
+		return a.DeltaMS == nil && (a.BeginAt.Set || a.EndAt.Set) && validWindowBounds(a.BeginAt.Value, a.EndAt.Value)
 	default:
 		return false
 	}
@@ -349,11 +356,10 @@ func (s *Rooms) applyActionLocked(ctx context.Context, tx *sql.Tx, p Principal, 
 	}
 	before := *e
 	if err := mergeGroupActionTemporal(e, patch, a, now); err != nil {
-		code := invalidOperationTime
-		if errors.Is(err, ErrBeginLocked) {
-			code = "begin_locked"
+		if errors.Is(err, collaboration.ErrInvalidRequest) || errors.Is(err, ErrDeadlineInPast) {
+			return operationConflict, invalidOperationTime, false, nil
 		}
-		return operationConflict, code, false, nil
+		return "", "", false, fmt.Errorf("merge temporal action: %w", err)
 	}
 	e.version++
 	if _, err := tx.ExecContext(ctx, `UPDATE room_extensions SET begin_at=$2,end_at=$3,time_limit_ms=$4,deadline_at=$5,version=$6 WHERE room_id=$1`, room.ID, s.optionalTimestamp(examTime(e.begin)), s.optionalTimestamp(examTime(e.end)), e.limit, s.optionalTimestamp(examTime(e.deadline)), e.version); err != nil {
