@@ -1,0 +1,11 @@
+# Use only for an explicit local build from prepared Git archives.
+services:
+  potampad:
+    build:
+      context: ${POTAMPAD_BACKEND_CONTEXT:?Set path to backend Git archive directory}
+      additional_contexts:
+        frontend: ${POTAMPAD_FRONTEND_CONTEXT:?Set path to frontend Git archive directory}
+      args:
+        FRONTEND_BUILD_HASH: ${FRONTEND_BUILD_HASH:?Set full frontend SHA}
+        BACKEND_BUILD_HASH: ${BACKEND_BUILD_HASH:?Set full backend SHA}
+        POTAMPAD_BUILD_VERSION: ""
