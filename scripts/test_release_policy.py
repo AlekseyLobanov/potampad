@@ -30,6 +30,8 @@ class ReleasePolicy(unittest.TestCase):
 
     def test_workflow(self):
         validate_run(self.run,42,BE)
+        validate_run({**self.run,"head_branch":"release/0.5"},42,BE,"0.5.1")
+        with self.assertRaises(ValueError): validate_run({**self.run,"head_branch":"release/0.4"},42,BE,"0.5.1")
         for key,value in (("path",".github/workflows/fake.yml"),("head_sha",FE),("head_branch","feature")):
             with self.assertRaises(ValueError):
                 validate_run({**self.run,key:value},42,BE)

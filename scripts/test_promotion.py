@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -48,6 +49,14 @@ class PromotionScript(unittest.TestCase):
             root=Path(work)
             for name in ("gh","git","docker"):
                 path=root/name; path.write_text(CLIENT); path.chmod(0o700)
+            python=root/"python3"
+            python.write_text("#!"+sys.executable+"\nimport os,sys,pathlib\n"
+                              "if len(sys.argv)>1 and sys.argv[1]=='scripts/registry_manifest.py':\n"
+                              " root=pathlib.Path(os.environ['FAKE_ROOT']); ref=sys.argv[2]\n"
+                              " if ref.startswith('sha256:'): print(ref)\n"
+                              " elif (root/'stable').exists(): print((root/'stable').read_text())\n"
+                              "else: os.execv("+repr(sys.executable)+",["+repr(sys.executable)+",*sys.argv[1:]])\n")
+            python.chmod(0o700)
             if conflict: (root/"stable").write_text("sha256:"+"d"*64)
             env=dict(os.environ,PATH=f"{root}:{os.environ['PATH']}",FAKE_ROOT=work,
                      VERSION="0.5.0",BACKEND=BE,FRONTEND=FE,DIGEST=DIGEST,RUN_ID="42",

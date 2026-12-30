@@ -29,16 +29,17 @@ from release_policy import validate_candidate,validate_run
 e=os.environ; directory=Path(sys.argv[1])
 candidate=json.loads((directory/"candidate.json").read_text())
 run=json.loads((directory/"run.json").read_text())
-validate_run(run,int(e["RUN_ID"]),e["BACKEND"])
+validate_run(run,int(e["RUN_ID"]),e["BACKEND"],e["VERSION"])
 assert datetime.datetime.fromisoformat(e["ACCEPTED_AT"].replace("Z","+00:00")) >= datetime.datetime.fromisoformat(run["updated_at"].replace("Z","+00:00"))
 validate_candidate(candidate,e["VERSION"],e["BACKEND"],e["FRONTEND"],e["DIGEST"],int(e["RUN_ID"]),e["ACCEPTED_AT"],datetime.datetime.now(datetime.timezone.utc))
 assert (directory/"sbom.cdx.json").is_file()
 PY
 test "$(gh api "repos/$REPO/contents/VERSION?ref=$BACKEND" -H 'Accept: application/vnd.github.raw+json')" = "$VERSION"
 test "$(gh api "repos/$REPO/contents/frontend.lock?ref=$BACKEND" -H 'Accept: application/vnd.github.raw+json')" = "$FRONTEND"
+branch=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head_branch"])' "$work/run.json")
 gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" \
     --signer-workflow "$REPO/.github/workflows/candidate.yml" \
-    --source-ref refs/heads/master --source-digest "$BACKEND" --deny-self-hosted-runners
+    --source-ref "refs/heads/$branch" --source-digest "$BACKEND" --signer-digest "$BACKEND" --deny-self-hosted-runners
 rc=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rc_number"])' "$work/candidate.json")
 registry_digest() {
     docker buildx imagetools inspect "$1" > "$work/inspect"
@@ -69,13 +70,7 @@ data["rollback_notes"]=e["ROLLBACK_NOTES"]
 PY
 git ls-remote --tags "https://github.com/$REPO.git" "refs/tags/$tag" > "$work/git-tag"
 existing_git=$(cut -f1 "$work/git-tag")
-existing_digest=
-if docker buildx imagetools inspect "$IMAGE:$VERSION" > "$work/stable" 2>&1; then
-    existing_digest=$(awk '/^Digest:/{print $2; exit}' "$work/stable")
-    test -n "$existing_digest"
-else
-    grep -Eiq 'manifest unknown|MANIFEST_UNKNOWN' "$work/stable"
-fi
+existing_digest=$(python3 scripts/registry_manifest.py "$VERSION" --allow-missing)
 PYTHONPATH=scripts python3 - "$existing_git" "$existing_digest" <<'PY'
 import os,sys
 from release_policy import verify_existing
@@ -106,8 +101,7 @@ if [ -s "$work/release" ]; then
     done
 fi
 # The candidate must be anonymously readable before it can become a public release.
-mkdir "$work/anonymous"
-docker --config "$work/anonymous" manifest inspect "$IMAGE@$DIGEST" >/dev/null
+test "$(python3 scripts/registry_manifest.py "$DIGEST" --anonymous)" = "$DIGEST"
 if [ -z "$existing_digest" ]; then
     docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
 fi

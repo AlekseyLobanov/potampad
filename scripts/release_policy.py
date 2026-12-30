@@ -30,12 +30,18 @@ def validate_candidate(candidate, version, backend, frontend, digest, run, accep
         raise ValueError("acceptance is expired or invalid")
 
 
-def validate_run(run, identifier, backend):
-    expected = {"id": identifier, "head_sha": backend, "head_branch": "master",
+def validate_run(run, identifier, backend, version=None):
+    expected = {"id": identifier, "head_sha": backend,
                 "event": "workflow_dispatch", "path": ".github/workflows/candidate.yml",
                 "conclusion": "success"}
     if any(run.get(key) != value for key, value in expected.items()):
         raise ValueError("untrusted candidate workflow run")
+    allowed={"master"}
+    if version is not None:
+        major,minor,_=version_tuple(version)
+        allowed.add(f"release/{major}.{minor}")
+    if run.get("head_branch") not in allowed:
+        raise ValueError("untrusted candidate branch")
     if run.get("repository", {}).get("full_name") != REPOSITORY:
         raise ValueError("wrong repository")
 

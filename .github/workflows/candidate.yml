@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   candidate:
-    if: github.repository == 'AlekseyLobanov/potampad' && github.ref == 'refs/heads/master' && github.ref_protected && vars.POTAMPAD_PUBLIC_RELEASE_ENABLED == 'true'
+    if: github.repository == 'AlekseyLobanov/potampad' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')) && github.ref_protected && vars.POTAMPAD_PUBLIC_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: public-candidate
     permissions:
@@ -49,6 +49,9 @@ jobs:
           assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",sys.argv[1])
           assert re.fullmatch(r"[a-f0-9]{40}",sys.argv[2])
           assert re.fullmatch(r"[1-9][0-9]*",sys.argv[3])
+          import os
+          branch=os.environ["GITHUB_REF_NAME"]
+          assert branch=="master" or branch=="release/"+".".join(sys.argv[1].split(".")[:2])
           PY
           git clone --no-checkout https://github.com/AlekseyLobanov/potampad-frontend.git "$RUNNER_TEMP/frontend"
           git -C "$RUNNER_TEMP/frontend" checkout --detach "$FRONTEND"
@@ -64,13 +67,16 @@ jobs:
           FRONTEND: ${{ steps.source.outputs.frontend }}
           BACKEND: ${{ steps.source.outputs.backend }}
           RC: ${{ steps.source.outputs.rc }}
+          BOOTSTRAP: ${{ vars.POTAMPAD_GHCR_BOOTSTRAP }}
         run: |
           set -eu
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker buildx imagetools inspect "$IMAGE:$RC" > "$RUNNER_TEMP/existing" 2>&1; then
-            echo "RC tag already exists"; exit 1
+          if [ "$BOOTSTRAP" = true ]; then
+            existing=$(python3 scripts/registry_manifest.py "$RC" --allow-missing --allow-missing-repository)
+          else
+            existing=$(python3 scripts/registry_manifest.py "$RC" --allow-missing)
           fi
-          grep -Eiq 'manifest unknown|MANIFEST_UNKNOWN' "$RUNNER_TEMP/existing"
+          test -z "$existing" || { echo "RC tag already exists"; exit 1; }
           docker buildx build --platform linux/amd64 --push --provenance=mode=max --sbom=true \
             --metadata-file "$RUNNER_TEMP/build.json" --tag "$IMAGE:$RC" \
             --build-context "frontend=$RUNNER_TEMP/frontend-context" \

@@ -21,7 +21,7 @@ Use the supplied Compose file and [upgrade procedure](upgrade.md).
 
 A Release PR selects VERSION and frontend.lock and describes the public
 changes, migration and rollback. Review and merge it before running
-`Public candidate` on protected master. Select a new RC number each time.
+`Public candidate` on protected master (or a protected `release/X.Y` branch for an older patch line). Select a new RC number each time.
 The candidate workflow builds once, records the OCI index digest, scans the
 image and attests provenance. Run full acceptance against that digest.
 
@@ -32,7 +32,7 @@ publication environment. The promotion job repeats identity checks and only
 assigns tags to the verified digest. Exact version conflicts block publication.
 Acceptance older than seven days or preceding candidate completion expires.
 
-Before enabling `POTAMPAD_PUBLIC_RELEASE_ENABLED`, configure protected master,
+Before enabling `POTAMPAD_PUBLIC_RELEASE_ENABLED`, configure protected master and any allowed hotfix branches,
 required reviewers and protected-branch restrictions on both environments
 (`public-candidate` and `public-release`), protected Git release tags, package
 write permissions and immutable GitHub Releases. Review workflow changes
@@ -42,7 +42,9 @@ workflow; otherwise nominate a separate reviewer. Verify that only authorized
 maintainers can trigger or approve the jobs and that registry exact version
 tags cannot be overwritten outside the serialized workflow. Verify the
 environment API checks and the hosted runner's supported GitHub CLI version
-before enabling. Release approval is recorded in the protected environment.
+before enabling. Enable `POTAMPAD_GHCR_BOOTSTRAP` only for an authorized first-package
+creation; normal candidate runs require an existing registry repository.
+Release approval is recorded in the protected environment.
 
 GitHub Actions concurrency serializes active candidate/promotion jobs with
 cancellation of running jobs disabled. GitHub may replace a queued run with
