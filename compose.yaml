@@ -1,0 +1,15 @@
+services:
+  potampad:
+    build: .
+    image: ${POTAMPAD_IMAGE:-potampad:local}
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      POTAMPAD_SERVER_PUBLIC_URL: ${POTAMPAD_SERVER_PUBLIC_URL:-http://localhost:8080}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+volumes:
+  data:

@@ -13,7 +13,27 @@ This is the main project repository. It contains the Go server, database
 migrations and HTTP API. The [web editor](https://github.com/AlekseyLobanov/potampad-frontend)
 is built separately and can be embedded in the same executable.
 
-## Quick start
+## Quick start with Docker Compose
+
+Install Git and Docker with BuildKit and Compose. The build downloads a pinned
+revision of the web editor and embeds it in the server.
+
+```sh
+git clone https://github.com/AlekseyLobanov/potampad.git
+cd potampad
+docker compose build
+docker compose run --rm potampad migrate up
+docker compose up -d
+```
+
+Open [localhost:8080](http://localhost:8080) and create a room. Only the local
+host can reach the published port. SQLite data stays in a named volume when
+you run `docker compose down`.
+
+See the [Docker deployment guide](docs/deploy/README.md) for plain Docker,
+moving an image to another host, HTTPS and upgrades.
+
+## Build locally without Docker
 
 For a fresh local build, install Git, GNU Make, Go 1.27.5 and Node.js 22.12+
 with npm. Run these commands from an empty directory.
@@ -43,7 +63,8 @@ Use one server process per database. Set `server.public_url` to the browser's
 actual origin. For a public deployment, configure HTTPS and WebSocket forwarding
 and decide who may create rooms. The example allows public creation.
 
-- [Operations guide](docs/operations.md) covers PostgreSQL, SQLite, migrations, reverse proxies, metrics, backups and recovery.
+- [Operations guide](docs/operations.md) covers PostgreSQL, SQLite, migrations,
+  reverse proxies, metrics, backups and recovery.
 - [Example configuration](config.example.toml) lists server and room settings.
 - [OpenAPI contract](api/openapi.json) describes the HTTP API.
 - [Architecture](docs/architecture.md) and [design decisions](docs/adr/) explain synchronization and storage.

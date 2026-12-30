@@ -1,0 +1,11 @@
+**
+!go.mod
+!go.sum
+!cmd/**/*.go
+!logging/*.go
+!internal/**/*.go
+!internal/alias/words/en-common-v1.txt
+!internal/alias/words/manifest.json
+!deploy/migrations/*.go
+!deploy/migrations/*/*.sql
+**/*_test.go
