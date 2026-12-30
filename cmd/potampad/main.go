@@ -47,6 +47,7 @@ func newCommand() *cobra.Command {
 	}}
 	version.Flags().BoolVar(&jsonOutput, "json", false, "Output JSON build metadata")
 	root.AddCommand(version)
+	root.AddCommand(healthcheckCommand())
 	conf := &cobra.Command{Use: "config"}
 	conf.AddCommand(&cobra.Command{Use: "validate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		return app.Validate(c.Context(), path, c.OutOrStdout())

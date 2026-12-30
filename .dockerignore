@@ -9,3 +9,6 @@
 !deploy/migrations/*.go
 !deploy/migrations/*/*.sql
 **/*_test.go
+!scripts/build.sh
+!VERSION
+!frontend.lock

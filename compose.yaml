@@ -1,6 +1,5 @@
 services:
   potampad:
-    build: .
     image: ${POTAMPAD_IMAGE:-potampad:local}
     ports:
       - "127.0.0.1:8080:8080"
@@ -8,6 +7,11 @@ services:
       POTAMPAD_SERVER_PUBLIC_URL: ${POTAMPAD_SERVER_PUBLIC_URL:-http://localhost:8080}
     volumes:
       - data:/data
+    healthcheck:
+      test: ["CMD", "/potampad", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
     stop_grace_period: 20s
 

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +191,55 @@ func isolateEnv(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, status := range []int{200, 503, 302} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/readyz" {
+				t.Errorf("wrong endpoint %s", r.URL.Path)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if status == 302 {
+				w.Header().Set("Location", "/redirect-target")
+			}
+			w.WriteHeader(status)
+		}))
+		c := newCommand()
+		c.SetArgs([]string{"healthcheck", "--address", strings.TrimPrefix(srv.URL, "http://")})
+		err := c.Execute()
+		srv.Close()
+		if (err == nil) != (status == 200) {
+			t.Fatalf("status %d: %v", status, err)
+		}
+	}
+}
+
+func TestHealthcheckTimeout(t *testing.T) {
+	for _, timeout := range []string{"0s", "-1s", "3s"} {
+		c := newCommand()
+		c.SetArgs([]string{"healthcheck", "--timeout", timeout})
+		if err := c.Execute(); err == nil {
+			t.Fatal("accepted timeout", timeout)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	for _, address := range []string{addr, "example.com:8080", "bad"} {
+		c := newCommand()
+		c.SetArgs([]string{"healthcheck", "--address", address, "--timeout", "20ms"})
+		if err := c.Execute(); err == nil {
+			t.Fatalf("accepted %s", address)
+		}
+	}
+	srv.Close()
+	c := newCommand()
+	c.SetArgs([]string{"healthcheck", "--address", addr})
+	if err := c.Execute(); err == nil {
+		t.Fatal("accepted closed port")
 	}
 }

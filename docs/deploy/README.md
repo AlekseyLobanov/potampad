@@ -8,12 +8,14 @@ They use different volumes. Run only one server per database.
 
 Start in an empty directory with Git, Docker BuildKit and Compose installed.
 The first build needs access to Docker Hub, GitHub, npm and Go modules.
-The [Dockerfile](../../Dockerfile) pins the editor commit in `FRONTEND_REV`.
+The [frontend.lock](../../frontend.lock) pins the editor commit. The build script validates both source trees.
 
 ```sh
 git clone https://github.com/AlekseyLobanov/potampad.git
 cd potampad
-docker compose build
+git clone https://github.com/AlekseyLobanov/potampad-frontend.git ../potampad-frontend
+git -C ../potampad-frontend checkout --detach "$(cat frontend.lock)"
+sh scripts/image.sh private "$PWD" "$PWD/../potampad-frontend" --tag potampad:local
 docker compose run --rm potampad migrate up
 docker compose up -d
 docker compose logs --tail=30 potampad
@@ -29,7 +31,7 @@ Keep the same Compose project name across upgrades so Compose finds the volume.
 From the cloned backend repository, run the following instead of Compose.
 
 ```sh
-docker build -t potampad:local .
+sh scripts/image.sh private "$PWD" "$PWD/../potampad-frontend" --tag potampad:local
 docker volume create potampad-data
 docker run --rm -v potampad-data:/data potampad:local migrate up
 docker run -d --name potampad --restart unless-stopped --stop-timeout 20 \
@@ -48,7 +50,7 @@ your workstation. Tag the image with the backend revision.
 
 ```sh
 export POTAMPAD_IMAGE=potampad:$(git rev-parse --short=12 HEAD)
-docker compose build
+sh scripts/image.sh private "$PWD" "$PWD/../potampad-frontend" --tag "$POTAMPAD_IMAGE"
 docker save -o potampad.tar "$POTAMPAD_IMAGE"
 printf 'POTAMPAD_IMAGE=%s\n' "$POTAMPAD_IMAGE" > image.env
 ```
