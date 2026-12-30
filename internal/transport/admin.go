@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/health"
+
 	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/room"
@@ -26,6 +28,7 @@ const (
 )
 
 type adminHTTP struct {
+	diagnostic *health.Service
 	*roomHTTP
 	admin         *admin.Service
 	metricsConfig config.Metrics
@@ -36,6 +39,7 @@ func (h *adminHTTP) handlers() map[route]gin.HandlerFunc {
 		{http.MethodPost, adminSessionPath}:               h.login,
 		{http.MethodGet, adminSessionPath}:                h.getSession,
 		{http.MethodDelete, adminSessionPath}:             h.logout,
+		{http.MethodGet, adminPath + "/health"}:           h.getHealth,
 		{http.MethodGet, adminMetricsPath}:                h.getMetrics,
 		{http.MethodGet, adminMetricsHistoryPath}:         h.getMetricsHistory,
 		{http.MethodGet, adminSettingsPath}:               h.getSettings,

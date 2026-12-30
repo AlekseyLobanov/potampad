@@ -358,3 +358,25 @@ func TestMetricsHistory(t *testing.T) {
 		t.Fatalf("environment: %+v %v", cfg.Metrics.History, err)
 	}
 }
+
+func TestReadinessVerboseConfig(t *testing.T) {
+	isolateEnv(t)
+	cfg, err := Load(writeConfig(t, ""))
+	if err != nil || cfg.Server.ReadinessVerbose {
+		t.Fatalf("default: %v", err)
+	}
+	t.Setenv("POTAMPAD_SERVER_READINESS_VERBOSE", "true")
+	cfg, err = Load(writeConfig(t, ""))
+	if err != nil || !cfg.Server.ReadinessVerbose {
+		t.Fatalf("env: %v", err)
+	}
+	cfg, err = Load(writeConfig(t, "[server]\nreadiness_verbose=false"))
+	if err != nil || cfg.Server.ReadinessVerbose {
+		t.Fatalf("TOML precedence: %v", err)
+	}
+	t.Setenv("POTAMPAD_SERVER_READINESS_VERBOSE", "false")
+	cfg, err = Load(writeConfig(t, "[server]\nreadiness_verbose=true"))
+	if err != nil || !cfg.Server.ReadinessVerbose {
+		t.Fatalf("TOML: %v", err)
+	}
+}

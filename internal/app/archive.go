@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/health"
+
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"github.com/AlekseyLobanov/potampad/logging"
@@ -42,7 +44,7 @@ func runArchive(ctx context.Context, cfg config.Config, db *sql.DB, restore bool
 		}
 		return nil
 	}
-	if err := storage.CheckReady(ctx, db, cfg.Database.Driver); err != nil {
+	if err := storage.CheckArchiveCompactionReady(ctx, db, cfg.Database.Driver); err != nil {
 		return fmt.Errorf("check schema for archive compaction: %w", err)
 	}
 	if !cfg.Archive.ClosedEnabled() {
@@ -59,7 +61,7 @@ func runArchive(ctx context.Context, cfg config.Config, db *sql.DB, restore bool
 	}
 }
 
-func sweepArchive(ctx context.Context, store *storage.Rooms, cfg config.Archive, logger *zap.Logger, done chan<- struct{}) {
+func sweepArchive(ctx context.Context, store *storage.Rooms, cfg config.Archive, logger *zap.Logger, done chan<- struct{}, diagnostics ...*health.Service) {
 	defer close(done)
 	if !cfg.ClosedEnabled() {
 		return
@@ -74,6 +76,9 @@ func sweepArchive(ctx context.Context, store *storage.Rooms, cfg config.Archive,
 			run, cancel := context.WithTimeout(ctx, cfg.Timeout)
 			count, err := store.ArchiveClosed(run, cfg)
 			cancel()
+			if len(diagnostics) > 0 {
+				diagnostics[0].Observe(ctx, "archive", err)
+			}
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("closed room archive sweep failed", logging.FailureFields(err)...)
 			}

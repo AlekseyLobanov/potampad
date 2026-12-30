@@ -97,7 +97,7 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 		return collaboration.ErrInvalidRequest
 	}
 	switch c.Query("compact_runs") {
-	case "true":
+	case boolTrue:
 		q.CompactRuns = true
 	case "", "false":
 	default:
@@ -115,7 +115,7 @@ func parseReviewListQuery(c *gin.Context, q *history.Query) error {
 func parseReviewAnchor(c *gin.Context, q *history.Query) error {
 	q.AnchorItem = c.Query("anchor_item")
 	switch c.Query("list_version") {
-	case "true":
+	case boolTrue:
 		q.ListVersion = true
 	case "", "false":
 	default:

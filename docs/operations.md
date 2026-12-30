@@ -92,15 +92,17 @@ location / {
 }
 ```
 
-Observe `/healthz` for process liveness and `/readyz` for database and migration
-readiness. Set the proxy rules so only operators and monitoring clients can
+Observe `/healthz` for process liveness and `/readyz` for traffic readiness.
+See [Instance health and readiness](health.md) for diagnostic endpoints,
+verbose configuration and status interpretation. Set the proxy rules so only
+operators and monitoring clients can
 reach the configured scrape path. The default is `/metrics`. To configure
 another static path, set `metrics.path` in TOML or use
 `POTAMPAD_METRICS_PATH` when the TOML value is absent. API, health and UI
 paths are reserved. Configure the scraper and proxy with the same path.
 Set `metrics.enabled = false` to disable scraping, browser reporting and the
 embedded dashboard's metric collection. The Administration Info tab remains
-available and displays collection status.
+available and displays instance health and collection status.
 
 The exporter is also the source of the embedded dashboard. History is collected
 once per interval in the backend process and is available to authenticated

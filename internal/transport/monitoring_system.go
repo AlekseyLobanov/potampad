@@ -87,14 +87,24 @@ func (m *monitoringMetrics) measureReadiness(ctx context.Context) {
 	if m.ready == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
-	var ready float64
-	if m.ready(ctx) == nil {
+	var ready, overall float64
+	if m.diagnostic != nil {
+		snapshot := m.diagnostic.Snapshot(ctx)
+		if snapshot.Ready {
+			overall = 1
+		}
+		if snapshot.Checks["database"].Status == "ok" && snapshot.Checks["migrations"].Status == "ok" {
+			ready = 1
+		}
+	} else if m.ready(ctx) == nil {
 		ready = 1
+		overall = 1
 	}
 	m.databaseMu.Lock()
 	m.database.ready = ready
+	m.overallReady = overall
 	m.databaseMu.Unlock()
 }
 
@@ -144,8 +154,20 @@ func sqliteFileSizes(path string) (bytes, walBytes float64, ok bool) {
 func (m *monitoringMetrics) writeDatabase(out *strings.Builder) {
 	m.databaseMu.Lock()
 	snapshot := m.database
+	overall := m.overallReady
 	m.databaseMu.Unlock()
+	if m.diagnostic != nil {
+		database, ready := m.diagnostic.CurrentReadiness()
+		snapshot.ready, overall = 0, 0
+		if database {
+			snapshot.ready = 1
+		}
+		if ready {
+			overall = 1
+		}
+	}
 	labels := fmt.Sprintf("{driver=%q}", m.cfg.Driver)
+	metricScalar(out, "potampad_ready", "gauge", "Most recent sampled application readiness.", "", overall)
 	metricScalar(out, "potampad_database_ready", "gauge", "Most recent cached database readiness result.", "", snapshot.ready)
 	metricScalar(out, "potampad_database_size_bytes", "gauge", "Most recent database size in bytes, excluding SQLite WAL.", labels, snapshot.bytes)
 	metricScalar(out, "potampad_database_wal_bytes", "gauge", "Most recent SQLite WAL file size in bytes; unavailable for PostgreSQL.", labels, snapshot.walBytes)

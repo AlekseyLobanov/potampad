@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/health"
+
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
@@ -135,13 +137,15 @@ type databaseMeasurements struct {
 }
 
 type monitoringMetrics struct {
-	store     *storage.Rooms
-	cfg       config.Database
-	endpoint  string
-	ready     func(context.Context) error
-	live      *presence.Service
-	db        *sql.DB
-	startedAt time.Time
+	diagnostic   *health.Service
+	overallReady float64
+	store        *storage.Rooms
+	cfg          config.Database
+	endpoint     string
+	ready        func(context.Context) error
+	live         *presence.Service
+	db           *sql.DB
+	startedAt    time.Time
 
 	http    [groupCount]httpObservations
 	traffic [networkCount]trafficObservations

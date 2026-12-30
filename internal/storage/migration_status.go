@@ -85,7 +85,7 @@ func migrationReport(sources []*goose.Source, applied map[int64]bool) MigrationR
 	report := MigrationReport{State: "up-to-date", Migrations: migrationStatuses(sources, applied)}
 	var appliedCount, knownCount int
 	for version, active := range applied {
-		if active && version > 0 {
+		if active && version != 0 {
 			report.CurrentVersion = max(report.CurrentVersion, version)
 			appliedCount++
 		}
@@ -161,7 +161,33 @@ func CheckArchiveRestoreReady(ctx context.Context, db *sql.DB, driver string) er
 	return nil
 }
 
+var errUnknownMigrations = errors.New("unknown active migrations")
+
 func CheckReady(ctx context.Context, db *sql.DB, driver string) error {
+	provider, err := migrationProvider(db, driver)
+	if err != nil {
+		return err
+	}
+	applied, err := readAppliedVersions(ctx, db, driver)
+	if err != nil {
+		return err
+	}
+	return migrationCompatibility(provider.ListSources(), applied)
+}
+
+func migrationCompatibility(sources []*goose.Source, applied map[int64]bool) error {
+	switch migrationReport(sources, applied).State {
+	case "up-to-date":
+		return nil
+	case "unknown-migrations":
+		return errUnknownMigrations
+	default:
+		return errMigrationRequired
+	}
+}
+
+// CheckArchiveCompactionReady preserves the offline compaction schema policy.
+func CheckArchiveCompactionReady(ctx context.Context, db *sql.DB, driver string) error {
 	statuses, err := MigrationStatuses(ctx, db, driver)
 	if err != nil {
 		return err

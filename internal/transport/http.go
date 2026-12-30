@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/AlekseyLobanov/potampad/internal/health"
 
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 
@@ -54,7 +57,21 @@ func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administ
 // NewManagedAppRouter returns the router and a context-owned metrics worker.
 // The caller starts the worker only once and cancels it at shutdown.
 func NewManagedAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, store *storage.Rooms, exports ...*storage.ClassroomExports) (*gin.Engine, func(context.Context)) {
-	router, metrics := buildRouter(cfg, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), db, exports...)
+	diagnostic := ready.Health
+	if diagnostic == nil {
+		diagnostic = health.New(ready, func() bool { return true })
+		diagnostic.MarkRunning()
+	}
+	diagnostic.Passive("classroom_exports", func() health.Check {
+		if administrator == nil || strings.TrimSpace(cfg.Admin.Token) == "" || len(exports) == 0 || exports[0] == nil {
+			return health.Check{Status: "disabled"}
+		}
+		if !exports[0].Ready() {
+			return health.Check{Status: "failed", Reason: "staging_unavailable"}
+		}
+		return health.Check{Status: "ok"}
+	})
+	router, metrics := buildRouter(cfg, diagnostic, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), db, exports...)
 	if metrics == nil {
 		return router, func(context.Context) {}
 	}
@@ -70,11 +87,11 @@ func poolStats(db Pinger) func() sql.DBStats {
 }
 
 func newRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, exports ...*storage.ClassroomExports) *gin.Engine {
-	router, _ := buildRouter(cfg, ready, stats, service, administrator, live, hub, logger, nil, exports...)
+	router, _ := buildRouter(cfg, nil, ready, stats, service, administrator, live, hub, logger, nil, exports...)
 	return router
 }
 
-func buildRouter(cfg config.Config, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, db *sql.DB, exports ...*storage.ClassroomExports) (*gin.Engine, *serviceMetrics) {
+func buildRouter(cfg config.Config, diagnostic *health.Service, ready func(context.Context) error, stats func() sql.DBStats, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, logger *zap.Logger, db *sql.DB, exports ...*storage.ClassroomExports) (*gin.Engine, *serviceMetrics) {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
@@ -88,20 +105,16 @@ func buildRouter(cfg config.Config, ready func(context.Context) error, stats fun
 		metrics = roomHandlers.metrics
 		if metrics != nil {
 			r.Use(metrics.extra.middleware)
+			metrics.extra.diagnostic = diagnostic
 		}
 	}
 	r.Use(recoverRequests(logger), validateDatasetPath)
 	// Do not install Gin's request logger: request paths and data can be private.
-	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{statusKey: "ok"}) })
-	r.GET("/readyz", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
-		defer cancel()
-		if err := ready(ctx); err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{statusKey: "unavailable"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{statusKey: "ready"})
+	r.GET("/healthz", func(c *gin.Context) {
+		c.Header("Cache-Control", noStore)
+		c.JSON(http.StatusOK, gin.H{statusKey: "ok"})
 	})
+	r.GET("/readyz", readinessHandler(cfg, diagnostic, ready))
 	var handlers map[route]gin.HandlerFunc
 	if roomHandlers != nil {
 		handlers = roomHandlers.handlers()
@@ -111,7 +124,7 @@ func buildRouter(cfg config.Config, ready func(context.Context) error, stats fun
 		}
 		if administrator != nil {
 			roomHandlers.administrator = administrator
-			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator, metricsConfig: cfg.Metrics}
+			adminHandlers := adminHTTP{roomHTTP: roomHandlers, admin: administrator, metricsConfig: cfg.Metrics, diagnostic: diagnostic}
 			maps.Copy(handlers, adminHandlers.handlers())
 			maps.Copy(handlers, adminHandlers.groupReviewHandlers())
 			management := &managementHTTP{adminHTTP: &adminHandlers, adminEnabled: func() bool { return strings.TrimSpace(cfg.Admin.Token) != "" }}
@@ -335,6 +348,7 @@ func plannedRoutes() []route {
 		{http.MethodGet, adminSessionPath},
 		{http.MethodDelete, adminSessionPath},
 		{http.MethodGet, adminMetricsPath},
+		{http.MethodGet, adminPath + "/health"},
 		{http.MethodGet, adminMetricsHistoryPath},
 		{http.MethodGet, "/api/v1/admin/settings"},
 		{http.MethodPatch, "/api/v1/admin/settings"},
@@ -344,3 +358,46 @@ func plannedRoutes() []route {
 		{http.MethodDelete, "/api/v1/admin/rooms/:id"},
 	}...)
 }
+
+func verboseRequested(raw string) bool {
+	values, err := url.ParseQuery(raw)
+	v := values["verbose"]
+	return err == nil && len(v) == 1 && (v[0] == "" || v[0] == "1" || v[0] == boolTrue)
+}
+
+func readinessHandler(cfg config.Config, diagnostic *health.Service, ready func(context.Context) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
+		defer cancel()
+		c.Header("Cache-Control", noStore)
+		if diagnostic != nil {
+			snapshot := diagnostic.Snapshot(ctx)
+			code, status := http.StatusOK, "ready"
+			if !snapshot.Ready {
+				code, status = http.StatusServiceUnavailable, "unavailable"
+			}
+			body := gin.H{statusKey: status}
+			if cfg.Server.ReadinessVerbose && verboseRequested(c.Request.URL.RawQuery) {
+				for key, check := range snapshot.Checks {
+					switch key {
+					case "lifecycle", "database", "migrations", "runtime_settings", "database_writable":
+						check.CheckedAt = nil
+						snapshot.Checks[key] = check
+					default:
+						delete(snapshot.Checks, key)
+					}
+				}
+				body["checks"] = snapshot.Checks
+			}
+			c.JSON(code, body)
+			return
+		}
+		if err := ready(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{statusKey: "unavailable"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{statusKey: "ready"})
+	}
+}
+
+const boolTrue = "true"

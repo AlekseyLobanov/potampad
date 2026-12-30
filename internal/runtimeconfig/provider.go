@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/internal/health"
+
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
@@ -40,6 +42,7 @@ type Snapshot struct {
 }
 
 type Provider struct {
+	Health    *health.Service
 	cfg       config.Config
 	repo      repository
 	logger    *zap.Logger
@@ -63,6 +66,8 @@ func (p *Provider) Protection() config.Protection {
 	return p.cfg.Protection
 }
 
+func (p *Provider) Loaded() bool { return p.current.Load() != nil }
+
 func (p *Provider) Current() Snapshot {
 	snapshot := p.current.Load()
 	if snapshot == nil {
@@ -85,11 +90,13 @@ func clone(in config.EditableSettings) config.EditableSettings {
 }
 
 func (p *Provider) Refresh(ctx context.Context, trigger string) (err error) {
+	parent := ctx
 	trigger = refreshTrigger(trigger)
 	started := time.Now()
 	applied := 0
 	locked := false
 	defer func() {
+		p.Health.Observe(parent, "runtime_refresh", err)
 		p.metrics.record(trigger, err == nil, applied, time.Since(started))
 		if locked {
 			<-p.refresh

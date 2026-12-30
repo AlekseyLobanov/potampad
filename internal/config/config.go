@@ -70,6 +70,7 @@ func (a Archive) validate() error {
 }
 
 type Server struct {
+	ReadinessVerbose  bool     `mapstructure:"readiness_verbose"`
 	Listen            string   `mapstructure:"listen"`
 	PublicURL         string   `mapstructure:"public_url"`
 	AllowInsecureHTTP bool     `mapstructure:"allow_insecure_http"`
@@ -472,6 +473,7 @@ func defaults() map[string]any {
 	values["code_execution.max_output_bytes"] = execution.MaxOutputBytes
 	values["code_execution.min_run_interval"] = execution.MinRunInterval
 	values["code_execution.max_concurrent_runs"] = execution.MaxConcurrentRuns
+	values["server.readiness_verbose"] = false
 	values["server.listen"] = "0.0.0.0:8080"
 	values["server.public_url"] = "http://localhost:8080"
 	values["server.allow_insecure_http"] = false

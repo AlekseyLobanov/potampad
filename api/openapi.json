@@ -2281,6 +2281,131 @@
         ]
       }
     },
+    "/api/v1/admin/health": {
+      "get": {
+        "operationId": "getAdminHealth",
+        "summary": "Read instance readiness and component health",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diagnosis delivered, including when unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "live",
+                    "ready",
+                    "checked_at",
+                    "checks"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "degraded",
+                        "unavailable"
+                      ]
+                    },
+                    "live": {
+                      "type": "boolean"
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "failed",
+                              "degraded",
+                              "disabled",
+                              "skipped",
+                              "unknown"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "starting",
+                              "draining",
+                              "database_unavailable",
+                              "timeout",
+                              "migrations_pending",
+                              "unknown_migrations",
+                              "migration_check_failed",
+                              "settings_unavailable",
+                              "database_read_only",
+                              "write_check_failed",
+                              "unsupported",
+                              "last_run_failed",
+                              "stale",
+                              "staging_unavailable"
+                            ]
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "last_success_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "consecutive_failures": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
     "/api/v1/admin/metrics": {
       "get": {
         "operationId": "getAdminMetrics",

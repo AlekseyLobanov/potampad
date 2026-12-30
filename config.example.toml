@@ -2,6 +2,7 @@
 context_tracking_enabled = false
 
 [server]
+readiness_verbose = false
 listen = "0.0.0.0:8080"
 # Use an HTTPS public origin outside localhost unless explicitly opting into HTTP.
 public_url = "http://localhost:8080"
