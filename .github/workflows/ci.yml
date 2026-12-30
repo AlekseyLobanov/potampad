@@ -24,10 +24,10 @@ jobs:
           --health-cmd "pg_isready -U potampad_test -d potampad_contract"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
       - name: Install golangci-lint
@@ -37,7 +37,7 @@ jobs:
           POTAMPAD_TEST_POSTGRES_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }} user=potampad_test password=local_test dbname=potampad_contract sslmode=disable
       - run: ./bin/potampad config validate --config config.example.toml
       - name: Send coverage to Coveralls
-        uses: coverallsapp/github-action@v2
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329
         with:
           file: coverage.out
           format: golang
