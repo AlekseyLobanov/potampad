@@ -95,19 +95,25 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           docker run --rm "$IMAGE@$DIGEST" version --json | python3 -c 'import json,os,sys; assert json.load(sys.stdin)=={"version":os.environ["VERSION"],"backend_commit":os.environ["BACKEND"],"frontend_commit":os.environ["FRONTEND"]}'
+      - name: Install pinned Trivy
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/trivy.tar.gz"
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o "$archive"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" --version
       - name: Vulnerability scan
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8
-        with:
-          image-ref: ghcr.io/alekseylobanov/potampad@${{ steps.build.outputs.digest }}
-          format: table
-          exit-code: '1'
-          severity: HIGH,CRITICAL
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          "$RUNNER_TEMP/trivy" image --format table --exit-code 1 --severity HIGH,CRITICAL "$IMAGE@$DIGEST"
       - name: Export SBOM
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8
-        with:
-          image-ref: ghcr.io/alekseylobanov/potampad@${{ steps.build.outputs.digest }}
-          format: cyclonedx
-          output: sbom.cdx.json
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          "$RUNNER_TEMP/trivy" image --format cyclonedx --output sbom.cdx.json "$IMAGE@$DIGEST"
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:
           subject-name: ghcr.io/alekseylobanov/potampad
