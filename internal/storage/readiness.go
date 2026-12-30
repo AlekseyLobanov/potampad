@@ -21,12 +21,12 @@ type Readiness struct {
 	db     *sql.DB
 	logger *zap.Logger
 
-	sources   []*goose.Source
-	sourceErr error
-	mu        sync.Mutex
-	last      time.Time
-	ready     bool
-	pending   bool
+	sources     []*goose.Source
+	sourceErr   error
+	mu          sync.Mutex
+	last        time.Time
+	reason      string
+	transitions logging.TransitionQueue
 }
 
 func NewReadiness(driver string, db *sql.DB, logger *zap.Logger) *Readiness {
@@ -42,37 +42,57 @@ func (r *Readiness) Check(ctx context.Context) error {
 	started := time.Now()
 	err := CheckReady(ctx, r.db, r.driver)
 	if !errors.Is(ctx.Err(), context.Canceled) {
-		r.observe(started, err)
+		r.observe(started, migrationReason(err))
 	}
 	return err
 }
 
-func (r *Readiness) observe(started time.Time, err error) {
+func migrationReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errMigrationRequired):
+		return "migrations_pending"
+	case errors.Is(err, errUnknownMigrations):
+		return "unknown_migrations"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "migration_check_failed"
+	}
+}
+
+func (r *Readiness) observe(started time.Time, reason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if started.Before(r.last) {
 		return
 	}
 
-	ready, pending := err == nil, errors.Is(err, errMigrationRequired)
-	changed := r.last.IsZero() || ready != r.ready || pending != r.pending
-	r.last, r.ready, r.pending = started, ready, pending
+	changed := r.last.IsZero() || reason != r.reason
+	r.last, r.reason = started, reason
 	if !changed {
 		return
 	}
-	switch {
-	case ready:
-		r.logger.Info("database ready")
-	case pending:
-		r.logger.Warn("database not ready", zap.String("reason", "migrations_pending"))
-	default:
-		r.logger.Warn("database not ready", logging.FailureFields(err)...)
-	}
+	r.transitions.Enqueue(func() {
+		if reason == "" {
+			r.logger.Info("database ready")
+		} else {
+			r.logger.Warn("database not ready", zap.String("reason", reason))
+		}
+	})
 }
 
-func (r *Readiness) Diagnose(ctx context.Context) health.StorageResult {
+func (r *Readiness) Diagnose(ctx context.Context) (result health.StorageResult) {
 	started := time.Now()
-	result := health.StorageResult{}
+	// The connection's later defer runs first, before any log is queued.
+	defer func(probeStarted time.Time) {
+		reason := result.Database.Reason
+		if result.Database.Status == "ok" {
+			reason = result.Migrations.Reason
+		}
+		r.observe(probeStarted, reason)
+	}(started)
 	conn, err := r.db.Conn(ctx)
 	if err == nil {
 		defer func() { _ = conn.Close() }()
@@ -81,7 +101,6 @@ func (r *Readiness) Diagnose(ctx context.Context) health.StorageResult {
 	}
 	result.Database = timedCheck(ctx, started, err, "database_unavailable")
 	if result.Database.Status != "ok" {
-		r.observe(started, errDatabase)
 		result.Migrations = health.Check{Status: "skipped", Reason: "database_unavailable"}
 		result.Writable = result.Migrations
 		return result
@@ -95,15 +114,7 @@ func (r *Readiness) Diagnose(ctx context.Context) health.StorageResult {
 			err = migrationCompatibility(r.sources, applied)
 		}
 	}
-	reason := "migration_check_failed"
-	if errors.Is(err, errMigrationRequired) {
-		reason = "migrations_pending"
-	}
-	if errors.Is(err, errUnknownMigrations) {
-		reason = "unknown_migrations"
-	}
-	result.Migrations = timedCheck(ctx, started, err, reason)
-	r.observe(started, err)
+	result.Migrations = timedCheck(ctx, started, err, migrationReason(err))
 	if r.driver == sqliteDriver {
 		result.Writable = health.Check{Status: "skipped", Reason: "unsupported"}
 	} else {

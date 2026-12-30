@@ -7,20 +7,20 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AlekseyLobanov/potampad/logging"
 	"go.uber.org/zap"
 )
 
 const (
-	maxPendingTransitions = 16
-	skippedStatus         = "skipped"
-	starting              = "starting"
-	disabled              = "disabled"
-	databaseUnavailable   = "database_unavailable"
-	draining              = "draining"
-	running               = "running"
-	failed                = "failed"
-	degraded              = "degraded"
-	probeBudget           = 1500 * time.Millisecond
+	skippedStatus       = "skipped"
+	starting            = "starting"
+	disabled            = "disabled"
+	databaseUnavailable = "database_unavailable"
+	draining            = "draining"
+	running             = "running"
+	failed              = "failed"
+	degraded            = "degraded"
+	probeBudget         = 1500 * time.Millisecond
 )
 
 type Check struct {
@@ -66,8 +66,7 @@ type readinessTransition struct {
 type Service struct {
 	logger        *zap.Logger
 	lastReadiness string
-	transitions   []readinessTransition
-	writing       bool
+	transitions   logging.TransitionQueue
 	observations  map[string]observation
 	passive       map[string]availability
 	mu            sync.Mutex
@@ -375,38 +374,14 @@ func (s *Service) observeReadiness() {
 		return
 	}
 	s.lastReadiness = state
-	// Under sustained log-sink blockage, retain the first queued transitions
-	// and the latest state instead of allocating an unbounded queue.
-	if len(s.transitions) == maxPendingTransitions {
-		s.transitions[len(s.transitions)-1] = event
-	} else {
-		s.transitions = append(s.transitions, event)
-	}
-	if !s.writing {
-		s.writing = true
-		go s.writeTransitions()
-	}
-}
-
-func (s *Service) writeTransitions() {
-	for {
-		s.mu.Lock()
-		if len(s.transitions) == 0 {
-			s.writing = false
-			s.mu.Unlock()
-			return
-		}
-		event := s.transitions[0]
-		s.transitions[0] = readinessTransition{}
-		s.transitions = s.transitions[1:]
-		s.mu.Unlock()
+	s.transitions.Enqueue(func() {
 		fields := []zap.Field{zap.Bool("ready", event.ready), zap.Strings("reasons", event.reasons), zap.Strings("failed_checks", event.checks)}
 		if event.ready || event.draining {
 			s.logger.Info("application readiness changed", fields...)
 		} else {
 			s.logger.Warn("application readiness changed", fields...)
 		}
-	}
+	})
 }
 
 func safeReason(reason string) string {

@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap/zapcore"
 
+	"github.com/AlekseyLobanov/potampad/logging"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -242,10 +243,7 @@ func awaitLogWriter(t *testing.T, s *Service) {
 	t.Helper()
 	until := time.Now().Add(time.Second)
 	for {
-		s.mu.Lock()
-		writing := s.writing
-		s.mu.Unlock()
-		if !writing {
+		if s.transitions.Pending() == 0 {
 			return
 		}
 		if time.Now().After(until) {
@@ -295,7 +293,7 @@ func TestBlockedLogSinkDoesNotBlockDrain(t *testing.T) {
 			t.Error("missing final drain transition", last)
 		}
 	}()
-	for i := range maxPendingTransitions + 5 {
+	for i := range logging.MaxPendingTransitions + 5 {
 		if i%2 == 0 {
 			result.Store(&bad)
 		} else {
@@ -309,10 +307,8 @@ func TestBlockedLogSinkDoesNotBlockDrain(t *testing.T) {
 		cancel()
 		s.observeReadiness()
 	}
-	s.mu.Lock()
-	queued := len(s.transitions)
-	s.mu.Unlock()
-	if queued > maxPendingTransitions || sink.count.Load() != 1 {
+	queued := s.transitions.Pending()
+	if queued > logging.MaxPendingTransitions+1 || sink.count.Load() != 1 {
 		t.Fatal("unbounded transition writer", queued)
 	}
 	done := make(chan struct{})

@@ -16,7 +16,12 @@ The log event `application readiness changed` records aggregate readiness,
 the failed check keys and safe reason codes when they change. Database readiness
 logs describe reachability and schema compatibility. A read-only PostgreSQL
 instance can have database readiness 1 with application readiness 0. Readiness
-transitions use a bounded log queue; a stalled log sink cannot delay draining.
+transitions use separate bounded log queues for database and application state.
+Each queue retains up to 16 waiting events and has at most one active writer,
+which exits when its queue empties. A slow sink can delay or coalesce log
+entries, while retaining the latest state. SQL connections are returned before
+database log events are queued. A stalled transition sink cannot delay the
+storage observation, cache update or drain. Logs may be lost at process exit.
 
 A startup failure can prevent the HTTP listener from serving requests. Check application logs if the connection fails. During shutdown, readiness fails while the listener is still serving probes. After shutdown the connection closes.
 
@@ -65,8 +70,41 @@ For example, a PostgreSQL connection timed out. The application cannot determine
 | database_read_only, write_check_failed | Check the PostgreSQL target and transaction mode. |
 | settings_unavailable | Check startup logs and runtime configuration validation. |
 
-Concurrent probes share the same storage check. Both successful and failed
-results can be reused for one second after completion. A probe does not write test records. On SQLite, `database_writable` reports `skipped` with reason `unsupported`. A successful PostgreSQL mode check does not guarantee free disk space or write permissions on every table.
+## Probe cost and timing
+
+Each running application instance has one in-memory storage observation shared
+by public readiness (short and verbose), admin health and the periodic metrics
+sampler. Successful and negative results have the same one-second TTL measured
+from completion. Concurrent requests after expiration wait for a single
+in-flight measurement. Canceling one request only stops that request's wait.
+The probe has a 1.5-second budget; HTTP waits for up to two seconds. An expired
+success is not returned as a fresh HTTP result. Lifecycle and loaded runtime
+settings are checked on each response.
+
+A complete check against an accessible migrated schema uses three SQL
+statements on SQLite (reachability, migration-table existence and migration
+ledger) and four on PostgreSQL (the same three plus
+`SHOW transaction_read_only`). Failures can terminate checks early; connection
+establishment and driver protocol operations are separate. No test records or
+healthcheck results are written to the application database. SQLite
+`database_writable` reports `skipped` with reason `unsupported`. A successful
+PostgreSQL mode check does not guarantee free disk space or write permissions
+on every table.
+
+While the database is unavailable, readiness returns 503 after the cached
+result expires and the next measurement fails. Liveness stays available.
+Existing administrator sessions can retrieve the failure report. With regular
+requests, detection and recovery can take up to the remaining TTL plus the
+time until the next request and its measurement budget. During quiet periods
+the metrics sampler runs every 30 seconds if enabled; its latest completed
+observation can therefore be older. Scrapes do not issue readiness SQL.
+
+For external probes, a few seconds between readiness requests is generally
+sufficient; choose the cadence and failure threshold for your deployment.
+Frequent requests reuse the storage observation but still consume HTTP and
+CPU resources. Restrict diagnostic routes to trusted monitoring/proxy
+networks where possible, especially with verbose enabled. Admin diagnostics
+require the existing authenticated session.
 
 ## Inspect background services
 
@@ -100,8 +138,23 @@ For example, an archive job can fail while users continue editing. The following
 }
 ```
 
+The optional observations are outcomes of normal background work, held in memory:
+
+| Check | Source |
+|---|---|
+| runtime_refresh | Runtime settings refresh, retaining the last accepted snapshot |
+| room_deadlines | Room expiration sweep |
+| history | History expiration sweep |
+| retention | Retention cleanup, including nested operations |
+| group_retention | Group retention sweep |
+| archive | Archive sweep when configured |
+| classroom_exports | Atomic staging lifecycle availability |
+
 Check the last successful run and the application logs. A stale result indicates that two scheduled intervals plus the operation
-time budget have elapsed without a completed update. Disabled jobs and jobs awaiting their first scheduled run can report `disabled` and `unknown` respectively. Counters reset on process restart. Each report describes one instance.
+time budget have elapsed without a completed update. Disabled jobs and jobs awaiting their first scheduled run can report `disabled` and `unknown` respectively. Counters and observations reset on process restart. Each report describes one instance.
+When built-in metrics history is enabled, it uses a bounded in-memory circular
+buffer; neither that history nor health observations are persisted in the
+application database.
 
 When metrics are enabled, compare `potampad_database_ready` with `potampad_ready`. The first reflects database reachability and schema compatibility. The second includes lifecycle and all required checks. Metrics reflect the latest completed storage observation, with current lifecycle
 and runtime settings. Scraping metrics does not force a new database probe.
@@ -113,7 +166,3 @@ instances before deploying a schema containing migrations they do not recognize.
 For rollback, review the supported migration downgrade and archive restore
 procedure before starting the older binary. The readiness check only reads
 migration history.
-
-The periodic metrics readiness sample runs every 30 seconds. HTTP and admin
-requests can refresh the shared observation sooner. The storage probe has a 1.5-second budget,
-and HTTP waits for up to two seconds.
