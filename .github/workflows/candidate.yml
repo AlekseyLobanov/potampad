@@ -40,10 +40,10 @@ jobs:
         id: source
         run: |
           set -eu
-          VERSION=$(cat VERSION)
-          FRONTEND=$(cat frontend.lock)
           BACKEND=$(git rev-parse HEAD)
           test "$BACKEND" = "$GITHUB_SHA"
+          VERSION=$(git show "$BACKEND:VERSION")
+          FRONTEND=$(git show "$BACKEND:frontend.lock")
           python3 - "$VERSION" "$FRONTEND" "$RC_NUMBER" <<'PY'
           import re,sys
           assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",sys.argv[1])
@@ -55,7 +55,7 @@ jobs:
           PY
           git clone --no-checkout https://github.com/AlekseyLobanov/potampad-frontend.git "$RUNNER_TEMP/frontend"
           git -C "$RUNNER_TEMP/frontend" checkout --detach "$FRONTEND"
-          sh scripts/image.sh release "$PWD" "$RUNNER_TEMP/frontend" --dry-run
+          POTAMPAD_EXPECTED_BACKEND_SHA="$BACKEND" POTAMPAD_EXPECTED_FRONTEND_SHA="$FRONTEND" sh scripts/image.sh release "$PWD" "$RUNNER_TEMP/frontend" --dry-run
           mkdir "$RUNNER_TEMP/backend-context" "$RUNNER_TEMP/frontend-context"
           git archive "$BACKEND" | tar -xf - -C "$RUNNER_TEMP/backend-context"
           git -C "$RUNNER_TEMP/frontend" archive "$FRONTEND" | tar -xf - -C "$RUNNER_TEMP/frontend-context"

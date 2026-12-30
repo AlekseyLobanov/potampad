@@ -21,11 +21,13 @@ revision() {
 }
 be=$(revision "$backend")
 fe=$(revision "$frontend")
+test "${POTAMPAD_EXPECTED_BACKEND_SHA:-$be}" = "$be" || { echo 'Unexpected backend SHA' >&2; exit 1; }
+test "${POTAMPAD_EXPECTED_FRONTEND_SHA:-$fe}" = "$fe" || { echo 'Unexpected frontend SHA' >&2; exit 1; }
 version=
 if [ "$mode" = release ]; then
-    lock=$(git -C "$backend" show HEAD:frontend.lock)
+    lock=$(git -C "$backend" show "$be:frontend.lock")
     test "$lock" = "$fe" || { echo 'Frontend checkout does not match frontend.lock' >&2; exit 1; }
-    version=$(git -C "$backend" show HEAD:VERSION)
+    version=$(git -C "$backend" show "$be:VERSION")
     case "$version" in *[!0-9.]*) exit 2 ;; esac
     printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 fi
