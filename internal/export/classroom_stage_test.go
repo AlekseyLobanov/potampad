@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClassroomStage(t *testing.T) {
@@ -320,4 +321,24 @@ func TestClassroomArtifactLifecycleValidation(t *testing.T) {
 	if err = artifact.Validate(t.Context()); !errors.Is(err, ErrArchiveStorage) || errors.Is(err, context.Canceled) {
 		t.Fatal("service stop confused with request cancellation", err)
 	}
+}
+
+func TestClassroomStageReadyWhileLifecycleLocked(t *testing.T) {
+	stage := NewClassroomStager(filepath.Join(t.TempDir(), "owned"))
+	if err := stage.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stage.Stop() }()
+	stage.mu.Lock()
+	result := make(chan bool, 1)
+	go func() { result <- stage.Ready() }()
+	select {
+	case ready := <-result:
+		if !ready {
+			t.Error("running staging must remain ready")
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Error("Ready blocked behind staging filesystem mutex")
+	}
+	stage.mu.Unlock()
 }

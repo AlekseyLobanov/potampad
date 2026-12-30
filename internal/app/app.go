@@ -74,7 +74,7 @@ func newRoomStore(cfg config.Config, logger *zap.Logger, db *sql.DB, hub *realti
 
 func newReadiness(cfg config.Config, logger *zap.Logger, db *sql.DB, runtime *runtimeconfig.Provider) *storage.Readiness {
 	r := storage.NewReadiness(cfg.Database.Driver, db, logger.Named("database"))
-	r.Health = health.New(r, runtime.Loaded)
+	r.Health = health.New(r, runtime.Loaded, logger)
 	r.Health.Register("runtime_refresh", staleIntervals*cfg.RuntimeConfig.RefreshInterval+cfg.RuntimeConfig.RefreshTimeout, true)
 	runtime.Health = r.Health
 	r.Health.Register("room_deadlines", staleIntervals*roomSweepInterval, true)

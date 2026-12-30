@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/export"
@@ -164,5 +165,14 @@ func classroomCSV(room ManagedRoom, entry export.PackRoom, now time.Time) []stri
 
 // Ready reports whether the shared staging lifecycle is currently running.
 func (s *ClassroomExports) Ready() bool {
-	return s != nil && s.rooms != nil && s.rooms.db != nil && s.stages != nil && s.stages.Ready()
+	flag := s.ReadyFlag()
+	return flag != nil && flag.Load()
+}
+
+// ReadyFlag exposes the stager lifecycle for read-only atomic observation.
+func (s *ClassroomExports) ReadyFlag() *atomic.Bool {
+	if s == nil || s.rooms == nil || s.rooms.db == nil || s.stages == nil {
+		return nil
+	}
+	return s.stages.ReadyFlag()
 }

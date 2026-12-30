@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -30,7 +31,7 @@ type ClassroomStager struct {
 	limit     int64
 	mu        sync.Mutex
 	active    *StagedClassroom
-	running   bool
+	running   atomic.Bool
 }
 
 func NewClassroomStager(directory string) *ClassroomStager {
@@ -41,10 +42,10 @@ func NewClassroomStager(directory string) *ClassroomStager {
 func (s *ClassroomStager) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active != nil && !s.running {
+	if s.active != nil && !s.running.Load() {
 		return ErrArchiveBusy
 	}
-	if s.running {
+	if s.running.Load() {
 		return nil
 	}
 	if err := os.MkdirAll(s.directory, archiveDirectoryMode); err != nil {
@@ -68,14 +69,14 @@ func (s *ClassroomStager) Start() error {
 			}
 		}
 	}
-	s.running = true
+	s.running.Store(true)
 	return nil
 }
 
 // Stop cancels and closes the owned artifact; Build observes cancellation on writes.
 func (s *ClassroomStager) Stop() error {
 	s.mu.Lock()
-	s.running = false
+	s.running.Store(false)
 	active := s.active
 	s.mu.Unlock()
 	if active != nil {
@@ -115,7 +116,7 @@ func (s *ClassroomStager) BuildContext(ctx context.Context, write func(context.C
 		return nil, ErrArchiveBusy
 	}
 	s.mu.Lock()
-	if !s.running {
+	if !s.running.Load() {
 		s.mu.Unlock()
 		<-s.gate
 		return nil, fmt.Errorf("archive stager stopped: %w", ErrArchiveStorage)
@@ -210,7 +211,11 @@ func (w *archiveLimitWriter) write(p []byte) (int, error) {
 }
 
 // Ready reports lifecycle readiness; a busy shared gate remains available.
-func (s *ClassroomStager) Ready() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.running }
+func (s *ClassroomStager) Ready() bool { return s.running.Load() }
+
+// ReadyFlag exposes the lifecycle state for lock-free observation. Only the
+// stager writes this flag. Consumers must use Load.
+func (s *ClassroomStager) ReadyFlag() *atomic.Bool { return &s.running }
 
 // Validate distinguishes a live request from an artifact canceled by service stop.
 func (a *StagedClassroom) Validate(ctx context.Context) error {

@@ -2,17 +2,25 @@ package health
 
 import (
 	"context"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 const (
-	skippedStatus = "skipped"
-	draining      = "draining"
-	running       = "running"
-	failed        = "failed"
-	degraded      = "degraded"
-	probeBudget   = 1500 * time.Millisecond
+	maxPendingTransitions = 16
+	skippedStatus         = "skipped"
+	starting              = "starting"
+	disabled              = "disabled"
+	databaseUnavailable   = "database_unavailable"
+	draining              = "draining"
+	running               = "running"
+	failed                = "failed"
+	degraded              = "degraded"
+	probeBudget           = 1500 * time.Millisecond
 )
 
 type Check struct {
@@ -42,22 +50,39 @@ type observation struct {
 	staleAfter time.Duration
 	since      time.Time
 }
-type Service struct {
-	observations map[string]observation
-	passive      map[string]func() Check
-	mu           sync.Mutex
-	probe        Probe
-	drained      chan struct{}
-	cancel       context.CancelFunc
-	lifecycle    string
-	loaded       func() bool
-	cached       StorageResult
-	completed    time.Time
-	flight       chan struct{}
+type availability struct {
+	enabled bool
+	ready   *atomic.Bool
+	reason  string
 }
 
-func New(probe Probe, loaded func() bool) *Service {
-	return &Service{probe: probe, loaded: loaded, drained: make(chan struct{}), lifecycle: "starting", observations: make(map[string]observation), passive: make(map[string]func() Check)}
+type readinessTransition struct {
+	ready    bool
+	draining bool
+	reasons  []string
+	checks   []string
+}
+
+type Service struct {
+	logger        *zap.Logger
+	lastReadiness string
+	transitions   []readinessTransition
+	writing       bool
+	observations  map[string]observation
+	passive       map[string]availability
+	mu            sync.Mutex
+	probe         Probe
+	drained       chan struct{}
+	cancel        context.CancelFunc
+	lifecycle     string
+	loaded        func() bool
+	cached        StorageResult
+	completed     time.Time
+	flight        chan struct{}
+}
+
+func New(probe Probe, loaded func() bool, logger *zap.Logger) *Service {
+	return &Service{probe: probe, loaded: loaded, logger: logger.Named("health"), drained: make(chan struct{}), lifecycle: starting, observations: make(map[string]observation), passive: make(map[string]availability)}
 }
 
 func (s *Service) MarkRunning() {
@@ -65,8 +90,7 @@ func (s *Service) MarkRunning() {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.lifecycle == "starting" {
+	if s.lifecycle == starting {
 		s.lifecycle = running
 		now := time.Now()
 		for key, entry := range s.observations {
@@ -76,6 +100,8 @@ func (s *Service) MarkRunning() {
 			}
 		}
 	}
+	s.mu.Unlock()
+	s.observeReadiness()
 }
 
 func (s *Service) BeginDrain() {
@@ -83,8 +109,8 @@ func (s *Service) BeginDrain() {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.lifecycle == draining {
+		s.mu.Unlock()
 		return
 	}
 	s.lifecycle = draining
@@ -92,13 +118,14 @@ func (s *Service) BeginDrain() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	s.mu.Unlock()
+	s.observeReadiness()
 }
 
 func (s *Service) measure(ctx context.Context, cancel context.CancelFunc) {
 	defer cancel()
 	result := s.probe.Diagnose(ctx)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.lifecycle != draining {
 		s.cached = result
 		s.completed = time.Now()
@@ -106,6 +133,8 @@ func (s *Service) measure(ctx context.Context, cancel context.CancelFunc) {
 	close(s.flight)
 	s.flight = nil
 	s.cancel = nil
+	s.mu.Unlock()
+	s.observeReadiness()
 }
 
 // startProbe is called with mu held. The lifecycle owns this operation;
@@ -121,7 +150,7 @@ func (s *Service) storage(ctx context.Context) StorageResult {
 	s.mu.Lock()
 	if s.lifecycle == draining {
 		s.mu.Unlock()
-		return skipped(draining)
+		return drainingStorage()
 	}
 	if !s.completed.IsZero() && time.Since(s.completed) < time.Second {
 		result := s.cached
@@ -139,58 +168,49 @@ func (s *Service) storage(ctx context.Context) StorageResult {
 		defer s.mu.Unlock()
 		return s.cached
 	case <-s.drained:
-		return skipped(draining)
+		return drainingStorage()
 	case <-ctx.Done():
-		return StorageResult{Check{Status: failed, Reason: "timeout"}, Check{Status: skippedStatus, Reason: "database_unavailable"}, Check{Status: skippedStatus, Reason: "database_unavailable"}}
+		return StorageResult{Check{Status: failed, Reason: "timeout"}, Check{Status: skippedStatus, Reason: databaseUnavailable}, Check{Status: skippedStatus, Reason: databaseUnavailable}}
 	}
 }
 
-func skipped(reason string) StorageResult {
-	c := Check{Status: skippedStatus, Reason: reason}
+func drainingStorage() StorageResult {
+	c := Check{Status: skippedStatus, Reason: draining}
 	return StorageResult{c, c, c}
 }
 
+// Readiness evaluates only required checks. Optional components cannot delay
+// public readiness or the background metrics collector.
+func (s *Service) Readiness(ctx context.Context) Snapshot {
+	return s.snapshot(ctx, false)
+}
+
 func (s *Service) Snapshot(ctx context.Context) Snapshot {
+	return s.snapshot(ctx, true)
+}
+
+func (s *Service) snapshot(ctx context.Context, optional bool) Snapshot {
 	result := s.storage(ctx)
+	loaded := s.loaded()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lifecycle := Check{Status: "ok"}
-	if s.lifecycle != running {
-		lifecycle = Check{Status: failed, Reason: s.lifecycle}
-	}
 	if s.lifecycle == draining {
-		result = skipped(draining)
+		result = drainingStorage()
 	}
-	settings := Check{Status: "ok"}
-	if !s.loaded() {
-		settings = Check{Status: failed, Reason: "settings_unavailable"}
-	}
-	ready := lifecycle.Status == "ok" && settings.Status == "ok" && result.Database.Status == "ok" && result.Migrations.Status == "ok" && writable(result.Writable)
+	checks, ready := requiredChecks(result, s.lifecycle, loaded)
 	status := "unavailable"
 	if ready {
 		status = "ok"
 	}
-	checks := map[string]Check{"lifecycle": lifecycle, "runtime_settings": settings, "database": result.Database, "migrations": result.Migrations, "database_writable": result.Writable}
 	now := time.Now().UTC()
-	for key, entry := range s.observations {
-		c := entry.check
-		since := entry.since
-		if c.CheckedAt != nil {
-			since = *c.CheckedAt
-		}
-		if c.Status != "disabled" && now.Sub(since) > entry.staleAfter {
-			c.Status = degraded
-			c.Reason = "stale"
-		}
-		checks[key] = c
-	}
-	for key, check := range s.passive {
-		checks[key] = check()
-	}
-	if ready {
-		for _, c := range checks {
-			if c.Status == failed || c.Status == degraded {
-				status = degraded
+	if optional {
+		s.appendOptional(checks, now)
+		if ready {
+			for _, c := range checks {
+				if c.Status == failed || c.Status == degraded {
+					status = degraded
+					break
+				}
 			}
 		}
 	}
@@ -198,6 +218,45 @@ func (s *Service) Snapshot(ctx context.Context) Snapshot {
 		checks[key] = cloneCheck(check)
 	}
 	return Snapshot{Status: status, Live: true, Ready: ready, CheckedAt: now, Checks: checks}
+}
+
+// appendOptional is called with mu held and performs only in-memory reads.
+func (s *Service) appendOptional(checks map[string]Check, now time.Time) {
+	for key, entry := range s.observations {
+		c := entry.check
+		since := entry.since
+		if c.CheckedAt != nil {
+			since = *c.CheckedAt
+		}
+		if c.Status != disabled && now.Sub(since) > entry.staleAfter {
+			c.Status = degraded
+			c.Reason = "stale"
+		}
+		checks[key] = c
+	}
+	for key, state := range s.passive {
+		c := Check{Status: disabled}
+		if state.enabled {
+			c = Check{Status: failed, Reason: state.reason}
+			if state.ready != nil && state.ready.Load() {
+				c = Check{Status: "ok"}
+			}
+		}
+		checks[key] = c
+	}
+}
+
+func requiredChecks(result StorageResult, lifecycle string, loaded bool) (map[string]Check, bool) {
+	life := Check{Status: "ok"}
+	if lifecycle != running {
+		life = Check{Status: failed, Reason: lifecycle}
+	}
+	settings := Check{Status: "ok"}
+	if !loaded {
+		settings = Check{Status: failed, Reason: "settings_unavailable"}
+	}
+	ready := life.Status == "ok" && settings.Status == "ok" && result.Database.Status == "ok" && result.Migrations.Status == "ok" && writable(result.Writable)
+	return map[string]Check{"lifecycle": life, "runtime_settings": settings, "database": result.Database, "migrations": result.Migrations, "database_writable": result.Writable}, ready
 }
 
 func (s *Service) Register(key string, interval time.Duration, enabled bool) {
@@ -213,10 +272,12 @@ func (s *Service) Register(key string, interval time.Duration, enabled bool) {
 	s.observations[key] = observation{check: c, staleAfter: interval, since: time.Now()}
 }
 
-func (s *Service) Passive(key string, check func() Check) {
+// Passive registers an optional atomic lifecycle observation. The producer
+// owns updates to the flag. Snapshot only reads it and never calls producers.
+func (s *Service) Passive(key string, enabled bool, ready *atomic.Bool, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.passive[key] = check
+	s.passive[key] = availability{enabled: enabled, ready: ready, reason: reason}
 }
 
 func (s *Service) Observe(ctx context.Context, key string, err error) {
@@ -247,10 +308,11 @@ func (s *Service) Observe(ctx context.Context, key string, err error) {
 // CurrentReadiness projects the most recent completed storage measurement without
 // starting SQL. Lifecycle and loaded settings are always evaluated at read time.
 func (s *Service) CurrentReadiness() (database, ready bool) {
+	loaded := s.loaded()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	database = s.cached.Database.Status == "ok" && s.cached.Migrations.Status == "ok"
-	ready = database && s.lifecycle == running && s.loaded() && writable(s.cached.Writable)
+	ready = database && s.lifecycle == running && loaded && writable(s.cached.Writable)
 	return database, ready
 }
 
@@ -272,4 +334,86 @@ func cloneCheck(c Check) Check {
 		c.DurationMS = &v
 	}
 	return c
+}
+
+// observeReadiness records actual completed measurements and lifecycle
+// transitions, independently of any HTTP caller's cancellation. At most one
+// writer can be active; a slow log sink cannot block health or draining.
+func (s *Service) observeReadiness() {
+	loaded := s.loaded()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.completed.IsZero() && s.lifecycle != draining {
+		return
+	}
+	result, life := s.cached, s.lifecycle
+	if life == draining {
+		result = drainingStorage()
+	}
+	checks, ready := requiredChecks(result, life, loaded)
+	keys := []string{"lifecycle", "database", "migrations", "runtime_settings", "database_writable"}
+	event := readinessTransition{ready: ready, draining: life == draining, reasons: make([]string, 0, len(keys)), checks: make([]string, 0, len(keys))}
+	states := make([]string, 0, len(keys))
+	for _, key := range keys {
+		c := checks[key]
+		if c.Status == failed {
+			reason := safeReason(c.Reason)
+			event.reasons = append(event.reasons, reason)
+			event.checks = append(event.checks, key)
+			states = append(states, key+"/"+reason)
+		}
+	}
+	if !ready && len(event.reasons) == 0 {
+		event.reasons = append(event.reasons, "check_failed")
+		states = append(states, "check_failed")
+	}
+	state := strings.Join(states, ",")
+	if ready {
+		state = "ready"
+	}
+	if s.lastReadiness == state {
+		return
+	}
+	s.lastReadiness = state
+	// Under sustained log-sink blockage, retain the first queued transitions
+	// and the latest state instead of allocating an unbounded queue.
+	if len(s.transitions) == maxPendingTransitions {
+		s.transitions[len(s.transitions)-1] = event
+	} else {
+		s.transitions = append(s.transitions, event)
+	}
+	if !s.writing {
+		s.writing = true
+		go s.writeTransitions()
+	}
+}
+
+func (s *Service) writeTransitions() {
+	for {
+		s.mu.Lock()
+		if len(s.transitions) == 0 {
+			s.writing = false
+			s.mu.Unlock()
+			return
+		}
+		event := s.transitions[0]
+		s.transitions[0] = readinessTransition{}
+		s.transitions = s.transitions[1:]
+		s.mu.Unlock()
+		fields := []zap.Field{zap.Bool("ready", event.ready), zap.Strings("reasons", event.reasons), zap.Strings("failed_checks", event.checks)}
+		if event.ready || event.draining {
+			s.logger.Info("application readiness changed", fields...)
+		} else {
+			s.logger.Warn("application readiness changed", fields...)
+		}
+	}
+}
+
+func safeReason(reason string) string {
+	switch reason {
+	case starting, draining, databaseUnavailable, "timeout", "migrations_pending", "unknown_migrations", "migration_check_failed", "settings_unavailable", "database_read_only", "write_check_failed":
+		return reason
+	default:
+		return "check_failed"
+	}
 }

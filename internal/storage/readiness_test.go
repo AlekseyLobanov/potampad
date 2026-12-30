@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/health"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -90,15 +91,36 @@ func TestReadinessReadOnlyPostgres(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "SET default_transaction_read_only=on"); err != nil {
 		t.Fatal(err)
 	}
-	ready := NewReadiness("postgres", db, zap.NewNop())
-	if got := ready.Diagnose(t.Context()); got.Database.Status != "ok" || got.Migrations.Status != "ok" || got.Writable.Reason != "database_read_only" {
+	core, logs := observer.New(zap.DebugLevel)
+	logger := zap.New(core)
+	ready := NewReadiness("postgres", db, logger)
+	service := health.New(ready, func() bool { return true }, logger)
+	defer service.BeginDrain()
+	service.MarkRunning()
+	if got := service.Readiness(t.Context()); got.Ready || got.Checks["database"].Status != "ok" || got.Checks["migrations"].Status != "ok" || got.Checks["database_writable"].Reason != "database_read_only" {
 		t.Fatal(got)
 	}
 	if _, err := db.ExecContext(t.Context(), "SET default_transaction_read_only=off"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ready.Diagnose(t.Context()); got.Writable.Status != "ok" {
-		t.Fatal(got)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := service.Readiness(t.Context())
+		if got.Ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	deadline = time.Now().Add(time.Second)
+	for logs.FilterMessage("application readiness changed").Len() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	transitions := logs.FilterMessage("application readiness changed").All()
+	if len(transitions) != 2 || transitions[0].ContextMap()["ready"] != false || transitions[1].ContextMap()["ready"] != true || logs.FilterMessage("database ready").Len() != 1 {
+		t.Fatal(transitions)
 	}
 }
 

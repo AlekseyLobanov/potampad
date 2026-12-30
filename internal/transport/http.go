@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/health"
@@ -59,18 +60,15 @@ func NewAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administ
 func NewManagedAppRouter(cfg config.Config, db *sql.DB, service *room.Service, administrator *admin.Service, live *presence.Service, hub *realtime.Hub, ready *storage.Readiness, logger *zap.Logger, store *storage.Rooms, exports ...*storage.ClassroomExports) (*gin.Engine, func(context.Context)) {
 	diagnostic := ready.Health
 	if diagnostic == nil {
-		diagnostic = health.New(ready, func() bool { return true })
+		diagnostic = health.New(ready, func() bool { return true }, logger)
 		diagnostic.MarkRunning()
 	}
-	diagnostic.Passive("classroom_exports", func() health.Check {
-		if administrator == nil || strings.TrimSpace(cfg.Admin.Token) == "" || len(exports) == 0 || exports[0] == nil {
-			return health.Check{Status: "disabled"}
-		}
-		if !exports[0].Ready() {
-			return health.Check{Status: "failed", Reason: "staging_unavailable"}
-		}
-		return health.Check{Status: "ok"}
-	})
+	enabled := administrator != nil && strings.TrimSpace(cfg.Admin.Token) != "" && len(exports) > 0 && exports[0] != nil
+	var staging *atomic.Bool
+	if enabled {
+		staging = exports[0].ReadyFlag()
+	}
+	diagnostic.Passive("classroom_exports", enabled, staging, "staging_unavailable")
 	router, metrics := buildRouter(cfg, diagnostic, ready.Check, db.Stats, service, administrator, live, hub, logger.Named("transport"), db, exports...)
 	if metrics == nil {
 		return router, func(context.Context) {}
@@ -371,7 +369,7 @@ func readinessHandler(cfg config.Config, diagnostic *health.Service, ready func(
 		defer cancel()
 		c.Header("Cache-Control", noStore)
 		if diagnostic != nil {
-			snapshot := diagnostic.Snapshot(ctx)
+			snapshot := diagnostic.Readiness(ctx)
 			code, status := http.StatusOK, "ready"
 			if !snapshot.Ready {
 				code, status = http.StatusServiceUnavailable, "unavailable"

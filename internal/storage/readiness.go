@@ -120,9 +120,10 @@ func (r *Readiness) Diagnose(ctx context.Context) health.StorageResult {
 }
 
 func timedCheck(ctx context.Context, start time.Time, err error, reason string) health.Check {
-	now := time.Now().UTC()
-	ms := now.Sub(start).Milliseconds()
-	c := health.Check{Status: "ok", DurationMS: &ms, CheckedAt: &now}
+	now := time.Now()
+	ms := max(0, now.Sub(start).Milliseconds())
+	checkedAt := now.UTC()
+	c := health.Check{Status: "ok", DurationMS: &ms, CheckedAt: &checkedAt}
 	if err != nil {
 		c.Status = "failed"
 		c.Reason = reason

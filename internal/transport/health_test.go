@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AlekseyLobanov/potampad/internal/admin"
 	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/AlekseyLobanov/potampad/internal/health"
 )
@@ -110,7 +112,7 @@ func TestHealthStagingAndMetrics(t *testing.T) {
 	}
 	administrator := admin.NewService(admin.Config{Token: cfg.Admin.Token, ResolveSettings: cfg.ResolveSettings}, repo)
 	ready := storage.NewReadiness(cfg.Database.Driver, db, zap.NewNop())
-	ready.Health = health.New(ready, func() bool { return true })
+	ready.Health = health.New(ready, func() bool { return true }, zap.NewNop())
 	ready.Health.MarkRunning()
 	stage := export.NewClassroomStager(filepath.Join(t.TempDir(), "stage"))
 	exports := storage.NewClassroomExports(repo, stage)
@@ -169,5 +171,21 @@ func TestHealthAdminAuthentication(t *testing.T) {
 	disabled := roomRouterForDatabase(t, cfg, db, true)
 	if w := browserCall(disabled, http.MethodGet, path, "", cookie); w.Code == 200 {
 		t.Fatal(w.Code, w.Body)
+	}
+}
+
+func TestApplicationReadinessLogged(t *testing.T) {
+	cfg, db := roomTestDatabase(t)
+	core, events := observer.New(zap.InfoLevel)
+	router := roomRouterForDatabase(t, cfg, db, true, zap.New(core))
+	if w := browserCall(router, http.MethodGet, "/readyz", "", nil); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	deadline := time.Now().Add(time.Second)
+	for events.FilterMessage("application readiness changed").Len() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if events.FilterMessage("application readiness changed").Len() != 1 {
+		t.Fatal("application readiness transition missing")
 	}
 }

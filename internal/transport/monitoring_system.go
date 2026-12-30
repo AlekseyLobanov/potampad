@@ -91,7 +91,7 @@ func (m *monitoringMetrics) measureReadiness(ctx context.Context) {
 	defer cancel()
 	var ready, overall float64
 	if m.diagnostic != nil {
-		snapshot := m.diagnostic.Snapshot(ctx)
+		snapshot := m.diagnostic.Readiness(ctx)
 		if snapshot.Ready {
 			overall = 1
 		}

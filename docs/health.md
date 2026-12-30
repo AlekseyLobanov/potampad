@@ -8,7 +8,15 @@ Use `GET /healthz` to check whether the HTTP process responds. Use `GET /readyz`
 | GET /readyz | 200 | `{"status":"ready"}` |
 | GET /readyz | 503 | `{"status":"unavailable"}` |
 
-All diagnostic responses use `Cache-Control: no-store`.
+All diagnostic responses use `Cache-Control: no-store`. Public readiness evaluates
+required checks only. Optional component observations use in-memory state,
+including the export staging lifecycle, without waiting for artifact creation.
+
+The log event `application readiness changed` records aggregate readiness,
+the failed check keys and safe reason codes when they change. Database readiness
+logs describe reachability and schema compatibility. A read-only PostgreSQL
+instance can have database readiness 1 with application readiness 0. Readiness
+transitions use a bounded log queue; a stalled log sink cannot delay draining.
 
 A startup failure can prevent the HTTP listener from serving requests. Check application logs if the connection fails. During shutdown, readiness fails while the listener is still serving probes. After shutdown the connection closes.
 
@@ -62,7 +70,11 @@ results can be reused for one second after completion. A probe does not write te
 
 ## Inspect background services
 
-Sign in as an administrator and open the information panel. The panel reads `GET /api/v1/admin/health` using the existing session. It works with Prometheus disabled. HTTP 200 on this route means the report was delivered. Read the report for the instance state.
+Sign in as an administrator and open the information panel. The panel reads `GET /api/v1/admin/health` using the existing session. It works with Prometheus disabled. The information panel refreshes health
+independently of metrics and history requests. Health requests have a five-second
+timeout; metrics and history requests each have a ten-second timeout. The last
+health report is marked stale when its age exceeds the selected refresh interval
+plus five seconds, including while automatic refresh is paused. HTTP 200 on this route means the report was delivered. Read the report for the instance state.
 
 - **ok** means required checks passed and no optional issue has been observed.
 - **degraded** means the instance can serve traffic while a secondary function needs attention.
