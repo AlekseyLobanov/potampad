@@ -69,6 +69,7 @@ func TestGroupReviewHTTP(t *testing.T) {
 	call("DELETE", base+"/review-links/"+link.ID, "", "", admin, true, 200)
 	call("GET", path+"/overview", "", "", cookie, true, 401)
 	call("DELETE", path+"/session", "", "", cookie, true, 200)
+	assertLongReviewHTTP(t, call, base, admin)
 }
 
 func assertPagedReviewHTTP(t *testing.T, call managementCaller, base, path, roomID string, admin, cookie *http.Cookie) {
@@ -95,4 +96,33 @@ func assertPagedReviewHTTP(t *testing.T, call managementCaller, base, path, room
 	if err := json.Unmarshal(roomResponse.Body.Bytes(), &detail); err != nil || detail.Metrics == nil || detail.Metrics.ID != roomID || detail.ServerNow.Before(detail.AsOf) {
 		t.Fatalf("room metrics: %+v %v", detail, err)
 	}
+}
+
+func assertLongReviewHTTP(t *testing.T, call managementCaller, base string, admin *http.Cookie) {
+	t.Helper()
+	expiry := time.Now().UTC().Add(29 * 24 * time.Hour)
+	request := `{"label":"month","expires_at":"` + expiry.Format(time.RFC3339Nano) + `"}`
+	issued := call("POST", base+"/review-links", request, "", admin, true, 201)
+	var link struct {
+		ID        string
+		URL       string
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(issued.Body.Bytes(), &link); err != nil || link.ExpiresAt.Sub(expiry).Abs() > time.Microsecond {
+		t.Fatalf("long link expiry: %v", err)
+	}
+	_, key, ok := strings.Cut(link.URL, "#key=")
+	if !ok {
+		t.Fatal("missing long link fragment")
+	}
+	path := "/api/v1/group-review/" + link.ID
+	response := call("POST", path+"/session", `{"key":"`+key+`"}`, "", nil, true, 200)
+	cookie := responseCookie(t, response)
+	if remaining := time.Until(cookie.Expires); remaining < 23*time.Hour || remaining > 24*time.Hour {
+		t.Fatalf("long link cookie duration: %v", remaining)
+	}
+	call("GET", path+"/overview", "", "", cookie, true, 200)
+	call("DELETE", base+"/review-links/"+link.ID, "", "", admin, true, 200)
+	call("GET", path+"/overview", "", "", cookie, true, 401)
+	call("POST", path+"/session", `{"key":"`+key+`"}`, "", nil, true, 401)
 }

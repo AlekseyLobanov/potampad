@@ -198,6 +198,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service, classroom ...
 		response := gin.H{
 			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": service != nil && len(classroom) > 0 && classroom[0] != nil && classroom[0](), "room_operations_available": service != nil,
 			"runtime_profiles":        runtimes.Catalog(),
+			"group_review_max_ttl_ms": storage.MaxGroupReviewTTL.Milliseconds(),
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
 		}
 		if suggestedAlias != "" {

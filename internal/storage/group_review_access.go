@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	defaultGroupReviewTTL = 4 * time.Hour
-	maxGroupReviewTTL     = 24 * time.Hour
+	defaultGroupReviewTTL    = 4 * time.Hour
+	MaxGroupReviewTTL        = 30 * 24 * time.Hour
+	maxGroupReviewSessionTTL = 24 * time.Hour
 )
 
 type GroupReviewLinkInput struct {
@@ -54,7 +55,7 @@ func (s *Rooms) CreateGroupReviewLink(ctx context.Context, groupID string, input
 	if input.ExpiresAt != nil {
 		expiry = input.ExpiresAt.UTC().Truncate(time.Microsecond)
 	}
-	if input.Label == "" || len(input.Label) > 200 || !expiry.After(now) || expiry.After(now.Add(maxGroupReviewTTL)) {
+	if input.Label == "" || len(input.Label) > 200 || !expiry.After(now) || expiry.After(now.Add(MaxGroupReviewTTL)) {
 		return GroupReviewLink{}, "", collaboration.ErrInvalidRequest
 	}
 	tx, err := s.beginWrite(ctx)
@@ -182,6 +183,9 @@ func (s *Rooms) ExchangeGroupReviewLink(ctx context.Context, linkID, secret stri
 		return GroupReviewSession{}, "", access.ErrSessionRequired
 	}
 	session.ID, session.LinkID, session.ExpiresAt = newUUID(now), linkID, expiry.Time
+	if maximum := now.Add(maxGroupReviewSessionTTL); maximum.Before(session.ExpiresAt) {
+		session.ExpiresAt = maximum
+	}
 	if groupExpiry != nil && groupExpiry.Before(session.ExpiresAt) {
 		session.ExpiresAt = groupExpiry.Time
 	}
