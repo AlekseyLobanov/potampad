@@ -46,3 +46,10 @@ limits are not. Resolving overrides copies execution policy before modification,
 so new defaults cannot change existing snapshots or inherited configuration.
 Routes and classroom capability are published with their implementations, not
 with this storage foundation.
+
+## Subsequent changes
+
+For the implemented protocol 3 behavior, follow
+[runtime and dataset identity](0017-immutable-runtime-and-datasets.md),
+[durable operations](0018-durable-classroom-operations.md) and the
+[classroom API](../../api/classroom.md).

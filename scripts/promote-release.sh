@@ -82,11 +82,16 @@ if [ "$mode" = verify ]; then exit 0; fi
 tag="v$VERSION"
 assets='digest.txt potampad-linux-amd64'
 python3 - "$work" <<'PY'
-import os,sys,json
+import os,sys,json,re
 from pathlib import Path
 e=os.environ; directory=Path(sys.argv[1])
 candidate=json.loads((directory/"candidate.json").read_text())
-(directory/"release-notes.md").write_text(e["RELEASE_NOTES"]+"\n\n## Migration\n\n"+e["MIGRATION_NOTES"]+"\n\n## Rollback\n\n"+e["ROLLBACK_NOTES"]+"\n\nImage: `"+candidate["image"]+"@"+candidate["digest"]+"`\n\n[Docker Compose](https://github.com/AlekseyLobanov/potampad/blob/v"+e["VERSION"]+"/compose.yaml) (recommended deployment).\n")
+fields={key:e[key] for key in ("RELEASE_NOTES","MIGRATION_NOTES","ROLLBACK_NOTES","VERSION","BACKEND","FRONTEND")}
+fields.update(IMAGE=candidate["image"],DIGEST=candidate["digest"],
+              RUN_ID=str(candidate["workflow_run"]),ATTEMPT=str(candidate["workflow_attempt"]))
+template=Path("scripts/next-release.md.tmpl").read_text()
+notes=re.sub(r"\{\{([A-Z_]+)\}\}",lambda match:fields[match[1]],template)
+(directory/"release-notes.md").write_text(notes.rstrip("\n")+"\n")
 (directory/"digest.txt").write_text(candidate["digest"]+"\n")
 PY
 git ls-remote --tags "https://github.com/$REPO.git" "refs/tags/$tag" > "$work/git-tag"

@@ -1,0 +1,39 @@
+{{RELEASE_NOTES}}
+
+## Install on Linux/amd64
+
+The image includes the Go server, web editor and database migrator.
+For a new installation, download [compose.yaml](https://raw.githubusercontent.com/AlekseyLobanov/potampad/v{{VERSION}}/compose.yaml)
+into an empty directory and save this line in `.env` beside it.
+
+```dotenv
+POTAMPAD_IMAGE={{IMAGE}}@{{DIGEST}}
+```
+
+```sh
+docker compose pull
+docker compose up --no-build -d --wait
+docker compose ps -a
+```
+
+Open [localhost:8080](http://localhost:8080). The default setup uses SQLite
+and listens on loopback. See [deployment](https://github.com/AlekseyLobanov/potampad/blob/v{{VERSION}}/docs/deploy/README.md)
+before inviting remote users. A standalone `potampad-linux-amd64` executable
+with the same editor is also attached.
+
+## Migration
+
+{{MIGRATION_NOTES}}
+
+## Rollback
+
+{{ROLLBACK_NOTES}}
+
+[Upgrade and restore](https://github.com/AlekseyLobanov/potampad/blob/v{{VERSION}}/docs/deploy/upgrade.md)
+
+## Build and provenance
+
+[Server source](https://github.com/AlekseyLobanov/potampad/tree/{{BACKEND}}) · [Editor source](https://github.com/AlekseyLobanov/potampad-frontend/tree/{{FRONTEND}}) · [Candidate build and SBOM](https://github.com/AlekseyLobanov/potampad/actions/runs/{{RUN_ID}}/attempts/{{ATTEMPT}}) · [Verify the release](https://github.com/AlekseyLobanov/potampad/blob/v{{VERSION}}/docs/deploy/verification.md)
+
+The attached `digest.txt` identifies the image index. The candidate build
+provides the CycloneDX SBOM while workflow artifacts are retained.

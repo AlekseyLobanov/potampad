@@ -7,6 +7,9 @@ connections. Set `database.postgres_max_connections` to fit the server budget
 while leaving capacity for backups and monitoring. Keep the SQLite database and its WAL
 and SHM files on the same local filesystem.
 
+For a ready-made image, start with [Docker Compose](deploy/README.md).
+The commands below assume the executable is on your PATH.
+
 ## Configure and start
 
 Create a deployment TOML file using [config.example.toml](../config.example.toml)
@@ -14,7 +17,7 @@ as a reference. Use secret files or environment variables for the PostgreSQL
 DSN and administrator token. Give the running service access to these files
 and restrict access to the backups.
 
-Run migrations as a separate step before starting the server:
+Run migrations as a separate step before starting the server.
 
 ```sh
 potampad config validate --config /etc/potampad/config.toml
@@ -38,6 +41,20 @@ With a container, mount a persistent local volume at `/data` for SQLite and give
 UID 10001 write permission. Run `migrate up` against the same data volume and
 configuration used by `serve`. Terminate gracefully with SIGTERM and allow at
 least 10 seconds for shutdown.
+
+## Administrator access
+
+Set `admin.token_file` to the path of a protected file containing a strong
+random token. Make it readable by the service account. Restart the server,
+open `/admin` on the configured origin and sign in with that token. Keep
+the token out of URLs and logs. See the [Compose examples](deploy/README.md#administrator-access)
+for file mounts and the setting that restricts room creation.
+
+To disable public creation, configure the administrator token first.
+For settings that support overrides, saved administrative values take
+precedence over explicit TOML, then environment variables, then defaults.
+Reset a saved override to inherit configuration again. Review the effective
+settings after a change. Room policy changes apply to new rooms.
 
 ## Browser access and reverse proxy
 
@@ -63,7 +80,7 @@ and Go) continues to check runtime and dataset SHA-256 digests using WebAssembly
 on HTTP. Proof-of-work verification for public
 creation and exports requires a secure browser context. Disable both
 `protection.pow.create_enabled` and `protection.pow.export_enabled` in TOML/env
-and stored administrator settings before switching to LAN HTTP; the settings
+and stored administrator settings before switching to LAN HTTP. The settings
 page and configuration validation explain the HTTPS prerequisite. When returning
 to HTTPS, set the flag back to false, configure the HTTPS origin, close the plain HTTP
 listener to clients, and rotate the admin token. Have browser users clear cookies
@@ -71,13 +88,19 @@ for the old HTTP deployment and sign in or join again. Previously issued room
 sessions can remain valid until revoked or expired.
 
 Example NGINX configuration inside the TLS virtual host. Set the certificate
-and server name for the deployment. Place the map in the `http` block.
+and server name for the deployment. Put the map in the `http` block and the
+locations in the public TLS `server` block. The example reserves metrics
+and readiness for internal monitoring. Match the first location to your
+configured `metrics.path` and scrape the backend over a trusted connection.
 
 ```nginx
 map $http_upgrade $potampad_connection {
     default upgrade;
     '' close;
 }
+
+location = /metrics { return 404; }
+location = /readyz { return 404; }
 
 location / {
     proxy_pass http://127.0.0.1:8080;
@@ -92,6 +115,11 @@ location / {
 }
 ```
 
+## Health and metrics
+
+Check that external requests to the configured metrics path and `/readyz`
+return 404 with the example above. Verify the internal probes separately.
+
 Observe `/healthz` for process liveness and `/readyz` for traffic readiness.
 See [Instance health and readiness](health.md) for diagnostic endpoints,
 verbose configuration and status interpretation. Set the proxy rules so only
@@ -104,10 +132,12 @@ Set `metrics.enabled = false` to disable scraping, browser reporting and the
 embedded dashboard's metric collection. The Administration Info tab remains
 available and displays instance health and collection status.
 
+### History and retention
+
 The exporter is also the source of the embedded dashboard. History is collected
 once per interval in the backend process and is available to authenticated
 administrators independently of open browser tabs. Configure the history at
-startup:
+startup.
 
 ```toml
 [metrics.history]
@@ -128,12 +158,14 @@ process restart. `metrics.history.enabled = false` disables history while
 retaining scrape and current values. Restart the backend to change these
 settings. The read-only configuration appears in Administration Settings.
 
+### Reading the dashboard
+
 The dashboard exposes process uptime, CPU time, resident memory, Go heap,
-goroutines and GC; CPU percentage refers to a single core. Local disk space
+goroutines and GC. CPU percentage refers to a single core. Local disk space
 is measured for the application data volume. These are process and local
 filesystem observations. The database readiness probe is cached, and database
 size is measured once per five minutes. SQLite reads the main and WAL file
-sizes; PostgreSQL calls `pg_database_size(current_database())` with a bounded
+sizes. PostgreSQL calls `pg_database_size(current_database())` with a bounded
 execution timeout. The last successful measurement timestamp indicates freshness.
 The connection pool includes open, idle, in-use, max and wait statistics.
 Storage operation counters and histograms measure complete operations (write,
@@ -141,12 +173,12 @@ read, bootstrap, history, export, create and join), including transaction
 cleanup, with bounded success/rejected/error outcomes.
 
 HTTP counters use fixed route groups and status classes. Ordinary request
-latency excludes established WebSocket and SSE stream lifetimes; their
+latency excludes established WebSocket and SSE stream lifetimes. Their
 handshake is counted when opened. Active streams and payload byte counts
 are emitted by transport. HTTP byte totals measure actual body bytes read
 and written, WebSocket byte totals measure message payloads and SSE byte totals
 measure serialized events and heartbeats. They exclude transport framing and
-TLS/TCP overhead; SSE/WS payloads are counted once. Rates are calculated from
+TLS/TCP overhead. SSE/WS payloads are counted once. Rates are calculated from
 counter deltas. Presence counts live clients and participants deduplicated
 within each room, without collecting identifying labels.
 
@@ -209,5 +241,5 @@ To require creation/export verification, configure `protection.pow.secret_file`
 on the server first and restart the backend, then enable the appropriate
 verification switch in administration. This secret is deployment-only and is
 never returned or accepted by the settings API. A missing secret produces a
-field-level validation error with recovery instructions; the patch is rejected
+field-level validation error with recovery instructions. The patch is rejected
 without partially changing other settings.

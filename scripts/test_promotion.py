@@ -81,7 +81,7 @@ elif name=="readelf":
 
 
 class PromotionScript(unittest.TestCase):
-    def run_case(self, conflict=False, concurrent=False, unapproved=False, tamper_sbom=False, rerun=False, fail_ref=False, interrupted=False, newer=False, bad_binary=False, bad_arch=False, extra_asset=False, altered_asset=False):
+    def run_case(self, conflict=False, concurrent=False, unapproved=False, tamper_sbom=False, rerun=False, fail_ref=False, interrupted=False, newer=False, bad_binary=False, bad_arch=False, extra_asset=False, altered_asset=False, legacy_notes=False):
         with tempfile.TemporaryDirectory() as work:
             root=Path(work)
             for name in ("gh","git","docker","readelf"):
@@ -100,7 +100,7 @@ class PromotionScript(unittest.TestCase):
                      TAMPER_SBOM="yes" if tamper_sbom else "no", RERUN="yes" if rerun else "no",
                      FAIL_REF="yes" if fail_ref else "no", NEWER="yes" if newer else "no",
                      IMAGE_REF=f"{IMAGE}@{DIGEST}", BAD_BINARY="yes" if bad_binary else "no", BAD_ARCH="yes" if bad_arch else "no",
-                     RELEASE_NOTES="Public notes",MIGRATION_NOTES="None",ROLLBACK_NOTES="Compatible",
+                     RELEASE_NOTES="Public notes **Markdown** {{VERSION}}",MIGRATION_NOTES="None",ROLLBACK_NOTES="Compatible",
                      GH_TOKEN="test",GITHUB_ACTOR="test")
             decision={"version":"0.5.0","rc_number":1,"backend_commit":BE,"frontend_commit":FE,"digest":DIGEST,"workflow_run":42,"workflow_attempt":1,"accepted_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"status":"pass","evidence_hash":"e"*64,"assessment_hash":"f"*64}
             env["ACCEPTANCE_JSON"]=json.dumps(decision,separators=(",",":"))
@@ -116,18 +116,20 @@ class PromotionScript(unittest.TestCase):
                     self.assertEqual(process.returncode,0,error)
                 result=subprocess.CompletedProcess(command,0,stderr="")
             else:
-                if interrupted or extra_asset or altered_asset:
+                if interrupted or extra_asset or altered_asset or legacy_notes:
                     failure=subprocess.run(command,cwd=ROOT,env={**env,"INTERRUPT":"yes"},capture_output=True,text=True)
                     self.assertNotEqual(failure.returncode,0)
                     self.assertEqual((root/"release-state").read_text(),"draft")
                     self.assertTrue((root/"assets"/"digest.txt").is_file())
                     if extra_asset:
                         (root/"assets"/"compose.yaml").write_text("unexpected")
+                    if legacy_notes:
+                        (root/"notes").write_text("Previously generated release notes\n")
                     if altered_asset:
                         (root/"assets"/"digest.txt").write_text("wrong digest")
                 result=subprocess.run(command,cwd=ROOT,env=env,capture_output=True,text=True)
             calls=(root/"calls").read_text()
-            if extra_asset or altered_asset:
+            if extra_asset or altered_asset or legacy_notes:
                 self.assertNotEqual(result.returncode,0)
                 self.assertEqual((root/"release-state").read_text(),"draft")
                 self.assertNotIn("release edit",calls)
@@ -146,6 +148,19 @@ class PromotionScript(unittest.TestCase):
                 self.assertEqual({asset.name for asset in (root/"assets").iterdir()}, {"digest.txt", "potampad-linux-amd64"})
                 self.assertEqual((root/"assets"/"digest.txt").read_text(),DIGEST+"\n")
                 self.assertEqual((root/"assets"/"potampad-linux-amd64").read_bytes(),b"complete-image-binary")
+                notes=(root/"notes").read_text()
+                self.assertIn("Public notes **Markdown** {{VERSION}}",notes)
+                self.assertEqual(notes.count("POTAMPAD_IMAGE="),1)
+                self.assertIn(f"POTAMPAD_IMAGE={IMAGE}@{DIGEST}\n",notes)
+                self.assertIn("/v0.5.0/compose.yaml",notes)
+                self.assertIn(f"/tree/{BE}",notes)
+                self.assertIn(f"/tree/{FE}",notes)
+                self.assertIn("/actions/runs/42/attempts/1",notes)
+                self.assertTrue(notes.endswith("\n") and not notes.endswith("\n\n"))
+                retry=subprocess.run(["sh","scripts/promote-release.sh","promote"],cwd=ROOT,env=env,capture_output=True,text=True)
+                self.assertEqual(retry.returncode,0,retry.stderr)
+                self.assertEqual((root/"notes").read_text(),notes)
+                self.assertEqual((root/"calls").read_text().count("release create"),1)
                 if newer:
                     self.assertNotIn("imagetools create --prefer-index=false --tag ghcr.io/alekseylobanov/potampad:latest",calls)
                     self.assertIn("--latest=false",calls)
@@ -189,6 +204,9 @@ class PromotionScript(unittest.TestCase):
 
     def test_changed_release_asset_blocks_retry(self):
         self.run_case(altered_asset=True)
+
+    def test_legacy_notes_block_retry(self):
+        self.run_case(legacy_notes=True)
 
     def test_concurrent_retry_is_idempotent(self):
         self.run_case(concurrent=True)

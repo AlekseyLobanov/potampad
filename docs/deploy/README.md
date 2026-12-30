@@ -1,37 +1,134 @@
-# Deploy PotamPad with Docker
+# Deploy PotamPad with Docker Compose
 
-Docker Compose is the recommended deployment method. The product is delivered as
-one linux/amd64 image containing the editor, server and database migrator.
-For installation, download `compose.yaml` from the source tree at the selected
-release Git tag and create an environment file in the same directory.
+Use the [quick start](../../README.md#quick-start-with-docker-compose) for a
+new SQLite instance. One Linux/amd64 image includes the editor, server and
+migrator. For existing data, read [upgrade and restore](upgrade.md) first.
+
+## Select a release
+
+Choose a [release](https://github.com/AlekseyLobanov/potampad/releases).
+Download `compose.yaml` from its Git tag and `digest.txt` from the same
+release. Use a dedicated directory outside your source checkout. The full
+image reference in the release notes goes into `.env` next to `compose.yaml`.
+For [v0.1.0](https://github.com/AlekseyLobanov/potampad/releases/tag/v0.1.0)
+the files are [Compose](https://raw.githubusercontent.com/AlekseyLobanov/potampad/v0.1.0/compose.yaml)
+and [digest.txt](https://github.com/AlekseyLobanov/potampad/releases/download/v0.1.0/digest.txt).
 
 ```dotenv
-POTAMPAD_IMAGE=ghcr.io/alekseylobanov/potampad@sha256:<approved-digest>
+POTAMPAD_IMAGE=ghcr.io/alekseylobanov/potampad@sha256:b9d03a30329f32e8ce69d7cde3ae6a80a55e187a9513505bafce54a88fa1a50a
 POTAMPAD_SERVER_PUBLIC_URL=http://localhost:8080
+POTAMPAD_BIND_ADDRESS=127.0.0.1
+POTAMPAD_PORT=8080
 ```
 
-Replace the placeholder with the approved release digest from `digest.txt`. Keep the Compose
-project name consistent to preserve the named SQLite volume.
+Keep the same project name to reuse the SQLite volume. The process runs as
+UID/GID 10001. A bind-mounted data directory must be writable by that user.
+For local access on another port, change both the port and the browser URL.
+For remote access, configure the [TLS proxy](../operations.md#browser-access-and-reverse-proxy)
+and set the exact public origin, including any nonstandard port.
+
+Compose uses `.env` for substitution. The base file reads the four values
+above. To pass additional settings into the containers, add them to both
+services through an override file. Set up any overrides **before** first startup.
+
+## Administrator access
+
+Save [compose.admin.yaml](compose.admin.yaml) alongside `compose.yaml`.
+This example disables public room creation and reads the administrator token
+from `./secrets/admin_token`. Supply a long, random token in that file and
+keep the directory outside Git. To allow public creation while retaining
+administration, remove the public creation setting from the override.
+
+For a new SQLite installation with administration, use the following files.
 
 ```sh
-docker compose pull
-docker compose up --no-build -d --wait
-docker compose ps -a
+docker compose -f compose.yaml -f compose.admin.yaml config --quiet
+docker compose -f compose.yaml -f compose.admin.yaml pull
+docker compose -f compose.yaml -f compose.admin.yaml up --no-build -d --wait
 ```
 
-The migration service uses the same image and data volume and must succeed
-before the server starts. Open http://localhost:8080. Check readiness with
-`docker compose exec potampad /potampad healthcheck`. The process runs as
-UID/GID 10001; a bind-mounted data directory must be writable by this identity.
+Visit `/admin` on the configured origin. See [administrator access](../operations.md#administrator-access)
+for settings precedence. Use the same file list for later Compose commands.
 
-For PostgreSQL and custom settings, use the configuration and secret file
-options in [operations](../operations.md). Supply settings to both services.
-Expose a public domain through a [TLS reverse proxy](../operations.md#browser-access-and-reverse-proxy)
-and set the exact public origin.
+## PostgreSQL
+
+For a new installation using an existing PostgreSQL server, save
+[compose.postgres.yaml](compose.postgres.yaml) alongside the base file.
+Provide a DSN in `./secrets/postgres_dsn` for a database reachable from the
+containers. Use a database role that can run migrations. Changing drivers
+does not transfer records from SQLite.
+
+For both overrides, make the secret files readable by UID 10001 inside
+the containers and restrict access on the host. File-based Compose secrets
+can retain host permissions. Do not set a secret and its `_FILE` value in
+the same configuration source. With a remote daemon, verify that file mounts
+resolve on the daemon host.
+
+The example below combines PostgreSQL with public creation disabled.
+Run these commands in the same shell.
+
+```sh
+pp_compose() {
+  docker compose -f compose.yaml -f compose.admin.yaml -f compose.postgres.yaml "$@"
+}
+pp_compose config --quiet
+pp_compose pull
+pp_compose run --rm --no-deps potampad config validate
+pp_compose up --no-build -d --wait
+pp_compose ps -a
+pp_compose exec potampad /potampad healthcheck
+pp_compose exec potampad /potampad version --json
+```
+
+Check that migrations completed, the server reports readiness and the
+creation policy matches your intent. When diagnosing an error, inspect
+`pp_compose logs migrate potampad` locally. See [operations](../operations.md)
+for database connections, metrics and backups.
+
+## Offline installation
+
+On a connected Linux/amd64 system, [verify the selected image](verification.md).
+In the deployment directory, save a local tag for the exact image and
+record its image ID. The example uses an existing `digest.txt` from that release.
+
+```sh
+(
+  set -eu
+  image="ghcr.io/alekseylobanov/potampad@$(cat digest.txt)"
+  docker pull "$image"
+  id=$(docker image inspect --format '{{.Id}}' "$image")
+  docker tag "$id" "potampad:offline-${id#sha256:}"
+  docker image save -o potampad.tar "potampad:offline-${id#sha256:}"
+  printf '%s\n' "$id" > image-id.txt
+  sha256sum potampad.tar > potampad.tar.sha256
+)
+```
+
+Transfer the archive, checksum, image ID, release digest and matching Compose
+files through a trusted channel. On the destination, check the archive and
+the local tag. The local image ID and registry index digest identify different
+objects. Keep both records.
+
+```sh
+(
+  set -eu
+  sha256sum --check potampad.tar.sha256
+  docker image load -i potampad.tar
+  id=$(cat image-id.txt)
+  local_image="potampad:offline-${id#sha256:}"
+  test "$(docker image inspect --format '{{.Id}}' "$local_image")" = "$id"
+  printf 'POTAMPAD_IMAGE=%s\n' "$local_image"
+)
+```
+
+Copy the printed line into the target `.env`, keeping the other settings.
+For a new base installation run `docker compose up --no-build --pull never -d --wait`.
+Include all configured overrides when used. Verify the version and both source
+revisions after startup.
 
 ## Local development image
 
-Clone the backend and frontend and select clean commits. The backend
+Install Git, Docker with Buildx and a POSIX shell. Clone the backend and frontend and select clean commits. The backend
 [frontend.lock](../../frontend.lock) specifies the release frontend revision.
 
 ```sh
@@ -43,15 +140,9 @@ sh scripts/image.sh private "$PWD" "$PWD/../potampad-frontend" --tag potampad:lo
 POTAMPAD_IMAGE=potampad:local docker compose up --no-build --pull never -d --wait
 ```
 
-The build script archives the selected clean Git trees. For an explicit
+The build script archives the selected clean Git trees. The `private` argument selects an unversioned local build. For an explicit
 Compose developer build, use `compose.build.yaml` alongside the installation
 file, with both archive directories and their full SHA supplied as environment
-variables. Run `docker compose -f compose.yaml -f compose.build.yaml build potampad`,
+variables. Set `POTAMPAD_IMAGE=potampad:local` in the Compose environment. Run `docker compose -f compose.yaml -f compose.build.yaml build potampad`,
 then start the base Compose file with `--no-build --pull never`. Use the wrapper
 for validated source identity.
-
-For offline delivery, save the selected image with `docker save`, transfer
-the archive and load it with `docker load`. Use the same image reference in
-the target Compose environment and add `--pull never` during startup.
-
-See [upgrade and restore](upgrade.md) before updating any existing deployment.

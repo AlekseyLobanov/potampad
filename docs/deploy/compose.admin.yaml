@@ -1,0 +1,14 @@
+x-access: &access
+  environment:
+    POTAMPAD_ADMIN_TOKEN_FILE: /run/secrets/admin_token
+    POTAMPAD_CREATION_PUBLIC_CREATION_ENABLED: "false"
+  secrets:
+    - admin_token
+
+services:
+  migrate: *access
+  potampad: *access
+
+secrets:
+  admin_token:
+    file: ./secrets/admin_token

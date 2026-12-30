@@ -22,3 +22,9 @@ An access token does not grant another participant's editor client. Bootstrap
 creates a new client and records its initial text and event floor together.
 Guest sessions lose access to room data after closure. The closed-session
 status remains readable. A reviewer can still issue a fresh link.
+
+## Subsequent changes
+
+Operators can now configure trusted proxy addresses explicitly. See
+[browser access and reverse proxy](../operations.md#browser-access-and-reverse-proxy)
+for the current configuration and forwarding rules.

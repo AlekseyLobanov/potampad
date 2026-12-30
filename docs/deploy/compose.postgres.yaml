@@ -1,0 +1,14 @@
+x-database: &database
+  environment:
+    POTAMPAD_DATABASE_DRIVER: postgres
+    POTAMPAD_DATABASE_DSN_FILE: /run/secrets/postgres_dsn
+  secrets:
+    - postgres_dsn
+
+services:
+  migrate: *database
+  potampad: *database
+
+secrets:
+  postgres_dsn:
+    file: ./secrets/postgres_dsn
