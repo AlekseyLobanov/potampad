@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AlekseyLobanov/potampad/internal/buildinfo"
+
 	"github.com/AlekseyLobanov/potampad/internal/config"
 )
 
@@ -44,6 +46,9 @@ func TestIndependentOutputs(t *testing.T) {
 		strings.Contains(string(second), `"msg":"error record"`) {
 		t.Fatalf("unexpected logs: %s / %s", first, second)
 	}
+	if !strings.Contains(string(first), `"frontend_build_hash":"unknown"`) {
+		t.Fatal("missing frontend hash")
+	}
 	hash := buildHashField().String
 	if strings.Count(string(first), `"build_hash":"`+hash+`"`) != 2 ||
 		strings.Count(string(second), `"build_hash": "`+hash+`"`) != 1 {
@@ -58,13 +63,14 @@ func TestRevisionFromBuildInfo(t *testing.T) {
 		want string
 	}{
 		{name: "missing", want: "unknown"},
-		{name: "clean", info: &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "a4ea071d033b"}}}, want: "a4ea071d"},
+		{name: "clean", info: &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: strings.Repeat("a4ea071d", 5)}}}, want: "a4ea071d"},
 		{name: "dirty", info: &debug.BuildInfo{Settings: []debug.BuildSetting{
-			{Key: "vcs.modified", Value: "true"}, {Key: "vcs.revision", Value: "c82e44ff2733"},
+			{Key: "vcs.modified", Value: "true"}, {Key: "vcs.revision", Value: strings.Repeat("c82e44ff", 5)},
 		}}, want: "c82e44ff-dirty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := revisionFromBuildInfo(tt.info); got != tt.want {
+			info := buildinfo.New("", buildinfo.Revision(tt.info), "")
+			if got := buildinfo.Short(info.Backend, info.BackendDirty); got != tt.want {
 				t.Fatalf("revision = %q, want %q", got, tt.want)
 			}
 		})

@@ -1,0 +1,70 @@
+name: Promote public candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version: {description: Stable version without v, required: true, type: string}
+      backend_commit: {description: Accepted full backend SHA, required: true, type: string}
+      frontend_commit: {description: Accepted full frontend SHA, required: true, type: string}
+      digest: {description: Accepted full OCI digest, required: true, type: string}
+      candidate_run: {description: Trusted candidate workflow run ID, required: true, type: string}
+      acceptance: {description: Exact compact public acceptance decision JSON, required: true, type: string}
+      release_notes: {description: Reviewed public release notes, required: true, type: string}
+      migration_notes: {description: Reviewed public migration instructions, required: true, type: string}
+      rollback_notes: {description: Reviewed public rollback instructions, required: true, type: string}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: potampad-release-registry
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  BACKEND: ${{ inputs.backend_commit }}
+  FRONTEND: ${{ inputs.frontend_commit }}
+  DIGEST: ${{ inputs.digest }}
+  RUN_ID: ${{ inputs.candidate_run }}
+  ACCEPTANCE_JSON: ${{ inputs.acceptance }}
+  RELEASE_NOTES: ${{ inputs.release_notes }}
+  MIGRATION_NOTES: ${{ inputs.migration_notes }}
+  ROLLBACK_NOTES: ${{ inputs.rollback_notes }}
+
+jobs:
+  verify:
+    if: github.repository == 'AlekseyLobanov/potampad' && github.ref == 'refs/heads/master' && vars.POTAMPAD_PUBLIC_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+      packages: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - run: sh scripts/promote-release.sh verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+  promote:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: public-release
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - run: sh scripts/check-release-environment.sh public-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: sh scripts/promote-release.sh promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_ACCEPTANCE_SHA256: ${{ secrets.POTAMPAD_ACCEPTANCE_SHA256 }}

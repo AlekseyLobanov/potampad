@@ -15,23 +15,23 @@ is built separately and can be embedded in the same executable.
 
 ## Quick start with Docker Compose
 
-Install Git and Docker with BuildKit and Compose. The build downloads a pinned
-revision of the web editor and embeds it in the server.
+Install Docker and Compose. Download `compose.yaml` from the selected
+[public release](https://github.com/AlekseyLobanov/potampad/releases) and set
+`POTAMPAD_IMAGE` in the Compose environment file to its approved GHCR digest.
 
 ```sh
-git clone https://github.com/AlekseyLobanov/potampad.git
-cd potampad
-docker compose build
-docker compose run --rm potampad migrate up
-docker compose up -d
+docker compose pull
+docker compose up --no-build -d --wait
 ```
 
-Open [localhost:8080](http://localhost:8080) and create a room. Only the local
-host can reach the published port. SQLite data stays in a named volume when
-you run `docker compose down`.
+Open [localhost:8080](http://localhost:8080) and create a room. Migrations run
+before the server starts. SQLite data stays in a named volume when you run
+`docker compose down`.
 
-See the [Docker deployment guide](docs/deploy/README.md) for plain Docker,
-moving an image to another host, HTTPS and upgrades.
+To build from source before the first published image, follow the
+[Docker deployment guide](docs/deploy/README.md), which also covers local
+images, offline installation, HTTPS and upgrades. See
+[release verification](docs/deploy/verification.md) for image provenance.
 
 ## Build locally without Docker
 
@@ -41,9 +41,15 @@ with npm. Run these commands from an empty directory.
 ```sh
 git clone https://github.com/AlekseyLobanov/potampad.git
 git clone https://github.com/AlekseyLobanov/potampad-frontend.git
-cd potampad-frontend
+cd potampad
+git -C ../potampad-frontend checkout --detach "$(cat frontend.lock)"
+BACKEND_BUILD_HASH=$(git rev-parse HEAD)
+FRONTEND_BUILD_HASH=$(git -C ../potampad-frontend rev-parse HEAD)
+export BACKEND_BUILD_HASH FRONTEND_BUILD_HASH
+unset POTAMPAD_BUILD_VERSION VITE_APP_VERSION
+cd ../potampad-frontend
 npm ci
-npm run build
+VITE_BACKEND_BUILD_HASH="$BACKEND_BUILD_HASH" VITE_FRONTEND_BUILD_HASH="$FRONTEND_BUILD_HASH" npm run build
 cd ../potampad
 cp -R ../potampad-frontend/dist internal/webui/
 make build BUILD_TAGS=potampad_web

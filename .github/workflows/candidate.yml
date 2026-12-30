@@ -1,0 +1,136 @@
+name: Public candidate
+on:
+  workflow_dispatch:
+    inputs:
+      rc_number:
+        description: Unique positive RC number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: potampad-release-registry
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.repository == 'AlekseyLobanov/potampad' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')) && vars.POTAMPAD_PUBLIC_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: public-candidate
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/alekseylobanov/potampad
+      RC_NUMBER: ${{ inputs.rc_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Verify protected environment
+        run: sh scripts/check-release-environment.sh public-candidate
+      - name: Validate source and prepare public archives
+        id: source
+        run: |
+          set -eu
+          BACKEND=$(git rev-parse HEAD)
+          test "$BACKEND" = "$GITHUB_SHA"
+          VERSION=$(git show "$BACKEND:VERSION")
+          FRONTEND=$(git show "$BACKEND:frontend.lock")
+          python3 - "$VERSION" "$FRONTEND" "$RC_NUMBER" <<'PY'
+          import re,sys
+          assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",sys.argv[1])
+          assert re.fullmatch(r"[a-f0-9]{40}",sys.argv[2])
+          assert re.fullmatch(r"[1-9][0-9]*",sys.argv[3])
+          import os
+          branch=os.environ["GITHUB_REF_NAME"]
+          assert branch=="master" or branch=="release/"+".".join(sys.argv[1].split(".")[:2])
+          PY
+          git clone --no-checkout https://github.com/AlekseyLobanov/potampad-frontend.git "$RUNNER_TEMP/frontend"
+          git -C "$RUNNER_TEMP/frontend" checkout --detach "$FRONTEND"
+          POTAMPAD_EXPECTED_BACKEND_SHA="$BACKEND" POTAMPAD_EXPECTED_FRONTEND_SHA="$FRONTEND" sh scripts/image.sh release "$PWD" "$RUNNER_TEMP/frontend" --dry-run
+          mkdir "$RUNNER_TEMP/backend-context" "$RUNNER_TEMP/frontend-context"
+          git archive "$BACKEND" | tar -xf - -C "$RUNNER_TEMP/backend-context"
+          git -C "$RUNNER_TEMP/frontend" archive "$FRONTEND" | tar -xf - -C "$RUNNER_TEMP/frontend-context"
+          printf 'version=%s\nfrontend=%s\nbackend=%s\nrc=%s-rc.%s\n' "$VERSION" "$FRONTEND" "$BACKEND" "$VERSION" "$RC_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Build candidate once
+        id: build
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          FRONTEND: ${{ steps.source.outputs.frontend }}
+          BACKEND: ${{ steps.source.outputs.backend }}
+          RC: ${{ steps.source.outputs.rc }}
+          BOOTSTRAP: ${{ vars.POTAMPAD_GHCR_BOOTSTRAP }}
+        run: |
+          set -eu
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ "$BOOTSTRAP" = true ]; then
+            existing=$(python3 scripts/registry_manifest.py "$RC" --allow-missing --allow-missing-repository)
+          else
+            existing=$(python3 scripts/registry_manifest.py "$RC" --allow-missing)
+          fi
+          test -z "$existing" || { echo "RC tag already exists"; exit 1; }
+          docker buildx build --platform linux/amd64 --push --provenance=mode=max --sbom=true \
+            --metadata-file "$RUNNER_TEMP/build.json" --tag "$IMAGE:$RC" \
+            --build-context "frontend=$RUNNER_TEMP/frontend-context" \
+            --build-arg "BACKEND_BUILD_HASH=$BACKEND" --build-arg "FRONTEND_BUILD_HASH=$FRONTEND" \
+            --build-arg "POTAMPAD_BUILD_VERSION=$VERSION" "$RUNNER_TEMP/backend-context"
+          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/build.json")
+          printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          test "$(docker buildx imagetools inspect "$IMAGE:$RC" | awk '/^Digest:/{print $2; exit}')" = "$digest"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Candidate: %s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify image metadata
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          FRONTEND: ${{ steps.source.outputs.frontend }}
+          BACKEND: ${{ steps.source.outputs.backend }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm "$IMAGE@$DIGEST" version --json | python3 -c 'import json,os,sys; assert json.load(sys.stdin)=={"version":os.environ["VERSION"],"backend_commit":os.environ["BACKEND"],"frontend_commit":os.environ["FRONTEND"]}'
+      - name: Vulnerability scan
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8
+        with:
+          image-ref: ghcr.io/alekseylobanov/potampad@${{ steps.build.outputs.digest }}
+          format: table
+          exit-code: '1'
+          severity: HIGH,CRITICAL
+      - name: Export SBOM
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8
+        with:
+          image-ref: ghcr.io/alekseylobanov/potampad@${{ steps.build.outputs.digest }}
+          format: cyclonedx
+          output: sbom.cdx.json
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ghcr.io/alekseylobanov/potampad
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Record public candidate
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          FRONTEND: ${{ steps.source.outputs.frontend }}
+          BACKEND: ${{ steps.source.outputs.backend }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          e=os.environ
+          data={"version":e["VERSION"],"rc_number":int(e["RC_NUMBER"]),"backend_commit":e["BACKEND"],"frontend_commit":e["FRONTEND"],"image":e["IMAGE"],"digest":e["DIGEST"],"workflow_run":int(e["GITHUB_RUN_ID"]),"workflow_attempt":int(e["GITHUB_RUN_ATTEMPT"]),"sbom_sha256":hashlib.sha256(Path("sbom.cdx.json").read_bytes()).hexdigest()}
+          with open("candidate.json","w") as f: json.dump(data,f,indent=2)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            candidate.json
+            sbom.cdx.json
+          if-no-files-found: error
