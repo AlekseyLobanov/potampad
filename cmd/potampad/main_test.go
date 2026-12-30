@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,28 @@ func TestVersion(t *testing.T) {
 	c.SetArgs([]string{"version"})
 	if err := c.Execute(); err != nil || b.String() == "" {
 		t.Fatal(err, b.String())
+	}
+}
+
+func TestVersionJSON(t *testing.T) {
+	c := newCommand()
+	var b bytes.Buffer
+	c.SetOut(&b)
+	c.SetArgs([]string{"--config", "/missing", "version", "--json"})
+	if err := c.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var info map[string]any
+	if err := json.Unmarshal(b.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"version", "backend_commit", "frontend_commit"} {
+		if _, ok := info[key]; !ok {
+			t.Fatalf("missing %s", key)
+		}
+	}
+	if info["version"] != nil {
+		t.Fatal(info)
 	}
 }
 

@@ -2,43 +2,25 @@ package logging
 
 import (
 	"os"
-	"runtime/debug"
+
+	"github.com/AlekseyLobanov/potampad/internal/buildinfo"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
 func buildHashField() zap.Field {
-	hash := buildHash
-	if hash == "" {
-		info, _ := debug.ReadBuildInfo()
-		hash = revisionFromBuildInfo(info)
-	}
-	return zap.String("build_hash", hash)
+	info := buildinfo.Current()
+	return zap.String("build_hash", buildinfo.Short(info.Backend, info.BackendDirty))
 }
 
-func revisionFromBuildInfo(info *debug.BuildInfo) string {
-	const shortLength = 8
-	var revision string
-	dirty := false
-	if info != nil {
-		for _, setting := range info.Settings {
-			switch setting.Key {
-			case "vcs.revision":
-				revision = setting.Value
-			case "vcs.modified":
-				dirty = setting.Value == "true"
-			}
-		}
+func buildFields() []zap.Field {
+	info := buildinfo.Current()
+	fields := []zap.Field{buildHashField(), zap.String("frontend_build_hash", buildinfo.Short(info.Frontend, info.FrontendDirty))}
+	if info.Version != nil {
+		fields = append(fields, zap.String("version", *info.Version))
 	}
-	if len(revision) < shortLength {
-		return "unknown"
-	}
-	revision = revision[:shortLength]
-	if dirty {
-		revision += "-dirty"
-	}
-	return revision
+	return fields
 }
 
 // ReportCommandError reports an error even if the configured logger could not start.
@@ -46,5 +28,5 @@ func ReportCommandError(err error) {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
 	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(encoderConfig), os.Stderr, zap.ErrorLevel)).Named("app.cli")
-	logger.Error("command failed", buildHashField(), zap.Error(err))
+	logger.With(buildFields()...).Error("command failed", zap.Error(err))
 }

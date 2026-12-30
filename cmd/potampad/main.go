@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/AlekseyLobanov/potampad/internal/app"
+	"github.com/AlekseyLobanov/potampad/internal/buildinfo"
 	"github.com/AlekseyLobanov/potampad/logging"
 	"github.com/spf13/cobra"
 )
@@ -28,13 +30,23 @@ func newCommand() *cobra.Command {
 	var path string
 	root := &cobra.Command{Use: "potampad", Short: "PotamPad collaboration server", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().StringVar(&path, "config", "", "TOML file (default optional config.toml)")
-	root.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return app.Serve(c.Context(), path) }}, &cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		_, err := fmt.Fprintln(c.OutOrStdout(), "potampad 0.1.0-dev")
+	root.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return app.Serve(c.Context(), path) }})
+	var jsonOutput bool
+	version := &cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		info := buildinfo.Current()
+		var err error
+		if jsonOutput {
+			err = json.NewEncoder(c.OutOrStdout()).Encode(info)
+		} else {
+			_, err = fmt.Fprintln(c.OutOrStdout(), info.Label())
+		}
 		if err != nil {
 			return fmt.Errorf("write command output: %w", err)
 		}
 		return nil
-	}})
+	}}
+	version.Flags().BoolVar(&jsonOutput, "json", false, "Output JSON build metadata")
+	root.AddCommand(version)
 	conf := &cobra.Command{Use: "config"}
 	conf.AddCommand(&cobra.Command{Use: "validate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		return app.Validate(c.Context(), path, c.OutOrStdout())
