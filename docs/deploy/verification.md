@@ -1,9 +1,9 @@
 # Verify a PotamPad release
 
-Use the GitHub Release manifest and the image digest, rather than a mutable tag.
+Use the digest from the GitHub Release to identify the image.
 
 ```sh
-gh release download v0.5.0 --repo AlekseyLobanov/potampad
+gh release download v0.5.0 --repo AlekseyLobanov/potampad --pattern digest.txt
 gh attestation verify oci://ghcr.io/alekseylobanov/potampad@sha256:<digest> \
   --repo AlekseyLobanov/potampad \
   --signer-workflow AlekseyLobanov/potampad/.github/workflows/candidate.yml \
@@ -11,13 +11,20 @@ gh attestation verify oci://ghcr.io/alekseylobanov/potampad@sha256:<digest> \
 docker run --rm ghcr.io/alekseylobanov/potampad@sha256:<digest> version --json
 ```
 
-Replace the example version, digest and backend SHA with the values from the
-approved Release. Compare the manifest, Git tag commit, both full revisions,
-platform and version with the container. Inspect the attached CycloneDX SBOM.
+Replace the example version and digest with the values from the approved Release
+and `digest.txt`. Obtain the backend SHA from the release Git tag, and the
+frontend SHA from `frontend.lock` at that tag. Compare both revisions and the
+version with the container's `version --json` output. The release targets
+Linux/amd64. The candidate workflow artifact contains the CycloneDX SBOM.
 Authenticate to GHCR before verifying the OCI attestation, using a read-only credential.
 
 The candidate OCI index contains BuildKit SBOM and provenance attestations.
-Use the supplied Compose file and [upgrade procedure](upgrade.md).
+Use `compose.yaml` from the release Git tag and the [upgrade procedure](upgrade.md).
+
+New releases contain two uploaded assets, `digest.txt` and
+`potampad-linux-amd64`. The latter is the complete executable extracted from
+`/potampad` in the accepted image, including the frontend and WASM. GitHub
+provides the source archives and the immutable release attestation.
 
 ## Maintainer workflow
 
@@ -71,10 +78,14 @@ The promotion job checks existing tags and refuses a different SHA or digest.
 
 A successful candidate records the SHA256 of the CycloneDX SBOM and its run
 attempt. The complete OCI index, including BuildKit SBOM and provenance, is
-copied byte-for-byte to the stable tag. A partially completed promotion can be
+copied byte-for-byte to the stable tag. Promotion extracts the executable from
+the accepted Linux/amd64 image, checks its architecture and version identity,
+and uploads it with `digest.txt`. The candidate metadata and SBOM remain in
+the workflow artifacts. A partially completed promotion can be
 retried with the identical current acceptance decision and public notes while
 acceptance remains valid. Existing draft assets are compared and skipped,
-missing assets uploaded and compared before publication. Conflicting assets,
+missing assets uploaded and compared before publication. Unexpected assets,
+conflicting assets,
 notes, or stale approval stop the retry for owner review. The workflow never
 replaces an existing draft asset or changes a published release's notes.
 

@@ -15,9 +15,11 @@ is built separately and can be embedded in the same executable.
 
 ## Quick start with Docker Compose
 
-Install Docker and Compose. Download `compose.yaml` from the selected
-[public release](https://github.com/AlekseyLobanov/potampad/releases) and set
-`POTAMPAD_IMAGE` in the Compose environment file to its approved GHCR digest.
+Docker Compose is the recommended deployment method. Install Docker and Compose,
+select a [public release](https://github.com/AlekseyLobanov/potampad/releases), and
+download `compose.yaml` from the source tree at its Git tag. Set `POTAMPAD_IMAGE`
+in the Compose environment file to `ghcr.io/alekseylobanov/potampad@<digest>`,
+using the value in the release's `digest.txt`.
 
 ```sh
 docker compose pull
@@ -28,40 +30,10 @@ Open [localhost:8080](http://localhost:8080) and create a room. Migrations run
 before the server starts. SQLite data stays in a named volume when you run
 `docker compose down`.
 
-To build from source before the first published image, follow the
+To build a Docker image from source, follow the
 [Docker deployment guide](docs/deploy/README.md), which also covers local
 images, offline installation, HTTPS and upgrades. See
 [release verification](docs/deploy/verification.md) for image provenance.
-
-## Build locally without Docker
-
-For a fresh local build, install Git, GNU Make, Go 1.27.5 and Node.js 22.12+
-with npm. Run these commands from an empty directory.
-
-```sh
-git clone https://github.com/AlekseyLobanov/potampad.git
-git clone https://github.com/AlekseyLobanov/potampad-frontend.git
-cd potampad
-git -C ../potampad-frontend checkout --detach "$(cat frontend.lock)"
-BACKEND_BUILD_HASH=$(git rev-parse HEAD)
-FRONTEND_BUILD_HASH=$(git -C ../potampad-frontend rev-parse HEAD)
-export BACKEND_BUILD_HASH FRONTEND_BUILD_HASH
-unset POTAMPAD_BUILD_VERSION VITE_APP_VERSION
-cd ../potampad-frontend
-npm ci
-VITE_BACKEND_BUILD_HASH="$BACKEND_BUILD_HASH" VITE_FRONTEND_BUILD_HASH="$FRONTEND_BUILD_HASH" npm run build
-cd ../potampad
-cp -R ../potampad-frontend/dist internal/webui/
-make build BUILD_TAGS=potampad_web
-
-sed 's/0.0.0.0:8080/127.0.0.1:8080/' config.example.toml > config.toml
-./bin/potampad migrate up
-./bin/potampad serve
-```
-
-Open [localhost:8080](http://localhost:8080) and create a room. Try its
-participant link in a private window to see the other side of the session.
-The example uses SQLite in `./data/`. Node.js is only needed at build time.
 
 ## Run your own instance
 
@@ -77,8 +49,9 @@ and decide who may create rooms. The example allows public creation.
 
 ## Development
 
-For API-only development, run `make build` without the web tag and use the same
-migration and server commands. The root page then links to the API.
+For API-only development, run `make build` without the web tag, configure
+`config.toml` from `config.example.toml`, then run `./bin/potampad migrate up`
+and `./bin/potampad serve`. The root page then links to the API.
 For hot reload, follow the [frontend development guide](https://github.com/AlekseyLobanov/potampad-frontend#development).
 
 Run `make check` with Python 3 and golangci-lint 2.14.0 installed. It checks

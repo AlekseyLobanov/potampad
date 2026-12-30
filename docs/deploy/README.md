@@ -1,15 +1,16 @@
 # Deploy PotamPad with Docker
 
-The product is delivered as one linux/amd64 image containing the editor,
-server and database migrator. For installation, download [compose.yaml](../../compose.yaml)
-from the selected release and create an environment file in the same directory.
+Docker Compose is the recommended deployment method. The product is delivered as
+one linux/amd64 image containing the editor, server and database migrator.
+For installation, download `compose.yaml` from the source tree at the selected
+release Git tag and create an environment file in the same directory.
 
 ```dotenv
 POTAMPAD_IMAGE=ghcr.io/alekseylobanov/potampad@sha256:<approved-digest>
 POTAMPAD_SERVER_PUBLIC_URL=http://localhost:8080
 ```
 
-Replace the placeholder with the approved release digest. Keep the Compose
+Replace the placeholder with the approved release digest from `digest.txt`. Keep the Compose
 project name consistent to preserve the named SQLite volume.
 
 ```sh

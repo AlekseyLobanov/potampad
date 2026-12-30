@@ -9,7 +9,8 @@ export RELEASE_MODE="$mode"
 IMAGE=ghcr.io/alekseylobanov/potampad
 REPO=AlekseyLobanov/potampad
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+container=
+trap 'if [ -n "$container" ]; then docker rm "$container" >/dev/null || true; fi; rm -rf "$work"' EXIT
 # Validate before using any input in a path or remote request.
 python3 - <<'PY'
 import os,re
@@ -43,7 +44,6 @@ checksum=validate_acceptance(e["ACCEPTANCE_JSON"],candidate,run,datetime.datetim
 sbom=(directory/"sbom.cdx.json").read_bytes()
 assert hashlib.sha256(sbom).hexdigest()==candidate["sbom_sha256"]
 assert json.loads(sbom)["bomFormat"]=="CycloneDX"
-(directory/"acceptance.json").write_text(e["ACCEPTANCE_JSON"])
 (directory/"acceptance.sha256").write_text(checksum)
 PY
 test "$(gh api "repos/$REPO/contents/VERSION?ref=$BACKEND" -H 'Accept: application/vnd.github.raw+json')" = "$VERSION"
@@ -62,6 +62,17 @@ registry_digest() {
     awk '/^Digest:/{print $2; exit}' "$work/inspect"
 }
 test "$(registry_digest "$IMAGE:$VERSION-rc.$rc")" = "$DIGEST"
+# Extract the exact executable from the accepted platform image.
+container=$(docker create --platform linux/amd64 --network none --read-only "$IMAGE@$DIGEST" version --json)
+docker cp "$container:/potampad" "$work/potampad-linux-amd64"
+test -x "$work/potampad-linux-amd64"
+LC_ALL=C readelf -h "$work/potampad-linux-amd64" > "$work/elf-header"
+grep -Eq 'Class:[[:space:]]+ELF64$' "$work/elf-header"
+grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64$' "$work/elf-header"
+docker start -a "$container" > "$work/binary-version.json"
+docker rm "$container" >/dev/null
+container=
+python3 -c 'import json,os,sys; assert json.load(sys.stdin)=={"version":os.environ["VERSION"],"backend_commit":os.environ["BACKEND"],"frontend_commit":os.environ["FRONTEND"]}' < "$work/binary-version.json"
 printf 'Verified candidate %s@%s, backend %s, frontend %s, run %s\n' "$IMAGE" "$DIGEST" "$BACKEND" "$FRONTEND" "$RUN_ID"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### Candidate and acceptance decision\n\n`%s@%s`\n\nBackend `%s`, frontend `%s`, workflow run %s attempt %s.\n\nAcceptance SHA256 `%s`.\n' "$IMAGE" "$DIGEST" "$BACKEND" "$FRONTEND" "$RUN_ID" "$attempt" "$(cat "$work/acceptance.sha256")" >> "$GITHUB_STEP_SUMMARY"
@@ -69,20 +80,14 @@ fi
 if [ "$mode" = verify ]; then exit 0; fi
 # The protected environment and common concurrency group cover all writes.
 tag="v$VERSION"
-gh api "repos/$REPO/contents/compose.yaml?ref=$BACKEND" -H 'Accept: application/vnd.github.raw+json' > "$work/compose.yaml"
+assets='digest.txt potampad-linux-amd64'
 python3 - "$work" <<'PY'
 import os,sys,json
 from pathlib import Path
 e=os.environ; directory=Path(sys.argv[1])
 candidate=json.loads((directory/"candidate.json").read_text())
-data={key:candidate[key] for key in ("version","rc_number","backend_commit","frontend_commit","image","digest","workflow_run","workflow_attempt","sbom_sha256")}
-data["platforms"]=["linux/amd64"]
-data["acceptance_sha256"]=(directory/"acceptance.sha256").read_text()
-data["migration_notes"]=e["MIGRATION_NOTES"]
-data["rollback_notes"]=e["ROLLBACK_NOTES"]
-(directory/"release-manifest.json").write_text(json.dumps(data,indent=2)+"\n")
-(directory/"release-notes.md").write_text(e["RELEASE_NOTES"]+"\n\n## Migration\n\n"+e["MIGRATION_NOTES"]+"\n\n## Rollback\n\n"+e["ROLLBACK_NOTES"]+"\n\nImage: `"+data["image"]+"@"+data["digest"]+"`\n")
-(directory/"digest.txt").write_text(data["digest"]+"\n")
+(directory/"release-notes.md").write_text(e["RELEASE_NOTES"]+"\n\n## Migration\n\n"+e["MIGRATION_NOTES"]+"\n\n## Rollback\n\n"+e["ROLLBACK_NOTES"]+"\n\nImage: `"+candidate["image"]+"@"+candidate["digest"]+"`\n\n[Docker Compose](https://github.com/AlekseyLobanov/potampad/blob/v"+e["VERSION"]+"/compose.yaml) (recommended deployment).\n")
+(directory/"digest.txt").write_text(candidate["digest"]+"\n")
 PY
 git ls-remote --tags "https://github.com/$REPO.git" "refs/tags/$tag" > "$work/git-tag"
 existing_git=$(cut -f1 "$work/git-tag")
@@ -105,16 +110,18 @@ if [ -s "$work/release" ]; then
     release_exists=true
     draft=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["draft"]).lower())' "$work/release")
     mkdir "$work/published"
-    python3 - "$work" <<'PYNOTES'
+    python3 - "$work" $assets <<'PYNOTES'
 import json,sys
 from pathlib import Path
 work=Path(sys.argv[1]); release=json.loads((work/"release").read_text())
 assert (release.get("body") or "").rstrip("\n")== (work/"release-notes.md").read_text().rstrip("\n")
 assert not release.get("prerelease")
+names=[asset["name"] for asset in release["assets"]]
+assert len(names)==len(set(names)) and set(names)<=set(sys.argv[2:])
 PYNOTES
     # Check every existing asset. A partial draft may be finished only with the
     # identical candidate; a completed release must have all expected assets.
-    for asset in release-manifest.json digest.txt sbom.cdx.json compose.yaml acceptance.json; do
+    for asset in $assets; do
         if python3 -c 'import json,sys; assert any(a["name"]==sys.argv[2] for a in json.load(open(sys.argv[1]))["assets"])' "$work/release" "$asset"; then
             gh release download "$tag" --repo "$REPO" --pattern "$asset" --dir "$work/published"
             cmp "$work/$asset" "$work/published/$asset"
@@ -148,7 +155,7 @@ if [ "$release_exists" = false ]; then
     mkdir "$work/published"
 fi
 if [ "$draft" = true ]; then
-    for asset in release-manifest.json digest.txt sbom.cdx.json compose.yaml acceptance.json; do
+    for asset in $assets; do
         if [ ! -f "$work/published/$asset" ]; then
             gh release upload "$tag" "$work/$asset" --repo "$REPO"
             gh release download "$tag" --repo "$REPO" --pattern "$asset" --dir "$work/published"

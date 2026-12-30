@@ -30,7 +30,6 @@ if name=="gh":
    print(json.dumps({"id":42,"head_sha":e["BACKEND"],"head_branch":"master","event":"workflow_dispatch","path":".github/workflows/candidate.yml","conclusion":"success","status":"completed","run_attempt":2 if e.get("RERUN")=="yes" else 1,"updated_at":"2026-01-01T00:00:00Z","repository":{"full_name":"AlekseyLobanov/potampad"}}))
   elif "/contents/VERSION" in path: print("0.5.0")
   elif "/contents/frontend.lock" in path: print(e["FRONTEND"])
-  elif "/contents/compose.yaml" in path: print("services: {}")
   elif "/git/refs" in path:
    if e.get("FAIL_REF")=="yes": sys.exit(1)
    (root/"git-state").write_text(e["BACKEND"])
@@ -46,7 +45,7 @@ if name=="gh":
    if item.startswith("--"): break
    asset=root/"assets"/pathlib.Path(item).name
    if asset.exists(): sys.exit(1)
-   if e.get("INTERRUPT")=="yes" and asset.name=="sbom.cdx.json": sys.exit(1)
+   if e.get("INTERRUPT")=="yes" and asset.name=="potampad-linux-amd64": sys.exit(1)
    shutil.copyfile(item,asset)
  elif args[:2]==["release","edit"]:
   if "--draft=false" in args: (root/"release-state").write_text("published")
@@ -57,21 +56,35 @@ elif name=="git":
  if (root/"git-state").exists(): print((root/"git-state").read_text()+"\trefs/tags/v0.5.0")
  if e.get("NEWER")=="yes" and len(args)==3: print(e["FRONTEND"]+"\trefs/tags/v0.6.0")
 elif name=="docker":
- if "inspect" in args:
+ if args[0]=="create":
+  assert args[1:]==["--platform","linux/amd64","--network","none","--read-only",e["IMAGE_REF"],"version","--json"]
+  print("fake-container")
+ elif args[0]=="cp":
+  assert args[1]=="fake-container:/potampad"
+  dest=pathlib.Path(args[2]); dest.write_bytes(b"complete-image-binary"); dest.chmod(0o755)
+ elif args[0]=="rm":
+  assert args[1]=="fake-container"
+ elif args[0]=="start":
+  assert args[1:]==["-a","fake-container"]
+  print(json.dumps({"version":"0.5.0","backend_commit":e["BACKEND"],"frontend_commit":"f"*40 if e.get("BAD_BINARY")=="yes" else e["FRONTEND"]}))
+ elif "inspect" in args:
   tag=args[-1]
   if tag.endswith(":0.5.0") and not (root/"stable").exists():
    print("manifest unknown",file=sys.stderr);sys.exit(1)
   print("Digest:    "+((root/"stable").read_text() if tag.endswith(":0.5.0") else e["DIGEST"]))
  elif "create" in args:
   if any(a.endswith(":0.5.0") for a in args): (root/"stable").write_text(e["DIGEST"])
+elif name=="readelf":
+ assert pathlib.Path(args[1]).read_bytes()==b"complete-image-binary"
+ print("Class: ELF64\nMachine: "+("AArch64" if e.get("BAD_ARCH")=="yes" else "Advanced Micro Devices X86-64"))
 '''
 
 
 class PromotionScript(unittest.TestCase):
-    def run_case(self, conflict=False, concurrent=False, unapproved=False, tamper_sbom=False, rerun=False, fail_ref=False, interrupted=False, newer=False):
+    def run_case(self, conflict=False, concurrent=False, unapproved=False, tamper_sbom=False, rerun=False, fail_ref=False, interrupted=False, newer=False, bad_binary=False, bad_arch=False, extra_asset=False, altered_asset=False):
         with tempfile.TemporaryDirectory() as work:
             root=Path(work)
-            for name in ("gh","git","docker"):
+            for name in ("gh","git","docker","readelf"):
                 path=root/name; path.write_text(CLIENT); path.chmod(0o700)
             python=root/"python3"
             python.write_text("#!"+sys.executable+"\nimport os,sys,pathlib\n"
@@ -86,6 +99,7 @@ class PromotionScript(unittest.TestCase):
                      VERSION="0.5.0",BACKEND=BE,FRONTEND=FE,DIGEST=DIGEST,RUN_ID="42",
                      TAMPER_SBOM="yes" if tamper_sbom else "no", RERUN="yes" if rerun else "no",
                      FAIL_REF="yes" if fail_ref else "no", NEWER="yes" if newer else "no",
+                     IMAGE_REF=f"{IMAGE}@{DIGEST}", BAD_BINARY="yes" if bad_binary else "no", BAD_ARCH="yes" if bad_arch else "no",
                      RELEASE_NOTES="Public notes",MIGRATION_NOTES="None",ROLLBACK_NOTES="Compatible",
                      GH_TOKEN="test",GITHUB_ACTOR="test")
             decision={"version":"0.5.0","rc_number":1,"backend_commit":BE,"frontend_commit":FE,"digest":DIGEST,"workflow_run":42,"workflow_attempt":1,"accepted_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"status":"pass","evidence_hash":"e"*64,"assessment_hash":"f"*64}
@@ -102,14 +116,22 @@ class PromotionScript(unittest.TestCase):
                     self.assertEqual(process.returncode,0,error)
                 result=subprocess.CompletedProcess(command,0,stderr="")
             else:
-                if interrupted:
+                if interrupted or extra_asset or altered_asset:
                     failure=subprocess.run(command,cwd=ROOT,env={**env,"INTERRUPT":"yes"},capture_output=True,text=True)
                     self.assertNotEqual(failure.returncode,0)
                     self.assertEqual((root/"release-state").read_text(),"draft")
                     self.assertTrue((root/"assets"/"digest.txt").is_file())
+                    if extra_asset:
+                        (root/"assets"/"compose.yaml").write_text("unexpected")
+                    if altered_asset:
+                        (root/"assets"/"digest.txt").write_text("wrong digest")
                 result=subprocess.run(command,cwd=ROOT,env=env,capture_output=True,text=True)
             calls=(root/"calls").read_text()
-            if conflict or unapproved or tamper_sbom or rerun or fail_ref:
+            if extra_asset or altered_asset:
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual((root/"release-state").read_text(),"draft")
+                self.assertNotIn("release edit",calls)
+            elif conflict or unapproved or tamper_sbom or rerun or fail_ref or bad_binary or bad_arch:
                 self.assertNotEqual(result.returncode,0)
                 self.assertNotIn("imagetools create",calls)
                 if not fail_ref:
@@ -121,6 +143,9 @@ class PromotionScript(unittest.TestCase):
                 self.assertEqual((root/"stable").read_text(),DIGEST)
                 self.assertEqual((root/"git-state").read_text(),BE)
                 self.assertEqual((root/"release-state").read_text(),"published")
+                self.assertEqual({asset.name for asset in (root/"assets").iterdir()}, {"digest.txt", "potampad-linux-amd64"})
+                self.assertEqual((root/"assets"/"digest.txt").read_text(),DIGEST+"\n")
+                self.assertEqual((root/"assets"/"potampad-linux-amd64").read_bytes(),b"complete-image-binary")
                 if newer:
                     self.assertNotIn("imagetools create --prefer-index=false --tag ghcr.io/alekseylobanov/potampad:latest",calls)
                     self.assertIn("--latest=false",calls)
@@ -152,6 +177,18 @@ class PromotionScript(unittest.TestCase):
 
     def test_promotion_uses_existing_digest(self):
         self.run_case()
+
+    def test_wrong_binary_identity_blocks_writes(self):
+        self.run_case(bad_binary=True)
+
+    def test_wrong_binary_architecture_blocks_writes(self):
+        self.run_case(bad_arch=True)
+
+    def test_unexpected_release_asset_blocks_retry(self):
+        self.run_case(extra_asset=True)
+
+    def test_changed_release_asset_blocks_retry(self):
+        self.run_case(altered_asset=True)
 
     def test_concurrent_retry_is_idempotent(self):
         self.run_case(concurrent=True)
