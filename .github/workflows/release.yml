@@ -7,7 +7,7 @@ on:
       frontend_commit: {description: Accepted full frontend SHA, required: true, type: string}
       digest: {description: Accepted full OCI digest, required: true, type: string}
       candidate_run: {description: Trusted candidate workflow run ID, required: true, type: string}
-      accepted_at: {description: UTC acceptance time (ISO 8601), required: true, type: string}
+      acceptance: {description: Exact compact public acceptance decision JSON, required: true, type: string}
       release_notes: {description: Reviewed public release notes, required: true, type: string}
       migration_notes: {description: Reviewed public migration instructions, required: true, type: string}
       rollback_notes: {description: Reviewed public rollback instructions, required: true, type: string}
@@ -25,7 +25,7 @@ env:
   FRONTEND: ${{ inputs.frontend_commit }}
   DIGEST: ${{ inputs.digest }}
   RUN_ID: ${{ inputs.candidate_run }}
-  ACCEPTED_AT: ${{ inputs.accepted_at }}
+  ACCEPTANCE_JSON: ${{ inputs.acceptance }}
   RELEASE_NOTES: ${{ inputs.release_notes }}
   MIGRATION_NOTES: ${{ inputs.migration_notes }}
   ROLLBACK_NOTES: ${{ inputs.rollback_notes }}
@@ -67,3 +67,4 @@ jobs:
       - run: sh scripts/promote-release.sh promote
         env:
           GH_TOKEN: ${{ github.token }}
+          APPROVED_ACCEPTANCE_SHA256: ${{ secrets.POTAMPAD_ACCEPTANCE_SHA256 }}

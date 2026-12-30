@@ -121,14 +121,15 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           python3 - <<'PY'
-          import json,os
+          import hashlib,json,os
+          from pathlib import Path
           e=os.environ
-          data={"version":e["VERSION"],"rc_number":int(e["RC_NUMBER"]),"backend_commit":e["BACKEND"],"frontend_commit":e["FRONTEND"],"image":e["IMAGE"],"digest":e["DIGEST"],"workflow_run":int(e["GITHUB_RUN_ID"])}
+          data={"version":e["VERSION"],"rc_number":int(e["RC_NUMBER"]),"backend_commit":e["BACKEND"],"frontend_commit":e["FRONTEND"],"image":e["IMAGE"],"digest":e["DIGEST"],"workflow_run":int(e["GITHUB_RUN_ID"]),"workflow_attempt":int(e["GITHUB_RUN_ATTEMPT"]),"sbom_sha256":hashlib.sha256(Path("sbom.cdx.json").read_bytes()).hexdigest()}
           with open("candidate.json","w") as f: json.dump(data,f,indent=2)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: candidate-${{ github.run_id }}
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             candidate.json
             sbom.cdx.json
