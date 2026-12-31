@@ -73,14 +73,24 @@ func setReviewCut(ctx context.Context, tx *sql.Tx, cut *historyCut, through *int
 	return nil
 }
 
-func reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (ReviewPage, error) {
+func (s *Rooms) reviewList(ctx context.Context, tx *sql.Tx, cut historyCut, q history.Query) (ReviewPage, error) {
 	page := ReviewPage{Event: cut.event, Review: cut.review, Items: []ReviewItem{}}
 	items, err := reviewListItems(ctx, tx, cut, q)
 	if err != nil {
 		return page, err
 	}
 	if q.Detail == "episodes" && q.Filter != feedRun {
-		items = combineEpisodes(items)
+		episodes := combineEpisodes(items, nil)
+		if len(episodes) < len(items) {
+			distant, err := s.episodeBreaks(ctx, tx, cut)
+			if err != nil {
+				return page, err
+			}
+			if len(distant) > 0 {
+				episodes = combineEpisodes(items, distant)
+			}
+		}
+		items = episodes
 		slices.SortFunc(items, compareReviewItem)
 	}
 	items = filterReviewList(items, q)
@@ -417,7 +427,7 @@ SELECT last_revision,event_seq FROM edit_batches WHERE room_id=$1 AND event_seq<
 	return nil
 }
 
-func combineEpisodes(items []ReviewItem) []ReviewItem {
+func combineEpisodes(items []ReviewItem, distant []int64) []ReviewItem {
 	const pause = 8 * time.Second
 	const maxSpan = 45 * time.Second
 	out := make([]ReviewItem, 0, len(items))
@@ -446,7 +456,8 @@ func combineEpisodes(items []ReviewItem) []ReviewItem {
 		}
 		if previousIndex >= 0 {
 			previous := &out[previousIndex]
-			if episode := previous.Episode; episode != nil && previous.author == item.author &&
+			_, moved := slices.BinarySearch(distant, summary.FirstRevision)
+			if episode := previous.Episode; episode != nil && !moved && previous.author == item.author &&
 				episode.LastRevision+1 == summary.FirstRevision && summary.StartedAt.Sub(previous.At) <= pause &&
 				item.At.Sub(episode.StartedAt) <= maxSpan && !containsNoteAnchor(anchors, episode.FirstRevision, summary.LastRevision) {
 				episode.LastRevision = summary.LastRevision

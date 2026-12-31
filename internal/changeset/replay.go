@@ -57,12 +57,69 @@ func (r *Replay) Apply(raw json.RawMessage) ([]PortableChange, error) {
 	}
 	plan := planReplay(sections)
 	portable := portableSections(sections, plan.groups)
+	r.apply(sections, plan)
+	return portable, nil
+}
+
+// ApplyWithLineGap compares the previous edit's ending position with the
+// first changed source position in this revision's input document. The
+// returned end is the last changed position in the resulting document.
+// A negative previous end or an empty change has no location signal.
+func (r *Replay) ApplyWithLineGap(raw json.RawMessage, previousEnd, maxLines int) (end int, distant bool, err error) {
+	sections, err := Decode(raw)
+	if err != nil {
+		return -1, false, err
+	}
+	if err := r.validate(sections); err != nil {
+		return -1, false, err
+	}
+	if previousEnd > len(r.units) {
+		return -1, false, fmt.Errorf("previous edit position exceeds document: %w", ErrInvalidChangeSet)
+	}
+	first, end := changedPositions(sections)
+	if first >= 0 && previousEnd >= 0 {
+		distant = r.lineGapExceeds(previousEnd, first, maxLines)
+	}
+	r.apply(sections, planReplay(sections))
+	return end, distant, nil
+}
+
+func changedPositions(sections []Section) (first, end int) {
+	first, end = -1, -1
+	before, after := 0, 0
+	for _, section := range sections {
+		if section.Changed {
+			if first < 0 {
+				first = before
+			}
+			after += insertedUnits(section.Insert)
+			end = after
+		} else {
+			after += section.Length
+		}
+		before += section.Length
+	}
+	return first, end
+}
+
+func (r *Replay) lineGapExceeds(from, to, maxLines int) bool {
+	for _, unit := range r.units[min(from, to):max(from, to)] {
+		if unit == '\n' {
+			maxLines--
+			if maxLines < 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *Replay) apply(sections []Section, plan replayPlan) {
 	if plan.shifts > 1 {
 		r.applyLinear(sections, plan.maxGrowth)
 	} else {
 		r.applyLocal(sections)
 	}
-	return portable, nil
 }
 
 func (r *Replay) validate(sections []Section) error {

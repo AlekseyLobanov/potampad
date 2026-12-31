@@ -81,7 +81,7 @@ func (s *Rooms) readHistoryView(ctx context.Context, tx *sql.Tx, cut historyCut,
 		if err := setReviewCut(ctx, tx, &cut, q.ThroughReview); err != nil {
 			return ReviewPage{}, err
 		}
-		return reviewList(ctx, tx, cut, q)
+		return s.reviewList(ctx, tx, cut, q)
 	case history.ReviewDataView:
 		if err := setReviewCut(ctx, tx, &cut, q.ThroughReview); err != nil {
 			return history.ReviewData{}, err
@@ -285,37 +285,48 @@ func reviewFacts(ctx context.Context, tx *sql.Tx, cut historyCut, after, through
 }
 
 func reviewFactPage(ctx context.Context, tx *sql.Tx, cut historyCut, after, through int64, metrics *changeset.Metrics) ([]revisionFact, error) {
+	facts := make([]revisionFact, 0, through-after)
+	err := visitRevisionBatches(ctx, tx, cut, after, through, func(batch revisionBatch) error {
+		var err error
+		facts, err = applyReviewBatch(batch, metrics, after, through, facts)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(facts)) != through-after {
+		return nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
+	}
+	return facts, nil
+}
+
+func visitRevisionBatches(ctx context.Context, tx *sql.Tx, cut historyCut, after, through int64, visit func(revisionBatch) error) error {
 	archive, err := loadEventArchive(ctx, tx, cut.state.Room.Status == access.ClosedStatus,
 		cut.state.Room.ID, after, through, archiveByRevision)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT b.base_revision,b.client_id,b.batch_id,e.seq,e.participant_id,e.recorded_at,e.payload,e.archive_first
 FROM edit_batches b JOIN room_events e ON e.room_id=b.room_id AND e.seq=b.event_seq
 WHERE b.room_id=$1 AND b.last_revision>$2 AND b.base_revision<$3 ORDER BY b.base_revision`, cut.state.Room.ID, after, through)
 	if err != nil {
-		return nil, fmt.Errorf("read accepted revision range: %w", err)
+		return fmt.Errorf("read accepted revision range: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	facts := make([]revisionFact, 0, through-after)
 	for rows.Next() {
 		batch, err := readRevisionBatch(rows, archive)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		facts, err = applyReviewBatch(batch, metrics, after, through, facts)
-		if err != nil {
-			return nil, err
+		if err := visit(batch); err != nil {
+			return err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate accepted revision range: %w", err)
+		return fmt.Errorf("iterate accepted revision range: %w", err)
 	}
-	if int64(len(facts)) != through-after {
-		return nil, fmt.Errorf("incomplete accepted revision range: %w", errDatabase)
-	}
-	return facts, nil
+	return nil
 }
 
 type revisionBatch struct {

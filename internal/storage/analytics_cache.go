@@ -133,6 +133,24 @@ func (c *analyticsCache) get(key string, now time.Time, target any) bool {
 	return json.Unmarshal(data, target) == nil
 }
 
+// previous returns the newest retained version strictly before the requested
+// cut. Callers must still authorize the request and verify its current cut.
+func (c *analyticsCache) previous(family string, version int64, now time.Time, target any) bool {
+	c.mu.Lock()
+	c.expire(now)
+	element := c.families[family]
+	if element == nil || element.Value.(*analyticsCacheEntry).version >= version {
+		c.mu.Unlock()
+		return false
+	}
+	entry := element.Value.(*analyticsCacheEntry)
+	entry.usedAt = now
+	c.lru.MoveToFront(element)
+	data := entry.data
+	c.mu.Unlock()
+	return json.Unmarshal(data, target) == nil
+}
+
 func (c *analyticsCache) put(key string, built time.Time, ttl time.Duration, value any) {
 	c.putVersion(key, "", 0, built, ttl, value)
 }

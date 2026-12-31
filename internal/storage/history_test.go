@@ -539,7 +539,7 @@ func TestFilteredReviewVersionDetectsRevisionOrderAndEpisodeGrowth(t *testing.T)
 		Kind: feedEdit, Group: &history.SealedGroup{GroupSummary: next},
 		At: at.Add(time.Second), Event: 2, author: "same",
 	})
-	original, merged := combineEpisodes(before), combineEpisodes(after)
+	original, merged := combineEpisodes(before, nil), combineEpisodes(after, nil)
 	if len(merged) != 1 || merged[0].Episode.FirstRevision != original[0].Episode.FirstRevision ||
 		merged[0].Episode.LastRevision != 2 {
 		t.Fatalf("expected an extension to the same episode: %+v", merged)

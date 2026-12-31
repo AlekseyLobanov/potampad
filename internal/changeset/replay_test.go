@@ -191,3 +191,32 @@ func FuzzPortableReplay(f *testing.F) {
 		}
 	})
 }
+
+func TestReplayLineGap(t *testing.T) {
+	replay, err := NewReplay("a\nb\nc\nd\ne\nf\ng\nh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := -1
+	for _, step := range []struct {
+		raw     string
+		end     int
+		distant bool
+	}{
+		{`[[0,"😀"],15]`, 2, false},
+		{`[12,[0,"X"],5]`, 13, false}, // Five lines from the preceding edit.
+		{`[[0,"Y"],18]`, 1, false},
+		{`[16,[0,"Z"],3]`, 17, true},       // Six lines.
+		{`[[0,"",""],17,[1],2]`, 18, true}, // Multi-range; insertion shifts the last change.
+		{`[20]`, -1, false},                // No change has no position.
+	} {
+		var distant bool
+		end, distant, err = replay.ApplyWithLineGap(json.RawMessage(step.raw), end, 5)
+		if err != nil || end != step.end || distant != step.distant {
+			t.Fatalf("line gap %s: end=%d distant=%t err=%v, want end=%d distant=%t", step.raw, end, distant, err, step.end, step.distant)
+		}
+	}
+	if _, _, err := replay.ApplyWithLineGap(json.RawMessage(`[20]`), 21, 5); err == nil {
+		t.Fatal("invalid previous position accepted")
+	}
+}
