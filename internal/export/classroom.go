@@ -102,11 +102,11 @@ type PackRun struct {
 
 // WriteClassroom writes members sequentially. The producer owns snapshot reads and
 // supplies streams, never filesystem paths. Every stream becomes a regular member.
-func WriteClassroom(ctx context.Context, dst io.Writer, manifest PackManifest, produce func(func(string, io.Reader) error) error) error {
-	return writeClassroom(ctx, dst, &manifest, produce)
+func WriteClassroom(ctx context.Context, dst io.Writer, manifest PackManifest, produce func(func(string, io.Reader) error) error, signers ...*Signer) error {
+	return writeClassroom(ctx, dst, &manifest, produce, signers...)
 }
 
-func writeClassroom(ctx context.Context, dst io.Writer, manifest *PackManifest, produce func(func(string, io.Reader) error) error) error {
+func writeClassroom(ctx context.Context, dst io.Writer, manifest *PackManifest, produce func(func(string, io.Reader) error) error, signers ...*Signer) error {
 	if produce == nil {
 		return fmt.Errorf("missing archive producer: %w", errors.ErrUnsupported)
 	}
@@ -148,7 +148,7 @@ func writeClassroom(ctx context.Context, dst io.Writer, manifest *PackManifest, 
 	if err != nil {
 		return fmt.Errorf("create archive manifest: %w", err)
 	}
-	if err = json.NewEncoder(member).Encode(manifest); err != nil {
+	if err = writeManifest(member, manifest, signers...); err != nil {
 		return fmt.Errorf("write archive manifest: %w", err)
 	}
 	if err = ctx.Err(); err != nil {
@@ -158,6 +158,16 @@ func writeClassroom(ctx context.Context, dst io.Writer, manifest *PackManifest, 
 		return fmt.Errorf("close classroom archive: %w", err)
 	}
 	return nil
+}
+
+func writeManifest(dst io.Writer, manifest *PackManifest, signers ...*Signer) error {
+	// PackManifest contains only JSON-serializable fields.
+	raw, _ := json.Marshal(manifest)
+	writer, finish := signedWriter(dst, classroomDomain, signers...)
+	if _, err := writer.Write(raw[:len(raw)-1]); err != nil {
+		return fmt.Errorf("write archive manifest: %w", err)
+	}
+	return finish()
 }
 
 func safeMember(name string) bool {
@@ -297,7 +307,7 @@ type ClassroomPack struct {
 
 // WriteClassroomPack assembles the canonical tree, deriving counters/finality
 // and member paths rather than accepting caller-supplied member inventories.
-func WriteClassroomPack(ctx context.Context, dst io.Writer, pack ClassroomPack) error {
+func WriteClassroomPack(ctx context.Context, dst io.Writer, pack ClassroomPack, signers ...*Signer) error {
 	if err := validateClassroomPack(pack); err != nil {
 		return err
 	}
@@ -329,7 +339,7 @@ func WriteClassroomPack(ctx context.Context, dst io.Writer, pack ClassroomPack) 
 			if err = prepareClassroomRoom(room, pack.Datasets, manifest.Rooms); err != nil {
 				return err
 			}
-			if err = writeClassroomRoom(ctx, add, &manifest, room); err != nil {
+			if err = writeClassroomRoom(ctx, add, &manifest, room, signers...); err != nil {
 				return err
 			}
 			rows = append(rows, append([]string(nil), room.Summary...))
@@ -340,7 +350,7 @@ func WriteClassroomPack(ctx context.Context, dst io.Writer, pack ClassroomPack) 
 			return err
 		}
 		return add("summary.csv", strings.NewReader(summary.String()))
-	})
+	}, signers...)
 }
 
 func addDataset(add func(string, io.Reader) error, prefix string, file ClassroomFile) error {
@@ -350,7 +360,7 @@ func addDataset(add func(string, io.Reader) error, prefix string, file Classroom
 	return add(prefix+file.Name, file.Source)
 }
 
-func writeClassroomRoom(ctx context.Context, add func(string, io.Reader) error, manifest *PackManifest, room *ClassroomRoom) error {
+func writeClassroomRoom(ctx context.Context, add func(string, io.Reader) error, manifest *PackManifest, room *ClassroomRoom, signers ...*Signer) error {
 	entry := room.Entry
 	if err := validateClassroomRoom(room, manifest); err != nil {
 		return err
@@ -379,7 +389,7 @@ func writeClassroomRoom(ctx context.Context, add func(string, io.Reader) error, 
 		return fmt.Errorf("parse archive timestamp: %w", err)
 	}
 	// One history is already retained by the caller. A pipe avoids a second full JSON copy.
-	if err := addGenerated(ctx, add, entry.Files.History, func(dst io.Writer) error { return Write(ctx, dst, history) }); err != nil {
+	if err := addGenerated(ctx, add, entry.Files.History, func(dst io.Writer) error { return Write(ctx, dst, history, signers...) }); err != nil {
 		return err
 	}
 	environment, err := json.Marshal(room.Environment)
@@ -498,8 +508,11 @@ func validateClassroomRoom(room *ClassroomRoom, manifest *PackManifest) error {
 		return err
 	}
 	cut := room.History.Boundary
-	if room.History.Final.Revision != cut.Revision || room.History.Initial.Revision != 0 || entry.EventSeq != cut.EventSeq || entry.Revision != cut.Revision || entry.ReviewSeq < 0 || entry.MetadataVersion < 0 || cut.Revision < 0 || cut.EventSeq < 0 {
+	if room.History.Final.Revision != cut.Revision || room.History.Initial.Revision != 0 || entry.EventSeq != cut.EventSeq || entry.Revision != cut.Revision || entry.ReviewSeq != cut.ReviewSeq || entry.ReviewSeq < 0 || entry.MetadataVersion < 0 || cut.Revision < 0 || cut.EventSeq < 0 {
 		return fmt.Errorf("inconsistent room cut: %w", errors.ErrUnsupported)
+	}
+	if review := room.History.Review; review != nil && (review.Event != cut.EventSeq || review.Review != cut.ReviewSeq) {
+		return fmt.Errorf("inconsistent room review cut: %w", errors.ErrUnsupported)
 	}
 	expected := map[string]any{"id": entry.RoomID, "status": entry.Status, "version": entry.MetadataVersion, "as_of": manifest.AsOf, "is_final": entry.Status == packClosed, "through_event_seq": entry.EventSeq, "through_review_seq": entry.ReviewSeq}
 	var metadata map[string]json.RawMessage

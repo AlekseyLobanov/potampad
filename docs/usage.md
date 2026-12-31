@@ -48,6 +48,7 @@ Editing supports more languages than execution. The available runtimes are
    Use **Back to live** to resume following the document.
 4. Save **Export JSON** before the retention period ends. Treat the download
    as private. It contains the session history and may include deleted text.
+   Open it with **Open history file** on the home page to review locally.
 
 If participant context tracking is enabled, visibility, focus and connection
 changes can appear in the review. Tell participants about collection beforehand.

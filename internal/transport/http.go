@@ -151,7 +151,7 @@ func buildRouter(cfg config.Config, diagnostic *health.Service, ready func(conte
 		}
 		r.Handle(route.method, route.path, handler)
 	}
-	static := webui.Handler()
+	static := webui.Handler(cfg.HistorySigner().PublicKeys())
 	r.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
 			writeAPIError(c, http.StatusNotFound, "not_found", "API route not found")

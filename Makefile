@@ -59,6 +59,7 @@ lint:
 test:
 	rm -f coverage.out
 	$(GO) test -mod=readonly -race -covermode=atomic -coverprofile=coverage.out ./...
+	$(GO) test -mod=readonly -race scripts/simulate-users.go scripts/simulate-users_test.go
 
 coverage: test
 	$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'

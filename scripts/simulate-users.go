@@ -685,7 +685,7 @@ func checkExport(decoder *json.Decoder) error {
 	if err := expectJSON(decoder, '}'); err != nil {
 		return err
 	}
-	if format != "potampad-history" || version != 1 || !hasFinal || !hasEvents ||
+	if format != "potampad-history" || (version != 1 && version != historyexport.FormatVersion) || !hasFinal || !hasEvents ||
 		cut.EventSeq < 1 || cut.EventSeq != seq || cut.Revision != document.Revision {
 		return errors.New("invalid history export cut")
 	}

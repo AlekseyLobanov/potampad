@@ -15,6 +15,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/access"
 	"github.com/AlekseyLobanov/potampad/internal/alias"
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/viper"
@@ -24,6 +25,8 @@ var errInvalidConfig = errors.New("invalid configuration")
 
 // Config contains startup-only deployment settings and the defaults for new rooms.
 type Config struct {
+	HistorySigning         HistorySigning `mapstructure:"history_signing" json:"-"`
+	historySigner          *export.Signer
 	AnalyticsCache         AnalyticsCache           `mapstructure:"analytics_cache"`
 	Protection             Protection               `mapstructure:"protection"`
 	RuntimeConfig          RuntimeConfig            `mapstructure:"runtime_config"`
@@ -67,6 +70,30 @@ func (a Archive) validate() error {
 		return fmt.Errorf("archive limits: %w", errInvalidConfig)
 	}
 	return nil
+}
+
+// HistorySigning configures installation-wide export signing and old trusted keys.
+type HistorySigning struct {
+	Enabled               bool     `mapstructure:"enabled"`
+	PrivateKeyFile        string   `mapstructure:"private_key_file"`
+	TrustedPublicKeyFiles []string `mapstructure:"trusted_public_key_files"`
+}
+
+// HistorySigner is resolved and validated once by Load.
+func (cfg Config) HistorySigner() *export.Signer { return cfg.historySigner }
+
+func (h HistorySigning) load() (*export.Signer, error) {
+	if h.Enabled != (h.PrivateKeyFile != "") {
+		return nil, fmt.Errorf("history_signing.enabled requires a private_key_file and vice versa: %w", errInvalidConfig)
+	}
+	if !h.Enabled && len(h.TrustedPublicKeyFiles) == 0 {
+		return nil, nil
+	}
+	signer, err := export.NewSigner(h.PrivateKeyFile, h.TrustedPublicKeyFiles)
+	if err != nil {
+		return nil, fmt.Errorf("load history signing keys: %w", err)
+	}
+	return signer, nil
 }
 
 type Server struct {
@@ -352,7 +379,7 @@ func decodeEditable(raw json.RawMessage, dst any) error {
 	return nil
 }
 
-func (cfg Config) validateRuntime() error {
+func (cfg *Config) validateRuntime() error {
 	if cfg.Server.Listen == "" || len(cfg.Logging.Outputs) == 0 {
 		return fmt.Errorf("server or logging: %w", errInvalidConfig)
 	}
@@ -397,6 +424,11 @@ func (cfg Config) validateRuntime() error {
 	}); err != nil {
 		return fmt.Errorf("alias configuration: %w", err)
 	}
+	signer, err := cfg.HistorySigning.load()
+	if err != nil {
+		return fmt.Errorf("load history signing configuration: %w", err)
+	}
+	cfg.historySigner = signer
 	return nil
 }
 
@@ -413,7 +445,7 @@ func validMetricsPath(value string) bool {
 	}
 	first, _, _ := strings.Cut(strings.TrimPrefix(value, "/"), "/")
 	switch first {
-	case "api", "healthz", "readyz", "admin", "r", "room", "assets", "index.html":
+	case "api", "healthz", "readyz", "admin", "r", "room", "assets", "index.html", "history", "history-viewer.html":
 		return false
 	default:
 		return true
@@ -510,6 +542,9 @@ func defaults() map[string]any {
 	values["metrics.history.sample_interval"] = defaultMetricsInterval
 	values["metrics.history.retention"] = defaultMetricsRetention
 	values["metrics.history.max_memory"] = defaultMetricsMemory
+	values["history_signing.enabled"] = false
+	values["history_signing.private_key_file"] = ""
+	values["history_signing.trusted_public_key_files"] = []string{}
 	values[creationKey] = true
 	return values
 }

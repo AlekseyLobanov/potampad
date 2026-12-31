@@ -46,7 +46,9 @@ func serverComponents() fx.Option {
 			},
 			func(cfg config.Config, store *storage.Rooms, runtime *runtimeconfig.Provider) *admin.Service {
 				return newAdminService(cfg, store, runtime)
-			}, newReadiness, presence.NewService, realtime.NewHub, newExportRouter, newClassroomStager, storage.NewClassroomExports, newHTTPServer),
+			}, newReadiness, presence.NewService, realtime.NewHub, newExportRouter, newClassroomStager, func(cfg config.Config, rooms *storage.Rooms, stage *export.ClassroomStager) *storage.ClassroomExports {
+				return storage.NewClassroomExports(rooms, stage, cfg.HistorySigner())
+			}, newHTTPServer),
 		fx.Invoke(registerHTTP, registerOperations, registerDrain),
 	)
 }

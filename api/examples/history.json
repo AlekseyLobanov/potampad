@@ -1,33 +1,53 @@
 {
   "format": "potampad-history",
-  "format_version": 1,
+  "format_version": 2,
   "position_encoding": "utf-16",
   "line_ending": "LF",
   "exported_at": "2026-12-20T10:01:00Z",
   "cut": {
     "through_event_seq": 3,
     "through_revision": 1,
-    "room_status_at_cut": "closed"
+    "room_status_at_cut": "closed",
+    "through_review_seq": 0
   },
-  "room": {"alias": "quiet-blue-hippo"},
+  "room": {
+    "alias": "quiet-blue-hippo",
+    "created_at": "2026-12-20T10:00:00Z",
+    "started_at": null,
+    "closed_at": "2026-12-20T10:00:30Z"
+  },
   "policy": {
     "settings_schema_version": 1,
     "analytics_version": "heuristics.v1",
     "policy_id": "default-v1",
     "ttl_ms": 604800000
   },
-  "initial_document": {"revision": 0, "text": "", "language": "python"},
-  "final_document": {"revision": 1, "text": "x = 1\n", "language": "python"},
+  "initial_document": {
+    "revision": 0,
+    "text": "",
+    "language": "python"
+  },
+  "final_document": {
+    "revision": 1,
+    "text": "x = 1\n",
+    "language": "python"
+  },
   "pending_group": null,
   "participants": [
-    {"id": "019b3f00-0000-7000-8000-000000000003", "initial_display_name": "Alex", "display_name_at_cut": "Alex"}
+    {
+      "id": "019b3f00-0000-7000-8000-000000000003",
+      "initial_display_name": "Alex",
+      "display_name_at_cut": "Alex"
+    }
   ],
   "events": [
     {
       "seq": 1,
       "type": "room.created",
       "recorded_at": "2026-12-20T10:00:00Z",
-      "payload": {"initial_language": "python"}
+      "payload": {
+        "initial_language": "python"
+      }
     },
     {
       "seq": 2,
@@ -38,13 +58,23 @@
       "updates": [
         {
           "revision": 1,
-          "changes": [{"from": 0, "to": 0, "insert": "x = 1\n"}],
+          "changes": [
+            {
+              "from": 0,
+              "to": 0,
+              "insert": "x = 1\n"
+            }
+          ],
           "input_kind": "paste",
           "input_kind_source": "client"
         }
       ]
     },
-    {"seq": 3, "type": "room.closed", "recorded_at": "2026-12-20T10:00:30Z"}
+    {
+      "seq": 3,
+      "type": "room.closed",
+      "recorded_at": "2026-12-20T10:00:30Z"
+    }
   ],
   "groups": [
     {
@@ -59,5 +89,24 @@
       "op_count": 1,
       "end_reason": "operation"
     }
-  ]
+  ],
+  "review": {
+    "through_event_seq": 3,
+    "through_review_seq": 0,
+    "notes": [],
+    "note_changes": [],
+    "intervals": [],
+    "note_versions": []
+  },
+  "summary": {
+    "participant_count": 1,
+    "revision_count": 1,
+    "event_count": 3,
+    "execution_count": 0,
+    "completed_execution_count": 0,
+    "paste_count": 1,
+    "note_count": 0,
+    "event_span_ms": 30000,
+    "interview_duration_ms": null
+  }
 }

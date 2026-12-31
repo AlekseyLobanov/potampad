@@ -151,8 +151,12 @@ func (s *ClassroomExports) PrepareArtifact(ctx context.Context, p Principal, id,
 		if kind == artifactHistory || kind == artifactMetadata || kind == artifactEnvironment {
 			contentType = "application/json"
 		}
-		info = ClassroomArtifactInfo{Filename: "potampad-room-" + id + "-" + name, ContentType: contentType, AsOf: now, IsFinal: room.Entry.IsFinal, EventSeq: room.Entry.EventSeq, ReviewSeq: room.Entry.ReviewSeq, Revision: room.Entry.Revision, MetadataVersion: room.Entry.MetadataVersion}
-		if err = writeClassroomArtifact(ctx, dst, kind, room); err != nil {
+		filename := "potampad-room-" + id + "-" + name
+		if kind == artifactHistory {
+			filename = export.HistoryFilename(room.History)
+		}
+		info = ClassroomArtifactInfo{Filename: filename, ContentType: contentType, AsOf: now, IsFinal: room.Entry.IsFinal, EventSeq: room.Entry.EventSeq, ReviewSeq: room.Entry.ReviewSeq, Revision: room.Entry.Revision, MetadataVersion: room.Entry.MetadataVersion}
+		if err = writeClassroomArtifact(ctx, dst, kind, room, s.signer); err != nil {
 			return err
 		}
 		if err = tx.Commit(); err != nil {
@@ -167,11 +171,11 @@ func (s *ClassroomExports) PrepareArtifact(ctx context.Context, p Principal, id,
 	return &PreparedClassroomArtifact{service: s, principal: p, groupID: groupID, roomID: id, staged: staged, info: info}, nil
 }
 
-func writeClassroomArtifact(ctx context.Context, dst io.Writer, kind string, room *export.ClassroomRoom) error {
+func writeClassroomArtifact(ctx context.Context, dst io.Writer, kind string, room *export.ClassroomRoom, signer *export.Signer) error {
 	var err error
 	switch kind {
 	case artifactHistory:
-		if err := export.Write(ctx, dst, room.History); err != nil {
+		if err := export.Write(ctx, dst, room.History, signer); err != nil {
 			return fmt.Errorf("write artifact history: %w", err)
 		}
 		return nil

@@ -493,6 +493,10 @@ func readReviewData(ctx context.Context, tx *sql.Tx, cut historyCut) (history.Re
 	if err != nil {
 		return history.ReviewData{}, err
 	}
+	return projectReviewData(ctx, tx, cut, journal)
+}
+
+func projectReviewData(ctx context.Context, tx *sql.Tx, cut historyCut, journal []history.ReviewNote) (history.ReviewData, error) {
 	intervals, err := readReviewIntervals(ctx, tx, cut)
 	if err != nil {
 		return history.ReviewData{}, err

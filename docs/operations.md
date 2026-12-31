@@ -42,6 +42,68 @@ UID 10001 write permission. Run `migrate up` against the same data volume and
 configuration used by `serve`. Terminate gracefully with SIGTERM and allow at
 least 10 seconds for shutdown.
 
+## History signing
+
+History signing is off by default. Existing installations produce unsigned
+history and Classroom exports until an operator explicitly enables signing.
+Generate an installation-specific Ed25519 key once in a protected directory.
+The private file must be readable by the service account only (or by the service
+and an authorized operator group). Keep it outside source control and build
+contexts. The following commands use OpenSSL and create a PKCS#8 private PEM
+and a PKIX public PEM.
+
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out history-signing.pem
+openssl pkey -in history-signing.pem -pubout -out history-signing-public.pem
+```
+
+Set the paths in the installation configuration and restart all processes.
+
+```toml
+[history_signing]
+enabled = true
+private_key_file = "/etc/potampad/secrets/history-signing.pem"
+trusted_public_key_files = ["/etc/potampad/keys/history-previous-public.pem"]
+```
+
+The optional public PEM above is an example of a previous signing key; omit the
+entry or use an empty list for a new installation. A public key from another
+installation can be added here after its provenance is confirmed. No private
+key from that installation is needed for verification.
+
+Equivalent environment variables are `POTAMPAD_HISTORY_SIGNING_ENABLED`,
+`POTAMPAD_HISTORY_SIGNING_PRIVATE_KEY_FILE` and
+`POTAMPAD_HISTORY_SIGNING_TRUSTED_PUBLIC_KEY_FILES`. The last is a comma-separated
+list of public PEM file paths when set via the environment. The active public
+key is derived automatically. Explicit TOML takes precedence over environment
+fallbacks. A missing, invalid or unreadable configured key or a mismatched
+enable flag causes startup/configuration validation to fail. The server never
+generates a replacement key automatically. Replicas of the installation need
+the same active key and trusted public-key list.
+
+Store an encrypted backup of the private PEM and deployment configuration in
+an operator-controlled secret store. Retain the old public PEMs separately
+for verification. Before rotating, distribute the new public key to all
+installation viewers via `trusted_public_key_files` alongside the existing
+active key. After distributing updated viewer copies, switch every replica to
+the new private PEM and keep the previous public PEM in the trusted list. To
+stop signing while retaining verification, remove the private key path and
+disable signing, keeping the desired public PEM list. Remove a compromised
+public key from the list to revoke trust. Users of earlier standalone copies
+must obtain updated copies from `/history-viewer.html` to see the new trust set.
+
+The viewer is available at `/history`. Download its standalone HTML from
+`/history-viewer.html` before going offline. Both use the installation's trusted
+public keys. Obtain viewer copies separately from an authenticated installation
+origin (normally HTTPS). If the browser lacks Ed25519 Web Crypto verification,
+local history replay remains available. A signature attests to the installation
+that issued the file and to its byte integrity. It cannot identify a person
+behind a display name or keep the history confidential. Consult the
+[signature profile](../api/history.md#signature-profile-v1) for independent
+verification and the [Compose procedure](deploy/README.md#history-signing-with-docker-secrets)
+for containers.
+
 ## Administrator access
 
 Set `admin.token_file` to the path of a protected file containing a strong

@@ -16,6 +16,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/alias"
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/AlekseyLobanov/potampad/internal/protection"
@@ -31,6 +32,7 @@ import (
 const maxRoomBody = 16 << 10
 
 type roomHTTP struct {
+	signer          *export.Signer
 	protection      func() config.Protection
 	pow             *protection.PoW
 	administrator   *admin.Service
@@ -52,6 +54,7 @@ func newRoomHTTP(service *room.Service, cfg config.Config) *roomHTTP {
 		return cfg.Protection
 	}
 	return &roomHTTP{
+		signer:          cfg.HistorySigner(),
 		protection:      policy,
 		pow:             protection.NewPoW(policy, cfg.Protection.PoW.Secret),
 		service:         service,
