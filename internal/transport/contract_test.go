@@ -47,7 +47,7 @@ func TestRouteParity(t *testing.T) {
 	}
 	for _, route := range got {
 		method, path, _ := strings.Cut(route, " ")
-		if path == "/api/v1/capabilities" {
+		if path == "/api/v1/capabilities" || path == "/api/v1/version" {
 			continue
 		}
 		path = regexp.MustCompile(`\{[a-z_]+\}`).ReplaceAllString(path, "demo")

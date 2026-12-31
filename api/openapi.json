@@ -6,6 +6,35 @@
     "description": "PotamPad v1 protocol contract. Timestamps use UTC RFC 3339. Durations use integer milliseconds. Browser mutations in cookie mode require X-PotamPad-CSRF: 1 and an Origin matching the configured public URL. The browser client uses same-origin requests. Room and admin sessions are separate. See examples/v1.json. Browser sessions use HttpOnly SameSite cookies and Secure. An active delegated review session takes precedence for its room until logout."
   },
   "paths": {
+    "/api/v1/version": {
+      "get": {
+        "operationId": "serverVersion",
+        "summary": "Read public server build metadata",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Build metadata for the running server. Unknown product versions or source revisions are null.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerVersion"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "capabilities",
@@ -13337,6 +13366,51 @@
           "word_count",
           "min_length",
           "max_length"
+        ]
+      },
+      "ServerVersion": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "nullable": true,
+            "description": "Embedded PotamPad product release version."
+          },
+          "backend_commit": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "frontend_commit": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "api_version": {
+            "type": "string",
+            "enum": [
+              "v1"
+            ]
+          },
+          "supported_protocol_versions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "backend_commit",
+          "frontend_commit",
+          "api_version",
+          "supported_protocol_versions"
         ]
       },
       "Capabilities": {

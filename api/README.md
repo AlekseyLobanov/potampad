@@ -16,6 +16,17 @@ Read `public_creation_enabled` before offering room creation. Inspect
 `runtime_profiles` for available execution environments. The `/api/v1` HTTP
 prefix, room protocol and product release version are independent.
 
+Read the running build's public metadata without credentials:
+
+```sh
+curl -fsS http://localhost:8080/api/v1/version
+```
+
+The response contains `version`, `backend_commit`, `frontend_commit`,
+`api_version`, and `supported_protocol_versions`. The release version and
+source revisions come from the same embedded metadata as `potampad version
+--json`; unavailable values are `null`. The response is non-cacheable.
+
 A running server with room services reports `stage` as `v1` and
 `room_operations_available` as `true`. An API-only build can still manage
 rooms while exposing an empty runtime catalog.

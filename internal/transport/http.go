@@ -15,6 +15,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 
 	"github.com/AlekseyLobanov/potampad/internal/admin"
+	"github.com/AlekseyLobanov/potampad/internal/buildinfo"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/presence"
 	"github.com/AlekseyLobanov/potampad/internal/realtime"
@@ -136,6 +137,7 @@ func buildRouter(cfg config.Config, diagnostic *health.Service, ready func(conte
 			r.Use(management.middleware)
 		}
 	}
+	r.GET("/api/v1/version", versionHandler())
 	r.GET("/api/v1/capabilities", capabilitiesHandler(cfg, service, func() bool {
 		return administrator != nil && len(exports) > 0 && exports[0] != nil && exports[0].Ready()
 	}))
@@ -184,6 +186,21 @@ func configuredRoomHTTP(service *room.Service, cfg config.Config, ready func(con
 	return h
 }
 
+func supportedProtocolVersions() []int {
+	return []int{1, collaboration.ExecutionProtocol, collaboration.ClassroomProtocol}
+}
+
+func versionHandler() gin.HandlerFunc {
+	response := struct {
+		buildinfo.Info
+		APIVersion                string `json:"api_version"`
+		SupportedProtocolVersions []int  `json:"supported_protocol_versions"`
+	}{buildinfo.Current(), "v1", supportedProtocolVersions()}
+	return func(c *gin.Context) {
+		writeRoomJSON(c, http.StatusOK, response)
+	}
+}
+
 func capabilitiesHandler(cfg config.Config, service *room.Service, classroom ...func() bool) gin.HandlerFunc {
 	runtimes := webui.DefaultRuntimeRegistry()
 	return func(c *gin.Context) {
@@ -207,7 +224,7 @@ func capabilitiesHandler(cfg config.Config, service *room.Service, classroom ...
 			}
 		}
 		response := gin.H{
-			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": []int{1, 2, 3}, "classroom_available": service != nil && len(classroom) > 0 && classroom[0] != nil && classroom[0](), "room_operations_available": service != nil,
+			stageKey: stage, "protocol_version": collaboration.ExecutionProtocol, "supported_protocol_versions": supportedProtocolVersions(), "classroom_available": service != nil && len(classroom) > 0 && classroom[0] != nil && classroom[0](), "room_operations_available": service != nil,
 			"runtime_profiles":        runtimes.Catalog(),
 			"group_review_max_ttl_ms": storage.MaxGroupReviewTTL.Milliseconds(),
 			"public_creation_enabled": public, "alias": cfg.Alias, "languages": cfg.RoomDefaults.AllowedLanguages,
