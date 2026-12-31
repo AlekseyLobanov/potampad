@@ -21,12 +21,47 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U potampad_test -d potampad_contract"
+          --health-cmd "pg_isready -h 127.0.0.1 -U potampad_test -d potampad_contract"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - name: Check PostgreSQL service connectivity
+        id: postgres
+        shell: bash
+        env:
+          POSTGRES_HOST_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          if [[ "${GITEA_ACTIONS:-}" == true ]]; then
+            host=postgres
+            port=5432
+          else
+            host=127.0.0.1
+            port=${POSTGRES_HOST_PORT:-}
+          fi
+          if [[ ! "$port" =~ ^[0-9]+$ ]]; then
+            echo "PostgreSQL service port is missing or invalid" >&2
+            exit 1
+          fi
+          python3 - "$host" "$port" <<'PY'
+          import socket
+          import sys
+          import time
+
+          endpoint = (sys.argv[1], int(sys.argv[2]))
+          deadline = time.monotonic() + 60
+          while True:
+              try:
+                  with socket.create_connection(endpoint, timeout=3):
+                      break
+              except OSError:
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(1)
+          print(f"PostgreSQL service reachable at {endpoint[0]}:{endpoint[1]}")
+          PY
+          printf 'host=%s\nport=%s\n' "$host" "$port" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
@@ -34,9 +69,10 @@ jobs:
         run: sudo sh .gitlab/ci/install-lint.sh
       - run: make check
         env:
-          POTAMPAD_TEST_POSTGRES_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }} user=potampad_test password=local_test dbname=potampad_contract sslmode=disable
+          POTAMPAD_TEST_POSTGRES_DSN: host=${{ steps.postgres.outputs.host }} port=${{ steps.postgres.outputs.port }} user=potampad_test password=local_test dbname=potampad_contract sslmode=disable
       - run: ./bin/potampad config validate --config config.example.toml
       - name: Send coverage to Coveralls
+        if: ${{ github.server_url == 'https://github.com' }}
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329
         with:
           file: coverage.out
