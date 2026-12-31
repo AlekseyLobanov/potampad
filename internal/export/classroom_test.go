@@ -400,6 +400,20 @@ func TestClassroomFinalRevisionMismatch(t *testing.T) {
 	}
 }
 
+func TestClassroomReviewBoundaryMismatch(t *testing.T) {
+	room := fixRoundRoom()
+	room.History.Boundary.ReviewSeq = 1
+	if err := WriteClassroomPack(context.Background(), io.Discard, fixRoundPack(room)); err == nil {
+		t.Fatal("accepted contradictory review sequence")
+	}
+	room = fixRoundRoom()
+	room.History.Review = &ReviewData{}
+	room.History.Review.Event = 1
+	if err := WriteClassroomPack(context.Background(), io.Discard, fixRoundPack(room)); err == nil {
+		t.Fatal("accepted contradictory review event boundary")
+	}
+}
+
 func TestClassroomMetadataSummaryRevisionMismatch(t *testing.T) {
 	room := fixRoundRoom()
 	room.Metadata = json.RawMessage(strings.Replace(string(room.Metadata), `"summary":{"revision":0}`, `"summary":{"revision":99}`, 1))

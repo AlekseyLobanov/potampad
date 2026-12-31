@@ -65,7 +65,7 @@ only the participant link with ordinary participants.
   HTTP polling.
 - Follow the negotiated room protocol when starting runs. See
   [execution examples](examples/execution.json) and [runtime profiles](classroom.md#runtime-profiles).
-- See [history examples](examples/history.json), [classroom operations](classroom.md)
+- See [portable history](history.md), [history examples](examples/history.json), [classroom operations](classroom.md)
   and [archive formats](downloads.md) for reviewer and management workflows.
 
 ## Administrative settings

@@ -190,13 +190,15 @@ func TestClassroomUpgradeArchiveAndReview(t *testing.T) {
 				t.Fatal(err)
 			}
 			drainArchive(t, store, config.Archive{Events: true, Snapshots: true, StepsPerSweep: 1, BlockBytes: 2048, BlockEvents: 4, SnapshotMinBytes: 64, MinSavingsPercent: 15})
-			before := archiveViews(t, store, actor, client)
+			before, beforeCut := archiveViews(t, store, actor, client)
 			fixture := classroomDowngradeFixture(t, store)
 			if err := Migrate(t.Context(), db, driver); err != nil {
 				t.Fatal(err)
 			}
 			assertClassroomFixture(t, store, fixture)
-			assertArchiveViews(t, before, archiveViews(t, store, actor, client))
+			after, afterCut := archiveViews(t, store, actor, client)
+			assertArchiveViews(t, before, after)
+			assertArchiveCut(t, beforeCut, afterCut)
 			for _, query := range []string{"SELECT COUNT(*) FROM review_note_versions WHERE room_id=$1", "SELECT COUNT(*) FROM review_intervals WHERE room_id=$1", "SELECT COUNT(*) FROM room_archive_progress WHERE room_id=$1"} {
 				var count int
 				if err := db.QueryRowContext(t.Context(), query, id).Scan(&count); err != nil || count != 1 {

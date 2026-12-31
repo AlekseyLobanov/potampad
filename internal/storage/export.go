@@ -50,13 +50,16 @@ func (s *Rooms) readExportCut(ctx context.Context, tx *sql.Tx, state historyCut)
 	if err := setReviewCut(ctx, tx, &state, nil); err != nil {
 		return export.Cut{}, err
 	}
-	review, err := readReviewData(ctx, tx, state)
+	journal, err := readReviewNotes(ctx, tx, state)
 	if err != nil {
 		return export.Cut{}, err
 	}
-	if len(review.Notes)+len(review.Intervals) > 0 {
-		cut.Review = &review
+	review, err := projectReviewData(ctx, tx, state, journal)
+	if err != nil {
+		return export.Cut{}, err
 	}
+	cut.Boundary.ReviewSeq = state.review
+	cut.Review = &export.ReviewData{ReviewData: review, NoteVersions: journal}
 	cut.Participants, err = exportRoster(ctx, tx, state)
 	if err != nil {
 		return export.Cut{}, err
@@ -66,6 +69,17 @@ func (s *Rooms) readExportCut(ctx context.Context, tx *sql.Tx, state historyCut)
 	}
 	if err := exportGroups(ctx, tx, state, &cut); err != nil {
 		return export.Cut{}, err
+	}
+	cut.Summary.ParticipantCount = len(cut.Participants)
+	cut.Summary.RevisionCount = cut.Boundary.Revision
+	cut.Summary.EventCount = cut.Boundary.EventSeq
+	cut.Summary.NoteCount = len(review.Notes)
+	if len(cut.Events) > 0 {
+		cut.Summary.EventSpanMS = max(0, cut.Events[len(cut.Events)-1].RecordedAt.Sub(cut.Events[0].RecordedAt).Milliseconds())
+	}
+	if cut.StartedAt != nil && cut.ClosedAt != nil {
+		duration := max(0, cut.ClosedAt.Sub(*cut.StartedAt).Milliseconds())
+		cut.Summary.InterviewDurationMS = &duration
 	}
 	return cut, nil
 }
@@ -79,6 +93,7 @@ func makeExportCut(state historyCut, initial collaboration.Document) export.Cut 
 	metadata["reviewer_secret_length"] = policy.ReviewerSecretLength
 	return export.Cut{
 		ExportedAt: time.Now().UTC(), RoomID: state.state.Room.ID, Alias: state.state.Room.Alias,
+		CreatedAt: state.state.Room.CreatedAt, StartedAt: state.state.InterviewStartedAt, ClosedAt: state.state.ClosedAt,
 		Boundary: export.Boundary{EventSeq: state.event, Revision: state.revision, Status: state.state.Room.Status},
 		Metadata: metadata,
 		Initial:  export.Document{Revision: 0, Text: initial.Text, Language: initial.Language},
@@ -172,6 +187,8 @@ FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
 		if err := p.apply(&event, raw); err != nil {
 			return err
 		}
+		countExportEvent(&cut.Summary, event)
+		// TODO: Bound memory for large exports while preserving the snapshot and replay checks.
 		cut.Events = append(cut.Events, event)
 		p.event = event.Seq
 	}
@@ -179,6 +196,23 @@ FROM room_events WHERE room_id=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT $4`,
 		return fmt.Errorf("iterate export event page: %w", err)
 	}
 	return nil
+}
+
+func countExportEvent(summary *export.Summary, event export.Event) {
+	switch event.Type {
+	case executionStarted:
+		summary.ExecutionCount++
+	case executionFinished:
+		if payload, ok := event.Payload.(map[string]json.RawMessage); ok && string(payload["status"]) == `"completed"` {
+			summary.CompletedExecutionCount++
+		}
+	case acceptedEditEvent:
+		for _, update := range event.Updates {
+			if update.InputKind == "paste" {
+				summary.PasteCount++
+			}
+		}
+	}
 }
 
 func scanExportEvent(rows *sql.Rows, archive eventArchive) (export.Event, []byte, error) {

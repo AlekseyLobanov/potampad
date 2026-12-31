@@ -23,7 +23,10 @@ complete archive with `is_final=false`.
 
 Individual downloads include four decimal headers, `X-PotamPad-Event-Seq`,
 `X-PotamPad-Review-Seq`, `X-PotamPad-Revision` and `X-PotamPad-Metadata-Version`.
-Their filenames follow `potampad-room-<UUID>-<basename>`.
+Their filenames follow `potampad-room-<UUID>-<basename>`, except history
+files that use the [alias, snapshot date and revision](history.md#transfer-and-verification)
+filename shared with the direct history export. Members inside ZIPs keep the
+canonical paths below.
 
 | Kind | File | Content type |
 | --- | --- | --- |
@@ -55,10 +58,20 @@ and closed rooms. Ordered room entries record status, finality,
 artifact paths and effective dataset references with `name`, `scope` and `path`.
 The sorted `members` list records `path`, `size_bytes` and `sha256` for the
 uncompressed bytes of every file except the manifest itself. Runtime manifest
-identity uses a separate digest definition.
+identity uses a separate digest definition. If installation signing is
+configured, every `history.json` is signed after its `exported_at` has been
+set to the manifest `as_of`. The listed hashes and sizes include those exact
+signed bytes. The manifest also has a final `signature` member using the
+[history signature profile](history.md#signature-profile-v1), with domain
+`potampad-classroom/v1/`. Its format version stays 1 and the signature member is
+optional. To verify the pack, validate the manifest's signature, reject duplicate
+or unexpected paths and verify the size and SHA-256 of every member in the
+complete inventory, excluding the manifest itself. ZIP metadata and compression
+are independent of these checks. Each room history can be verified and opened on
+its own with the history viewer.
 
 Room metadata adds snapshot time, finality and both sequence boundaries to
-the management view. The `potampad-history` v1 file supports portable replay
+the management view. The [potampad-history v2 file](history.md) supports portable replay
 and excludes private teaching blocks, datasets and credentials. Other files
 in the archive can contain private teaching materials.
 

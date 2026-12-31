@@ -87,7 +87,7 @@ func checkNoteVersions(t *testing.T, driver string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkCanonicalNoteExport(t, before, after)
+	checkCanonicalNoteExport(t, before, after, first, updated)
 	old, err := store.ReviewHistory(ctx, owner, history.Query{
 		View: history.ReviewListView, Detail: "groups", Filter: "note",
 		Limit: 10, Through: &closed.FinalEventSeq, ThroughReview: &first.Seq,
@@ -152,10 +152,17 @@ func checkConcurrentNoteVersions(t *testing.T, store *Rooms, editor collaboratio
 	}
 }
 
-func checkCanonicalNoteExport(t *testing.T, before, after export.Cut) {
+func checkCanonicalNoteExport(t *testing.T, before, after export.Cut, first, updated history.ReviewNote) {
 	t.Helper()
-	if after.Initial != before.Initial || after.Final != before.Final || after.Boundary != before.Boundary ||
-		after.Review == nil || len(after.Review.Changes) != 2 {
+	if after.Initial != before.Initial || after.Final != before.Final ||
+		after.Boundary.EventSeq != before.Boundary.EventSeq || after.Boundary.Revision != before.Boundary.Revision || after.Boundary.Status != before.Boundary.Status ||
+		after.Boundary.ReviewSeq <= before.Boundary.ReviewSeq || after.Review == nil || after.Review.Review != after.Boundary.ReviewSeq || len(after.Review.Changes) != 2 {
 		t.Fatalf("note edit changed the canonical export: %+v", after.Boundary)
+	}
+	if len(before.Review.NoteVersions) != 1 || len(after.Review.NoteVersions) != 3 ||
+		before.Review.NoteVersions[0] != first || after.Review.NoteVersions[0] != first || after.Review.NoteVersions[1] != updated ||
+		after.Review.NoteVersions[2] != after.Review.Notes[0] || after.Summary.NoteCount != 1 ||
+		after.Review.NoteVersions[2].Seq > after.Boundary.ReviewSeq {
+		t.Fatal("export lost original note metadata or the final review boundary")
 	}
 }

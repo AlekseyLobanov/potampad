@@ -10,6 +10,7 @@ import (
 
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
+	"github.com/AlekseyLobanov/potampad/internal/export"
 	"github.com/AlekseyLobanov/potampad/internal/history"
 	"go.uber.org/zap"
 )
@@ -21,7 +22,7 @@ func TestClosedRoomArchive(t *testing.T) {
 			store := NewRooms(driver, zap.NewNop(), db)
 			closed, id, client := archiveFixture(t, store, true)
 			_, openID, _ := archiveFixture(t, store, false)
-			before := archiveViews(t, store, closed, client)
+			before, beforeCut := archiveViews(t, store, closed, client)
 			cfg := config.Archive{
 				Events: true, Snapshots: true, StepsPerSweep: 1,
 				BlockBytes: 2048, BlockEvents: 4, SnapshotMinBytes: 64, MinSavingsPercent: 15,
@@ -31,9 +32,20 @@ func TestClosedRoomArchive(t *testing.T) {
 				t.Fatalf("expected resumable progress, got %d steps", steps)
 			}
 			assertArchiveStored(t, db, id, openID)
-			assertArchiveViews(t, before, archiveViews(t, store, closed, client))
+			after, afterCut := archiveViews(t, store, closed, client)
+			assertArchiveViews(t, before, after)
+			assertArchiveCut(t, beforeCut, afterCut)
 			assertArchiveRollback(t, db, store, driver, id)
-			assertArchiveViews(t, before, archiveViews(t, store, closed, client))
+			restored, restoredCut := archiveViews(t, store, closed, client)
+			assertArchiveViews(t, before, restored)
+			// Schema 7 predates the review sequence. Migration 10 removes it on
+			// downgrade and initializes it to zero again on upgrade. All other
+			// data in this fixture must still match, including recorded dates.
+			if beforeCut.Boundary.ReviewSeq == 0 || restoredCut.Boundary.ReviewSeq != 0 || restoredCut.Review.Review != 0 {
+				t.Fatal("unexpected review sequence across schema downgrade")
+			}
+			beforeCut.Boundary.ReviewSeq, beforeCut.Review.Review = 0, 0
+			assertArchiveCut(t, beforeCut, restoredCut)
 			drainArchive(t, store, cfg)
 			assertArchivePurge(t, db, store, closed.Alias, id)
 		})
@@ -145,7 +157,7 @@ func archiveFixture(t *testing.T, store *Rooms, closeRoom bool) (collaboration.A
 	return actor, room.ID, client
 }
 
-func archiveViews(t *testing.T, store *Rooms, actor collaboration.Actor, client string) []string {
+func archiveViews(t *testing.T, store *Rooms, actor collaboration.Actor, client string) ([]string, export.Cut) {
 	t.Helper()
 	ctx := t.Context()
 	var views []string
@@ -186,8 +198,22 @@ func archiveViews(t *testing.T, store *Rooms, actor collaboration.Actor, client 
 		t.Fatal(err)
 	}
 	cut.ExportedAt = time.Time{}
-	appendJSON(cut)
-	return views
+	return views, cut
+}
+
+func assertArchiveCut(t *testing.T, before, after export.Cut) {
+	t.Helper()
+	old, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(old) != string(current) {
+		t.Fatal("archive changed the portable history")
+	}
 }
 
 func assertArchiveViews(t *testing.T, before, after []string) {

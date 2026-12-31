@@ -20,10 +20,15 @@ import (
 type ClassroomExports struct {
 	rooms  *Rooms
 	stages *export.ClassroomStager
+	signer *export.Signer
 }
 
-func NewClassroomExports(rooms *Rooms, stages *export.ClassroomStager) *ClassroomExports {
-	return &ClassroomExports{rooms: rooms, stages: stages}
+func NewClassroomExports(rooms *Rooms, stages *export.ClassroomStager, signers ...*export.Signer) *ClassroomExports {
+	s := &ClassroomExports{rooms: rooms, stages: stages}
+	if len(signers) > 0 {
+		s.signer = signers[0]
+	}
+	return s
 }
 
 func (s *ClassroomExports) PrepareGroupPack(ctx context.Context, p Principal, id string) (*PreparedClassroomArtifact, error) {
@@ -77,7 +82,7 @@ func (s *ClassroomExports) PrepareGroupPack(ctx context.Context, p Principal, id
 			}
 			return room, nil
 		}}
-		if err = export.WriteClassroomPack(ctx, dst, pack); err != nil {
+		if err = export.WriteClassroomPack(ctx, dst, pack, s.signer); err != nil {
 			return fmt.Errorf("serialize group pack: %w", err)
 		}
 		info.IsFinal = total > 0 && closed == total
@@ -98,15 +103,11 @@ func (s *ClassroomExports) room(ctx context.Context, tx *sql.Tx, id string, now 
 	if err != nil {
 		return nil, err
 	}
-	var status string
-	if err = tx.QueryRowContext(ctx, "SELECT status FROM rooms WHERE id=$1", id).Scan(&status); err != nil {
-		return nil, fmt.Errorf("read export room status: %w", err)
-	}
-	state, err := s.rooms.closureState(ctx, tx, Room{ID: id, Alias: managed.Alias, Status: status})
+	boundary, err := s.rooms.globalExportCut(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
-	boundary := historyCut{event: state.Document.EventSeq, revision: state.Document.Revision, state: state}
+	status := boundary.state.Room.Status
 	if err = setReviewCut(ctx, tx, &boundary, nil); err != nil {
 		return nil, err
 	}

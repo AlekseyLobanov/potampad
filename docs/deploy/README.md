@@ -50,6 +50,46 @@ docker compose -f compose.yaml -f compose.admin.yaml up --no-build -d --wait
 Visit `/admin` on the configured origin. See [administrator access](../operations.md#administrator-access)
 for settings precedence. Use the same file list for later Compose commands.
 
+## History signing with Docker secrets
+
+Generate the key as described in [history signing](../operations.md#history-signing).
+Save the private PEM to `./secrets/history-signing.pem` in the deployment
+folder. Keep the file readable by container UID 10001, with appropriately
+restricted access on the host. Use an override such as the following in
+addition to the base Compose file and other deployment overrides.
+
+```yaml
+x-history-signing: &history-signing
+  environment:
+    POTAMPAD_HISTORY_SIGNING_ENABLED: "true"
+    POTAMPAD_HISTORY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/history_signing_key
+  secrets:
+    - history_signing_key
+
+services:
+  migrate: *history-signing
+  potampad: *history-signing
+
+secrets:
+  history_signing_key:
+    file: ./secrets/history-signing.pem
+```
+
+Save as `compose.history-signing.yaml` and use the same Compose file list for
+configuration checks, migration and restart. For example:
+
+```sh
+docker compose -f compose.yaml -f compose.history-signing.yaml config --quiet
+docker compose -f compose.yaml -f compose.history-signing.yaml run --rm --no-deps potampad config validate
+```
+
+Add read-only mounts or additional Compose secrets for the old public PEMs
+when rotating keys. Supply their container paths in
+`POTAMPAD_HISTORY_SIGNING_TRUSTED_PUBLIC_KEY_FILES` for both services. Do not
+place private PEM contents in Compose YAML, images, environment variables or
+logs. If using a remote Docker daemon, the files must be available to the
+configured daemon and Compose mechanism.
+
 ## PostgreSQL
 
 For a new installation using an existing PostgreSQL server, save

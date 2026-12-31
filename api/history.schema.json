@@ -1,0 +1,998 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PotamPad portable history",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/HistoryExportV1"
+    },
+    {
+      "$ref": "#/definitions/HistoryExport"
+    }
+  ],
+  "definitions": {
+    "HistoryCutV1": {
+      "type": "object",
+      "properties": {
+        "through_event_seq": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "through_revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "room_status_at_cut": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "through_event_seq",
+        "through_revision",
+        "room_status_at_cut"
+      ]
+    },
+    "RosterEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "initial_display_name": {
+          "type": "string"
+        },
+        "display_name_at_cut": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "initial_display_name",
+        "display_name_at_cut"
+      ]
+    },
+    "ExportDocument": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "plaintext",
+            "python",
+            "go",
+            "javascript",
+            "typescript",
+            "java",
+            "cpp",
+            "sql",
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "text",
+        "language"
+      ]
+    },
+    "PortableChange": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "insert": {
+          "type": "string"
+        },
+        "from": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "insert"
+      ]
+    },
+    "PortableEdit": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PortableChange"
+          }
+        },
+        "input_kind": {
+          "type": "string"
+        },
+        "input_kind_source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "changes",
+        "input_kind",
+        "input_kind_source"
+      ]
+    },
+    "ExportEvent": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "type": "string"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "participant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "actor_role": {
+          "type": "string",
+          "enum": [
+            "participant",
+            "reviewer",
+            "delegated_reviewer"
+          ]
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PortableEdit"
+          }
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "recorded_at"
+      ]
+    },
+    "ReviewNote": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "anchor_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "author_id": {
+          "type": "string"
+        },
+        "author_name": {
+          "type": "string"
+        },
+        "editor_id": {
+          "type": "string"
+        },
+        "editor_name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "review_seq",
+        "revision",
+        "event_seq",
+        "anchor_at",
+        "recorded_at",
+        "author_id",
+        "author_name",
+        "editor_id",
+        "editor_name",
+        "text"
+      ]
+    },
+    "ContextInterval": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "participant_id": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "End of the tracked interval. End Room closes ongoing tracking at room.closed_at; this does not imply focus or connectivity recovered."
+        },
+        "finished": {
+          "type": "boolean"
+        },
+        "review_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Sync instance observed by this interval. Different tabs have independent context."
+        }
+      },
+      "required": [
+        "id",
+        "participant_id",
+        "display_name",
+        "kind",
+        "source",
+        "observed_at",
+        "started_at",
+        "ended_at",
+        "finished",
+        "review_seq",
+        "client_id"
+      ]
+    },
+    "ReviewData": {
+      "type": "object",
+      "properties": {
+        "through_event_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "through_review_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewNote"
+          }
+        },
+        "note_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewNote"
+          }
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ContextInterval"
+          }
+        }
+      },
+      "required": [
+        "through_event_seq",
+        "through_review_seq",
+        "notes",
+        "note_changes",
+        "intervals"
+      ]
+    },
+    "HistoryGroup": {
+      "type": "object",
+      "properties": {
+        "first_revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "last_revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "author": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "author_display_name": {
+          "type": "string",
+          "description": "Server-verified display name at the first accepted edit in the group."
+        },
+        "type": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        },
+        "ended_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        },
+        "added": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deleted": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "op_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "end_reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "first_revision",
+        "last_revision",
+        "author",
+        "type",
+        "started_at",
+        "ended_at",
+        "added",
+        "deleted",
+        "op_count",
+        "end_reason"
+      ]
+    },
+    "HistoryExportV1": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "potampad-history"
+          ]
+        },
+        "format_version": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "enum": [
+            1
+          ]
+        },
+        "position_encoding": {
+          "type": "string",
+          "enum": [
+            "utf-16"
+          ]
+        },
+        "line_ending": {
+          "type": "string",
+          "enum": [
+            "LF"
+          ]
+        },
+        "exported_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        },
+        "cut": {
+          "$ref": "#/definitions/HistoryCutV1"
+        },
+        "room": {
+          "type": "object",
+          "properties": {
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "description": "Canonical room alias"
+            }
+          },
+          "required": [
+            "alias"
+          ]
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RosterEntry"
+          }
+        },
+        "initial_document": {
+          "$ref": "#/definitions/ExportDocument"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExportEvent"
+          }
+        },
+        "final_document": {
+          "$ref": "#/definitions/ExportDocument"
+        },
+        "review": {
+          "$ref": "#/definitions/ReviewData"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HistoryGroup"
+          }
+        },
+        "pending_group": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "first_revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "last_revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "author": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string"
+            },
+            "started_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "added": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "deleted": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "op_count": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "author_display_name": {
+              "type": "string",
+              "description": "Server-verified display name at the first accepted edit in the group."
+            }
+          },
+          "required": [
+            "first_revision",
+            "last_revision",
+            "author",
+            "type",
+            "started_at",
+            "updated_at",
+            "added",
+            "deleted",
+            "op_count"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "format_version",
+        "position_encoding",
+        "line_ending",
+        "exported_at",
+        "cut",
+        "room",
+        "policy",
+        "participants",
+        "initial_document",
+        "events",
+        "final_document",
+        "groups",
+        "pending_group"
+      ]
+    },
+    "HistoryCut": {
+      "type": "object",
+      "properties": {
+        "through_event_seq": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "through_revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "room_status_at_cut": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "through_review_seq": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "through_event_seq",
+        "through_revision",
+        "room_status_at_cut",
+        "through_review_seq"
+      ]
+    },
+    "ExportReviewData": {
+      "type": "object",
+      "properties": {
+        "through_event_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "through_review_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewNote"
+          }
+        },
+        "note_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewNote"
+          }
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ContextInterval"
+          }
+        },
+        "note_versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewNote"
+          }
+        }
+      },
+      "required": [
+        "through_event_seq",
+        "through_review_seq",
+        "notes",
+        "note_changes",
+        "intervals",
+        "note_versions"
+      ],
+      "additionalProperties": false
+    },
+    "HistorySummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "participant_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revision_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "execution_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "completed_execution_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "paste_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "note_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "event_span_ms": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "interview_duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "participant_count",
+        "revision_count",
+        "event_count",
+        "execution_count",
+        "completed_execution_count",
+        "paste_count",
+        "note_count",
+        "event_span_ms",
+        "interview_duration_ms"
+      ]
+    },
+    "HistorySignature": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alg": {
+          "type": "string",
+          "enum": [
+            "Ed25519-SHA256"
+          ]
+        },
+        "kid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Lowercase hexadecimal SHA-256 digest of the raw Ed25519 public key"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$",
+          "description": "Standard padded Base64 encoding of exactly 64 bytes"
+        }
+      },
+      "required": [
+        "alg",
+        "kid",
+        "value"
+      ]
+    },
+    "HistoryExport": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "potampad-history"
+          ]
+        },
+        "format_version": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "enum": [
+            2
+          ]
+        },
+        "position_encoding": {
+          "type": "string",
+          "enum": [
+            "utf-16"
+          ]
+        },
+        "line_ending": {
+          "type": "string",
+          "enum": [
+            "LF"
+          ]
+        },
+        "exported_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339"
+        },
+        "cut": {
+          "$ref": "#/definitions/HistoryCut"
+        },
+        "room": {
+          "type": "object",
+          "properties": {
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "description": "Canonical room alias"
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "started_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "closed_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            }
+          },
+          "required": [
+            "alias",
+            "created_at",
+            "started_at",
+            "closed_at"
+          ],
+          "additionalProperties": false
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RosterEntry"
+          }
+        },
+        "initial_document": {
+          "$ref": "#/definitions/ExportDocument"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExportEvent"
+          }
+        },
+        "final_document": {
+          "$ref": "#/definitions/ExportDocument"
+        },
+        "review": {
+          "$ref": "#/definitions/ExportReviewData"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HistoryGroup"
+          }
+        },
+        "pending_group": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "first_revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "last_revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "author": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string"
+            },
+            "started_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC RFC 3339"
+            },
+            "added": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "deleted": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "op_count": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "author_display_name": {
+              "type": "string",
+              "description": "Server-verified display name at the first accepted edit in the group."
+            }
+          },
+          "required": [
+            "first_revision",
+            "last_revision",
+            "author",
+            "type",
+            "started_at",
+            "updated_at",
+            "added",
+            "deleted",
+            "op_count"
+          ]
+        },
+        "summary": {
+          "$ref": "#/definitions/HistorySummary"
+        },
+        "signature": {
+          "$ref": "#/definitions/HistorySignature"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "format_version",
+        "position_encoding",
+        "line_ending",
+        "exported_at",
+        "cut",
+        "room",
+        "policy",
+        "participants",
+        "initial_document",
+        "events",
+        "final_document",
+        "groups",
+        "pending_group",
+        "review",
+        "summary"
+      ]
+    }
+  }
+}

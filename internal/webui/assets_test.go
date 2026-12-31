@@ -17,6 +17,8 @@ func TestSPARoutes(t *testing.T) {
 	}{
 		{http.MethodGet, "/", http.StatusOK},
 		{http.MethodGet, "/admin", http.StatusOK},
+		{http.MethodGet, "/history", http.StatusOK},
+		{http.MethodGet, "/history/", http.StatusOK},
 		{http.MethodGet, "/room/demo", http.StatusOK},
 		{http.MethodGet, "/r/demo", http.StatusOK},
 		{http.MethodGet, "/group-review/demo", http.StatusOK},
@@ -61,5 +63,48 @@ func TestRuntimeAssets(t *testing.T) {
 			!strings.HasPrefix(w.Header().Get("Content-Type"), test.mime) {
 			t.Errorf("%s: unexpected response: %d %#v", test.path, w.Code, w.Header())
 		}
+	}
+}
+
+func TestHistoryViewerTrustedKeys(t *testing.T) {
+	fixture := fstest.MapFS{
+		"index.html":          {Data: []byte("<html>" + historyKeysOpen + "\n {} \n" + historyKeysClose + "</html>")},
+		"history-viewer.html": {Data: []byte("<html>" + historyKeysPlaceholder + "</html>")},
+	}
+	handler := serveAssets(fixture, map[string]string{"old": "old-public", "new": "new-public"})
+	for _, path := range []string{"/", "/r/demo", "/admin", "/history", "/history/", "/history-viewer.html"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `{"new":"new-public","old":"old-public"}`) {
+			t.Fatalf("missing trusted keys at %s: %d %q", path, w.Code, w.Body)
+		}
+		if path == "/history-viewer.html" && !strings.Contains(w.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatal("offline viewer not downloadable")
+		}
+	}
+	fixture["history-viewer.html"] = &fstest.MapFile{Data: []byte("<html></html>")}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/history-viewer.html", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatal("missing trust marker silently accepted")
+	}
+}
+
+func TestHistoryViewerRejectsInvalidTrustMarker(t *testing.T) {
+	for _, marker := range []string{
+		historyKeysOpen + `{"external":"key"}` + historyKeysClose,
+		historyKeysPlaceholder + historyKeysPlaceholder,
+		historyKeysOpen + `{}`,
+		historyKeysOpen + "\u00a0{}" + historyKeysClose,
+	} {
+		if result := injectViewerKeys([]byte(marker), []byte(`{"trusted":"key"}`)); result != nil {
+			t.Fatal("accepted malformed trust marker")
+		}
+	}
+	fixture := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	w := httptest.NewRecorder()
+	serveAssets(fixture, map[string]string{"known": "key"}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatal("signed deployment served an SPA missing its trust marker")
 	}
 }

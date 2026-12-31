@@ -28,6 +28,13 @@ auto_migrate = false
 [admin]
 # token_file = "/run/secrets/potampad_admin_token"
 
+# Enable installation-wide history and Classroom export signing with an Ed25519 key.
+# Defaults are unsigned exports. Uncomment both settings to enable signing.
+# [history_signing]
+# enabled = true
+# private_key_file = "/run/secrets/potampad_history_key"
+# trusted_public_key_files = ["/etc/potampad/old-history-key.pem"]
+
 [creation]
 public_creation_enabled = true
 
