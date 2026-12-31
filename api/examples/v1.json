@@ -30,6 +30,7 @@
       3
     ],
     "classroom_available": false,
+    "group_review_max_ttl_ms": 2592000000,
     "runtime_profiles": []
   },
   "create_room": {

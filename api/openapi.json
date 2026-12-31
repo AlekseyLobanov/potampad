@@ -13398,6 +13398,12 @@
             "type": "boolean",
             "description": "Classroom management and export composition is wired and its shared staging lifecycle is ready. False when the export service is absent or unavailable; a busy archive slot does not disable capability."
           },
+          "group_review_max_ttl_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Maximum requested group reviewer link lifetime in milliseconds. Older servers without this field allow at most 24 hours."
+          },
           "runtime_profiles": {
             "type": "array",
             "items": {
@@ -19040,6 +19046,7 @@
           "expires_at": {
             "type": "string",
             "format": "date-time",
+            "description": "Defaults to four hours; at most 30 days from issuance, capped by group expiry. New reviewer sessions last at most 24 hours.",
             "nullable": true
           },
           "can_close": {
