@@ -18,7 +18,7 @@ import (
 func TestActiveSnapshotCompression(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
+			db := openFreshRoomContractDB(t, driver)
 			compression := SnapshotCompression{MinBytes: 4096, MinSavingsPercent: 15}
 			store := NewRoomsWithSnapshotCompression(driver, zap.NewNop(), db, compression)
 			room, owner, guest, ownerClient, guestClient := activeSnapshotRoom(t, store)
@@ -142,7 +142,7 @@ func assertActiveSnapshotRevision(t *testing.T, store *Rooms, actor collaboratio
 func TestRecordedTimeIndexMigration(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
+			db := openFreshRoomContractDB(t, driver)
 			assertIndex := func(want bool) {
 				t.Helper()
 				query := "SELECT to_regclass('room_events_time_idx') IS NOT NULL"

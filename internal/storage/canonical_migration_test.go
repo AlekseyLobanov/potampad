@@ -128,7 +128,7 @@ WHERE b.room_id=$1 AND b.event_seq=$2`, roomID, seq).Scan(&restored, &canonical)
 func openCanonicalMigrationDB(tb testing.TB, driver string) *sql.DB {
 	tb.Helper()
 	if driver == "sqlite" {
-		return openRoomContractDB(tb, driver)
+		return openFreshRoomContractDB(tb, driver)
 	}
 	dsn := os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
 	if dsn == "" {

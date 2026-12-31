@@ -14,7 +14,7 @@ func TestFlexibleTimeWindowMigration(t *testing.T) {
 
 func checkFlexibleTimeWindowMigration(t *testing.T, driver string) {
 	t.Helper()
-	f := newOperationFixture(t, driver)
+	f := operationFixtureFromDB(t, driver, openFreshRoomContractDB(t, driver))
 	room := f.room(t, nil)
 	ctx := t.Context()
 	db := f.store.db

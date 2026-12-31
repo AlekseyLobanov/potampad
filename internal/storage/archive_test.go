@@ -17,7 +17,7 @@ import (
 func TestClosedRoomArchive(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
+			db := openFreshRoomContractDB(t, driver)
 			store := NewRooms(driver, zap.NewNop(), db)
 			closed, id, client := archiveFixture(t, store, true)
 			_, openID, _ := archiveFixture(t, store, false)
@@ -248,7 +248,7 @@ func TestArchiveCodecRejectsCorruptData(t *testing.T) {
 }
 
 func TestArchiveDowngradeWaitsForWriter(t *testing.T) {
-	db := openRoomContractDB(t, "postgres")
+	db := openFreshRoomContractDB(t, "postgres")
 	store := NewRooms("postgres", zap.NewNop(), db)
 	_, room, _ := archiveFixture(t, store, true)
 	tx, err := store.beginWrite(t.Context())

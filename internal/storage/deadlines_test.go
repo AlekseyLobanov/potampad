@@ -738,7 +738,7 @@ func TestClassroomDeadlineVersionMigration(t *testing.T) {
 
 func checkDeadlineVersionMigration(t *testing.T, driver string) {
 	t.Helper()
-	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+	store := NewRooms(driver, zap.NewNop(), openFreshRoomContractDB(t, driver))
 	if err := MigrateTo(t.Context(), store.db, driver, 15, false); err != nil {
 		t.Fatal(err)
 	}

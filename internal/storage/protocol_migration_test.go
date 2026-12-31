@@ -16,7 +16,7 @@ func TestClassroomProtocolMigration(t *testing.T) {
 
 func checkProtocolMigration(t *testing.T, driver string) {
 	t.Helper()
-	db := openRoomContractDB(t, driver)
+	db := openFreshRoomContractDB(t, driver)
 	if err := MigrateTo(t.Context(), db, driver, 14, false); err != nil {
 		t.Fatal(err)
 	}

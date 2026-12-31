@@ -16,6 +16,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/collaboration"
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/settings"
+	"github.com/AlekseyLobanov/potampad/internal/testdb"
 	"go.uber.org/zap"
 )
 
@@ -38,13 +39,41 @@ func TestRoomContract(t *testing.T) {
 	}
 }
 
+var roomDatabaseTemplate testdb.Template
+
 func openRoomContractDB(tb testing.TB, driver string) *sql.DB {
 	tb.Helper()
 	if driver == "postgres" {
 		return openCanonicalMigrationDB(tb, driver)
 	}
 	cfg := config.Database{Driver: driver, SQLitePath: filepath.Join(tb.TempDir(), "contract.db")}
+	if err := roomDatabaseTemplate.Copy(tb.Context(), cfg.SQLitePath, func(ctx context.Context, path string) error {
+		db, err := Open(ctx, config.Database{Driver: driver, SQLitePath: path})
+		if err != nil {
+			return err
+		}
+		return errors.Join(migrateRoomContract(ctx, db, driver), db.Close())
+	}); err != nil {
+		tb.Fatal(err)
+	}
+	return openContractDatabase(tb, cfg)
+}
 
+func openFreshRoomContractDB(tb testing.TB, driver string) *sql.DB {
+	tb.Helper()
+	if driver == "postgres" {
+		return openCanonicalMigrationDB(tb, driver)
+	}
+	cfg := config.Database{Driver: driver, SQLitePath: filepath.Join(tb.TempDir(), "contract.db")}
+	db := openContractDatabase(tb, cfg)
+	if err := migrateRoomContract(tb.Context(), db, driver); err != nil {
+		tb.Fatal(err)
+	}
+	return db
+}
+
+func openContractDatabase(tb testing.TB, cfg config.Database) *sql.DB {
+	tb.Helper()
 	db, err := Open(tb.Context(), cfg)
 	if err != nil {
 		tb.Fatal(err)
@@ -54,12 +83,16 @@ func openRoomContractDB(tb testing.TB, driver string) *sql.DB {
 			tb.Error(err)
 		}
 	})
+	return db
+}
+
+func migrateRoomContract(ctx context.Context, db *sql.DB, driver string) error {
 	for range 2 {
-		if err := Migrate(tb.Context(), db, driver); err != nil {
-			tb.Fatal(err)
+		if err := Migrate(ctx, db, driver); err != nil {
+			return err
 		}
 	}
-	return db
+	return nil
 }
 
 func roomInput(name string) CreateInput {

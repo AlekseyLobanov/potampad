@@ -140,14 +140,14 @@ func checkManagementAuditAndUsage(t *testing.T, db *sql.DB, call managementCalle
 
 func managementDatabase(t *testing.T, driver string) (config.Config, *sql.DB) {
 	t.Helper()
-	cfg, sqlite := roomTestDatabase(t)
 	if driver == "sqlite" {
-		return cfg, sqlite
+		return roomTestDatabase(t)
 	}
 	dsn := os.Getenv("POTAMPAD_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("POTAMPAD_TEST_POSTGRES_DSN requires disposable PostgreSQL")
 	}
+	cfg := roomTestConfig(t)
 	pgcfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

@@ -210,12 +210,12 @@ func TestClassroomUpgradeArchiveAndReview(t *testing.T) {
 func TestClassroomUpgradeContractIsolation(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			first := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			first := NewRooms(driver, zap.NewNop(), openFreshRoomContractDB(t, driver))
 			in := roomInput("isolated-" + newUUID(time.Now()))
 			if _, err := first.Create(t.Context(), in); err != nil {
 				t.Fatal(err)
 			}
-			second := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			second := NewRooms(driver, zap.NewNop(), openFreshRoomContractDB(t, driver))
 			reserved, err := second.AliasReserved(t.Context(), in.Alias)
 			if err != nil || reserved {
 				t.Fatalf("fresh contract database sees another fixture: reserved=%v err=%v", reserved, err)
@@ -361,7 +361,7 @@ func assertMigratedLegacyParticipantOrigins(t *testing.T, store *Rooms) {
 func TestClassroomAliasUpgrade(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
+			db := openFreshRoomContractDB(t, driver)
 			store := NewRooms(driver, zap.NewNop(), db)
 			actor := Principal{Kind: PrincipalAdmin}
 			group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Legacy"})

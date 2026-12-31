@@ -17,7 +17,7 @@ import (
 func TestEventTimeAuthors(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			store := NewRooms(driver, zap.NewNop(), openCanonicalMigrationDB(t, driver))
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
 			actor, client := executionFixture(t, store)
 			start := startNamedRun(t, store, actor, client, 0)
 			renameAuthor(t, store, actor, "Sam")
@@ -185,7 +185,7 @@ func checkSyncRunAuthor(t *testing.T, store *Rooms, actor collaboration.Actor, c
 func TestEditGroupEventTimeAuthor(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			store := NewRooms(driver, zap.NewNop(), openCanonicalMigrationDB(t, driver))
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
 			actor, client := executionFixture(t, store)
 			ctx := t.Context()
 			req := editRequest(client, `[[0,"`+strings.Repeat("a", 1600)+`"]]`)
@@ -231,7 +231,7 @@ func TestEditGroupEventTimeAuthor(t *testing.T) {
 func TestAuthorNamesOnLongFeed(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			store := NewRooms(driver, zap.NewNop(), openCanonicalMigrationDB(t, driver))
+			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
 			actor, client := executionFixture(t, store)
 			const revisions = 1024
 			const renamedAt = revisions - 7

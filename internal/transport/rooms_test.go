@@ -2,8 +2,11 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +18,7 @@ import (
 	"github.com/AlekseyLobanov/potampad/internal/config"
 	"github.com/AlekseyLobanov/potampad/internal/room"
 	"github.com/AlekseyLobanov/potampad/internal/storage"
+	"github.com/AlekseyLobanov/potampad/internal/testdb"
 	"go.uber.org/zap"
 )
 
@@ -284,15 +288,34 @@ func roomTestRouter(t *testing.T) (http.Handler, *sql.DB) {
 	return roomRouterForDatabase(t, cfg, db, false), db
 }
 
-func roomTestDatabase(t *testing.T) (config.Config, *sql.DB) {
+func roomTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg, err := config.Load("../../config.example.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Server.PublicURL = testOrigin
-	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "rooms.db")
 	cfg.Admin.Token = "synthetic-admin-token"
+	return cfg
+}
+
+var roomDatabaseTemplate testdb.Template
+
+func roomTestDatabase(t *testing.T) (config.Config, *sql.DB) {
+	t.Helper()
+	cfg := roomTestConfig(t)
+	cfg.Database.SQLitePath = filepath.Join(t.TempDir(), "rooms.db")
+	if err := roomDatabaseTemplate.Copy(t.Context(), cfg.Database.SQLitePath, func(ctx context.Context, path string) error {
+		database := cfg.Database
+		database.SQLitePath = path
+		db, err := storage.Open(ctx, database)
+		if err != nil {
+			return fmt.Errorf("open SQLite template: %w", err)
+		}
+		return errors.Join(storage.Migrate(ctx, db, database.Driver), db.Close())
+	}); err != nil {
+		t.Fatal(err)
+	}
 	db, err := storage.Open(t.Context(), cfg.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -302,9 +325,6 @@ func roomTestDatabase(t *testing.T) (config.Config, *sql.DB) {
 			t.Error(err)
 		}
 	})
-	if err := storage.Migrate(t.Context(), db, cfg.Database.Driver); err != nil {
-		t.Fatal(err)
-	}
 	return cfg, db
 }
 

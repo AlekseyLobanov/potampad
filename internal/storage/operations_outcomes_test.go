@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -20,7 +21,12 @@ type operationFixture struct {
 
 func newOperationFixture(t *testing.T, driver string) operationFixture {
 	t.Helper()
-	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+	return operationFixtureFromDB(t, driver, openRoomContractDB(t, driver))
+}
+
+func operationFixtureFromDB(t *testing.T, driver string, db *sql.DB) operationFixture {
+	t.Helper()
+	store := NewRooms(driver, zap.NewNop(), db)
 	actor := Principal{Kind: PrincipalAdmin}
 	group, err := store.CreateRoomGroup(t.Context(), actor, newUUID(time.Now()), GroupInput{Title: "Exam"})
 	if err != nil {

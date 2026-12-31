@@ -19,7 +19,7 @@ func TestClassroomOperationsUpgrade(t *testing.T) {
 
 func checkOperationsUpgrade(t *testing.T, driver string) {
 	t.Helper()
-	store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+	store := NewRooms(driver, zap.NewNop(), openFreshRoomContractDB(t, driver))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	store.now = func() time.Time { return now }
 	room, err := store.Create(t.Context(), roomInput("temporal-upgrade"))
@@ -87,7 +87,7 @@ func checkUpgradeAdmissions(t *testing.T, store *Rooms, room Room, joined, lost 
 func TestClassroomOperationsCorruptAdmission(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			store := NewRooms(driver, zap.NewNop(), openRoomContractDB(t, driver))
+			store := NewRooms(driver, zap.NewNop(), openFreshRoomContractDB(t, driver))
 			room, err := store.Create(t.Context(), roomInput("corrupt-upgrade"))
 			if err != nil {
 				t.Fatal(err)
@@ -114,7 +114,7 @@ func TestClassroomOperationsCorruptAdmission(t *testing.T) {
 func TestClassroomOperationsCreationTombstone(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			f := newOperationFixture(t, driver)
+			f := operationFixtureFromDB(t, driver, openFreshRoomContractDB(t, driver))
 			key := newUUID(time.Now())
 			input := ManagedRoomInput{Title: "Private", Policy: settings.DefaultPolicy()}
 			room, err := f.store.CreateManagedRoom(t.Context(), f.actor, key, input)

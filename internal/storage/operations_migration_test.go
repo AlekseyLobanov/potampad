@@ -11,7 +11,7 @@ import (
 func TestClassroomOperationMigration(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			db := openRoomContractDB(t, driver)
+			db := openFreshRoomContractDB(t, driver)
 			store := NewRooms(driver, zap.NewNop(), db)
 			now := time.Now().UTC()
 			id := newUUID(now)
@@ -50,7 +50,7 @@ func TestClassroomOperationsMigrationPreserves16(t *testing.T) {
 
 func checkOperationMigrationSeed(t *testing.T, driver string) {
 	t.Helper()
-	f := newOperationFixture(t, driver)
+	f := operationFixtureFromDB(t, driver, openFreshRoomContractDB(t, driver))
 	room := f.room(t, nil)
 	if err := MigrateTo(t.Context(), f.store.db, driver, 16, false); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestClassroomOperationsMigrationDelegateOrigins(t *testing.T) {
 
 func checkLegacyDelegateOrigins(t *testing.T, driver string) {
 	t.Helper()
-	f := newOperationFixture(t, driver)
+	f := operationFixtureFromDB(t, driver, openFreshRoomContractDB(t, driver))
 	room := f.room(t, nil)
 	expiry := time.Now().Add(time.Hour)
 	only, err := f.store.DelegateReview(t.Context(), room.ID, access.Hash("legacy-delegate-only"), expiry)
