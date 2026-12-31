@@ -244,3 +244,40 @@ func TestHistorySchemaRealReviewerResponse(t *testing.T) {
 	}
 	assertExport(true)
 }
+
+func TestLegacyHistorySchemaContextWithoutClientID(t *testing.T) {
+	schema := historySchema(t)
+	for _, tc := range []struct {
+		file  string
+		valid bool
+	}{
+		{"history-v1.json", true},
+		{"history.json", false},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			var example map[string]any
+			loadJSON(t, "../../api/examples/"+tc.file, &example)
+			var review map[string]any
+			if tc.valid {
+				review = map[string]any{"through_event_seq": 3.0, "through_review_seq": 1.0, "notes": []any{}, "note_changes": []any{}}
+				example["review"] = review
+			} else {
+				review = example["review"].(map[string]any)
+				review["through_review_seq"] = 1.0
+			}
+			review["intervals"] = []any{map[string]any{
+				"id": "legacy-interval", "participant_id": "019b3f00-0000-7000-8000-000000000003", "display_name": "Alex",
+				"kind": "window_unfocused", "source": "browser", "observed_at": "2026-12-20T10:00:10Z",
+				"started_at": nil, "ended_at": nil, "finished": true, "review_seq": 1.0,
+			}}
+			if schemaAccepts(schema, schema, example) != tc.valid {
+				t.Fatalf("incorrect acceptance of client_id omission from %s", tc.file)
+			}
+			// Newer v1 exports and v2 exports both carry the client identity.
+			review["intervals"].([]any)[0].(map[string]any)["client_id"] = "019b3f00-0000-7000-8000-000000000004"
+			if !schemaAccepts(schema, schema, example) {
+				t.Fatalf("rejected client_id in %s", tc.file)
+			}
+		})
+	}
+}

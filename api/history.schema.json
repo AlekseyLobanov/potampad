@@ -262,7 +262,7 @@
         "text"
       ]
     },
-    "ContextInterval": {
+    "ContextIntervalV1": {
       "type": "object",
       "properties": {
         "id": {
@@ -308,7 +308,7 @@
         },
         "client_id": {
           "type": "string",
-          "description": "Sync instance observed by this interval. Different tabs have independent context."
+          "description": "Sync instance observed by this interval. Different tabs have independent context. Absent in older v1 history exports."
         }
       },
       "required": [
@@ -321,11 +321,10 @@
         "started_at",
         "ended_at",
         "finished",
-        "review_seq",
-        "client_id"
+        "review_seq"
       ]
     },
-    "ReviewData": {
+    "ReviewDataV1": {
       "type": "object",
       "properties": {
         "through_event_seq": {
@@ -351,7 +350,7 @@
         "intervals": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/ContextInterval"
+            "$ref": "#/definitions/ContextIntervalV1"
           }
         }
       },
@@ -509,7 +508,7 @@
           "$ref": "#/definitions/ExportDocument"
         },
         "review": {
-          "$ref": "#/definitions/ReviewData"
+          "$ref": "#/definitions/ReviewDataV1"
         },
         "groups": {
           "type": "array",
@@ -641,6 +640,69 @@
         "through_revision",
         "room_status_at_cut",
         "through_review_seq"
+      ]
+    },
+    "ContextInterval": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "participant_id": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "End of the tracked interval. End Room closes ongoing tracking at room.closed_at; this does not imply focus or connectivity recovered."
+        },
+        "finished": {
+          "type": "boolean"
+        },
+        "review_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Sync instance observed by this interval. Different tabs have independent context."
+        }
+      },
+      "required": [
+        "id",
+        "participant_id",
+        "display_name",
+        "kind",
+        "source",
+        "observed_at",
+        "started_at",
+        "ended_at",
+        "finished",
+        "review_seq",
+        "client_id"
       ]
     },
     "ExportReviewData": {

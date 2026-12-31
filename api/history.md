@@ -32,7 +32,8 @@ event and revision boundaries stay fixed. `review` is always present in v2.
 Its `notes` list contains the latest versions at that cut, `note_changes`
 contains versions after creation, and `note_versions` contains every saved
 version in review sequence order, with the original author/editor metadata,
-anchor and record time. Intervals retain unknown start/end times as null.
+anchor and record time. Intervals retain unknown start/end times as null. Early v1 exports omitted the
+context `client_id`; newer v1 and v2 exports carry it.
 The historical roster contains participants associated with room events at
 the cut. Note authors without a room event remain identifiable from the review
 records themselves.
