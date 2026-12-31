@@ -64,8 +64,13 @@ Set the paths in the installation configuration and restart all processes.
 [history_signing]
 enabled = true
 private_key_file = "/etc/potampad/secrets/history-signing.pem"
-trusted_public_key_files = []
+trusted_public_key_files = ["/etc/potampad/keys/history-previous-public.pem"]
 ```
+
+The optional public PEM above is an example of a previous signing key; omit the
+entry or use an empty list for a new installation. A public key from another
+installation can be added here after its provenance is confirmed. No private
+key from that installation is needed for verification.
 
 Equivalent environment variables are `POTAMPAD_HISTORY_SIGNING_ENABLED`,
 `POTAMPAD_HISTORY_SIGNING_PRIVATE_KEY_FILE` and
@@ -86,7 +91,7 @@ the new private PEM and keep the previous public PEM in the trusted list. To
 stop signing while retaining verification, remove the private key path and
 disable signing, keeping the desired public PEM list. Remove a compromised
 public key from the list to revoke trust. Users of earlier standalone copies
-must obtain updated copies to see the new trust set.
+must obtain updated copies from `/history-viewer.html` to see the new trust set.
 
 The viewer is available at `/history`. Download its standalone HTML from
 `/history-viewer.html` before going offline. Both use the installation's trusted

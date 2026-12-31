@@ -83,10 +83,40 @@ docker compose -f compose.yaml -f compose.history-signing.yaml config --quiet
 docker compose -f compose.yaml -f compose.history-signing.yaml run --rm --no-deps potampad config validate
 ```
 
-Add read-only mounts or additional Compose secrets for the old public PEMs
-when rotating keys. Supply their container paths in
-`POTAMPAD_HISTORY_SIGNING_TRUSTED_PUBLIC_KEY_FILES` for both services. Do not
-place private PEM contents in Compose YAML, images, environment variables or
+To verify files signed by a previous key or another explicitly trusted
+installation, store its public Ed25519 PEM in the deployment folder, for example
+`./secrets/history-previous-public.pem`. Extend the signing override by adding
+the following entry to the shared `environment` and `secrets` sections:
+
+```yaml
+x-history-signing: &history-signing
+  environment:
+    POTAMPAD_HISTORY_SIGNING_ENABLED: "true"
+    POTAMPAD_HISTORY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/history_signing_key
+    POTAMPAD_HISTORY_SIGNING_TRUSTED_PUBLIC_KEY_FILES: /run/secrets/history_previous_public
+  secrets:
+    - history_signing_key
+    - history_previous_public
+
+services:
+  migrate: *history-signing
+  potampad: *history-signing
+
+secrets:
+  history_signing_key:
+    file: ./secrets/history-signing.pem
+  history_previous_public:
+    file: ./secrets/history-previous-public.pem
+```
+
+For multiple public keys, declare each secret and list their container paths
+separated by commas. The active signing key's public key is automatically
+trusted. A verification-only deployment can omit the private key and use
+`POTAMPAD_HISTORY_SIGNING_ENABLED: "false"` with the trusted public key paths.
+Apply the same trust configuration to every replica and restart the service.
+The viewer receives the trusted public keys automatically. Obtain an updated
+autonomous HTML at `/history-viewer.html` after changing the trusted set.
+Do not place private PEM contents in Compose YAML, images, environment variables or
 logs. If using a remote Docker daemon, the files must be available to the
 configured daemon and Compose mechanism.
 
