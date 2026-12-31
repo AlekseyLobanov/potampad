@@ -178,11 +178,23 @@ func TestClassroomOperationsSchedulerDrainsAndCancels(t *testing.T) {
 	done := make(chan struct{})
 	go runOperations(ctx, store, storage.NewOperations(store, func() bool { return true }), zap.NewNop(), done)
 	defer func() { cancel(); <-done }()
-	// The old one-item-per250ms scheduler needs25s here; healthy backlog has no wait.
-	waitForLog(t, func() bool {
-		read, err := store.ReadOperation(t.Context(), op.ID, 50, "")
-		return err == nil && read.State == "completed"
-	})
+	// The old one-item-per-250ms scheduler needs about 25s for this backlog.
+	// Allow for a slow race-enabled CI runner and avoid reading large pages repeatedly.
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stopWaiting()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		read, err := store.ReadOperation(waitCtx, op.ID, 1, "")
+		if err == nil && read.State == "completed" {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("scheduler did not drain backlog: state=%q counters=%+v read error=%v", read.State, read.Counters, err)
+		case <-tick.C:
+		}
+	}
 	cancel()
 	select {
 	case <-done:
