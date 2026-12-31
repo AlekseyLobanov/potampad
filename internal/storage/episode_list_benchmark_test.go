@@ -49,7 +49,6 @@ func BenchmarkEpisodeListAdvancingCut(b *testing.B) {
 		b.Run(driver, func(b *testing.B) {
 			const revisions = 8000
 			store, actor := seedEpisodeListBenchmark(b, driver, revisions)
-			store.ConfigureAnalyticsCache(cacheFixtureConfig(true))
 			document, err := collaboration.NewService(store).Document(b.Context(), actor)
 			if err != nil {
 				b.Fatal(err)
@@ -58,15 +57,24 @@ func BenchmarkEpisodeListAdvancingCut(b *testing.B) {
 			start := document.EventSeq - cuts
 			cut := start
 			query := history.Query{View: history.ReviewListView, Detail: "episodes", Filter: "edit", Limit: 50, ListVersion: true, Through: &cut}
-			if _, err := store.ReviewHistory(b.Context(), actor, query); err != nil {
-				b.Fatal(err)
+			prime := func() {
+				cut = start
+				store.ConfigureAnalyticsCache(cacheFixtureConfig(true))
+				if _, err := store.ReviewHistory(b.Context(), actor, query); err != nil {
+					b.Fatal(err)
+				}
 			}
+			prime()
 			b.ReportAllocs()
 			for b.Loop() {
-				cut++
-				if cut > document.EventSeq {
-					cut = start
+				if cut == document.EventSeq {
+					// Restart a forward-only sequence without timing the cold
+					// cache reset or its initial replay.
+					b.StopTimer()
+					prime()
+					b.StartTimer()
 				}
+				cut++
 				if _, err := store.ReviewHistory(b.Context(), actor, query); err != nil {
 					b.Fatal(err)
 				}
