@@ -126,7 +126,7 @@ func assertReviewMetrics(t *testing.T, store *Rooms, actor collaboration.Actor) 
 				}
 			}
 		}
-		first, err := firstSubstantiveEdit(ctx, tx, cut)
+		bounds, err := readTimelineActivity(ctx, tx, cut)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,8 +137,8 @@ func assertReviewMetrics(t *testing.T, store *Rooms, actor collaboration.Actor) 
 				break
 			}
 		}
-		if !first.Equal(wantFirst) {
-			t.Fatalf("first substantive edit: got %v, want %v", first, wantFirst)
+		if !bounds.first.Equal(wantFirst) {
+			t.Fatalf("first substantive edit: got %v, want %v", bounds.first, wantFirst)
 		}
 	}
 }
